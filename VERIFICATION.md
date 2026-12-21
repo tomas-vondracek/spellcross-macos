@@ -1,0 +1,34 @@
+# Verifying gameplay
+
+**The agent plays through game actions. A separate observer checks what happened.** Today the Wine smoke test only confirms that the first mission window opens. Reloaded’s experimental replay can advance an enemy turn from a save; the interactive state interface is planned.
+
+```mermaid
+flowchart LR
+    G[Game engine] -->|Player-visible state| A[Player agent]
+    A -->|Move, attack, end turn| G
+    G -->|Full state and events| V[Verifier]
+    E[Reviewed expectations] --> V
+    G -->|Rendered game| S[Live spectator]
+```
+
+The agent gets objectives, friendly units, known terrain, visible enemies and actions available to a human. The engine applies normal rules and reports completion or rejection. Hidden state and test expectations stay out of the agent’s view. Screenshots support visual checks and debugging; gameplay checks use engine state.
+
+## Which question are we answering?
+
+| Question | Reference |
+| --- | --- |
+| Did the port change Reloaded? | Windows and Mac builds of the same revision with identical scenario inputs. Record Wine runs separately. |
+| Does Reloaded match the original? | Independently reviewed behavior of an identified DOS edition and patch. |
+| Does the Mac app work? | Real Mac checks for rendering, Retina, input, sound, saving and packaged launch. |
+
+Matching runs on one build show repeatability; matching runs across platforms show agreement. Each scenario also needs an independently reviewed expected result.
+
+## First checks
+
+1. **End a turn.** From an idle Czech save, verify the round advances and control returns to the player. A timeout fails. Check remaining randomness, clocks and worker ordering before claiming determinism.
+2. **Move Alexander.** Verify his tile changes and action points fall by the reviewed cost. Check that a rejected move leaves both unchanged.
+3. **Finish the mission.** Check combat outcomes, save/resume and objective completion. Suppressing a required move, attack or objective must fail its test. Check cross-platform saves if supported.
+
+Keep Czech and English scenarios separate. Replay fixed actions for comparisons; record exploratory agent decisions for later replay. Preserve a private run report before cleanup: revision, edition, patch, input hashes, settings, seed, tick limit, actions, logs and evidence hashes. Trace unit IDs, positions, action points, health, visibility, turn, phase, attacks, objectives and result.
+
+**PASS** — reviewed expectations met. **FAIL** — mismatch or timeout. **BLOCKED** — missing prerequisite or expectation. **NOT RUN** — no attempt.

@@ -1,0 +1,126 @@
+#!/bin/bash
+# A disposable Wine desktop. No host window server, game saves, or network.
+set -euo pipefail
+cd "$(dirname "$0")"
+image=spellcross-agent:local
+name=spellcross-agent
+out="$PWD/local/agent"
+
+usage() {
+    echo 'Usage: ./agent.sh build | smoke | start | watch | shot | move X Y | click X Y | right X Y | key KEYSYM | logs | stop' >&2
+    exit 2
+}
+
+run() { docker exec "$id" "$@"; }
+
+shot() {
+    mkdir -p "$out"
+    run scrot -o /tmp/frame.png
+    docker cp "$id:/tmp/frame.png" "$out/frame.png"
+    echo "$out/frame.png"
+}
+
+logs() {
+    run sh -c 'tail -n 12 /tmp/wine.log debug/Spellcross-startup.log debug/debug.log 2>/dev/null || true'
+}
+
+watch_game() {
+    run timeout 15 sh -c 'until xdpyinfo >/dev/null 2>&1; do sleep 0.2; done'
+    echo 'Watching Spellcross. F: fullscreen. Q: close viewer without stopping the game.'
+    # One capture per exec: closing the player cannot leave a recorder in Docker.
+    # A closed player breaks the pipe normally, so use the player’s exit status.
+    set +o pipefail
+    while run scrot -z -p --format jpg -q 88 -F -; do
+        sleep 0.08
+    done | ffplay -loglevel error -an -autoexit -window_title 'Spellcross — Agent View' \
+        -f mjpeg -framerate 12 -probesize 32 -analyzeduration 1 -i pipe:0
+}
+
+start() {
+    if [[ ! -f local/reloaded/game_data/cz/COMMON.FS || ! -f local/reloaded/Spellcross.exe ]]; then
+        echo 'Missing Reloaded or Czech archives. See README.md.' >&2
+        exit 1
+    fi
+    # Refuse to stream the user's game files to a remote Docker context.
+    endpoint=${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}')}
+    [[ "$endpoint" == unix://* ]] || { echo 'A local Docker socket is required.' >&2; exit 1; }
+    id=$(docker run --detach --rm --init --platform linux/amd64 --network none --pull never \
+        --name "$name" --label spellcross.workspace="$PWD" "$image")
+    trap 'docker stop -t 2 "$id" >/dev/null || true' EXIT
+    # Copy only the program and retail assets, never a host drive or user profile.
+    (cd local/reloaded && COPYFILE_DISABLE=1 bsdtar --format=ustar -cf - Spellcross.exe ./*.dll data locales game_data/cz) |
+        docker exec -i "$id" tar -xf -
+    docker exec -i "$id" tee config.ini < agent/config.ini >/dev/null
+    run timeout 15 sh -c 'until xdpyinfo >/dev/null 2>&1; do sleep 0.2; done'
+    docker exec -d "$id" openbox
+    run timeout 15 sh -c 'until xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id"; do sleep 0.2; done'
+    docker exec -d "$id" sh -c 'wine Spellcross.exe --no-update-check >/tmp/wine.log 2>&1 || echo "Wine failed: $?" >>/tmp/wine.log'
+    if ! run timeout 90 sh -c 'until grep -q "COMPLETE: Data loading finished" debug/Spellcross-startup.log 2>/dev/null &&
+        grep -q "MUSIC: menu:" debug/debug.log && xdotool getactivewindow getwindowname | grep -qx Spellcross; do
+        grep -q "Wine failed:" /tmp/wine.log 2>/dev/null && exit 1
+        sleep 1
+    done'; then
+        echo 'Loading failed or timed out. Inspect the frame and logs below.' >&2
+        logs
+        shot
+        exit 1
+    fi
+    sleep 2
+    shot
+}
+
+smoke() {
+    start
+    cp "$out/frame.png" "$out/smoke-menu.png"
+    # New Game in the Czech v0.9.9.3 menu at 1280x800. Do not retry clicks blindly.
+    run xdotool mousemove 640 410 click 1
+    if ! run timeout 35 sh -c 'until grep -q "battle:M01_01:" debug/debug.log &&
+        xdotool getactivewindow getwindowname 2>/dev/null | grep -q "M01_01A"; do sleep 1; done'; then
+        echo 'Did not reach mission M01_01A.' >&2
+        logs
+        shot
+        exit 1
+    fi
+    shot
+    cp "$out/frame.png" "$out/smoke-mission.png"
+    echo 'PASS: New Game opened the M01_01A window.'
+}
+
+case "${1:-}" in
+    build) exec docker build --platform linux/amd64 -t "$image" agent ;;
+    smoke) smoke; exit ;;
+    start) start; trap - EXIT; exit ;;
+    watch)
+        command -v ffplay >/dev/null || { echo 'Missing ffplay. Install FFmpeg first.' >&2; exit 1; }
+        echo 'Waiting for the agent game. Ctrl+C cancels.'
+        while true; do
+            current=$(docker ps -q --filter "name=^/$name$")
+            [[ -z "$current" ]] || break
+            sleep 1
+        done ;;
+    shot|move|click|right|key|logs|stop) ;;
+    *) usage ;;
+esac
+
+identity=$(docker inspect --type container -f '{{.Id}} {{index .Config.Labels "spellcross.workspace"}}' "$name")
+id=${identity%% *}
+[[ "${identity#* }" == "$PWD" ]] || { echo 'Container belongs to another workspace.' >&2; exit 1; }
+case "$1" in
+    stop) exec docker stop -t 2 "$id" ;;
+    watch) watch_game; exit ;;
+    logs) logs; exit ;;
+    shot) shot; exit ;;
+    move|click|right)
+        [[ $# == 3 && $2 =~ ^[0-9]{1,4}$ && $3 =~ ^[0-9]{1,3}$ ]] || usage
+        (( 10#$2 < 1280 && 10#$3 < 800 )) || usage
+        run xdotool mousemove "$2" "$3"
+        case "$1" in
+            click) run xdotool click 1 ;;
+            right) run xdotool click 3 ;;
+        esac ;;
+    key)
+        [[ $# == 2 && $2 =~ ^[a-zA-Z0-9_+]+$ ]] || usage
+        run xdotool key --clearmodifiers "$2" ;;
+esac
+sleep 0.4
+shot

@@ -1,0 +1,16 @@
+# Native port decisions
+
+## Follow Reloaded without moving the baseline
+
+`local/spellcross-reloaded/` is a separate Git checkout. Our engine changes belong on `port/macos`. `origin/main` follows upstream; fetching it leaves the port unchanged. The workspace holds the plan and verification tools.
+
+For each update, merge a specific upstream revision on a temporary branch based on `port/macos`. Review upstream behavior changes separately from Mac differences. Rebuild both platforms from the candidate and rerun the [same scenarios](VERIFICATION.md). Advance the port and [record the new baseline](WORKSPACE.md#reloaded-source-baseline) only after review. Keep the previous results for comparison.
+
+## Port the engine first
+
+- Load extracted retail data through Reloaded’s `SpellData` and `SpellMap`. Start with silent tactical replay, then use `SpellMap::Render` for the first native map. The converter is an optional diagnostic.
+- Share gameplay code across platforms. Check Mac build inputs against the upstream game project in CI and document platform exclusions. Record compiler, flags, SDK, wxWidgets version and resource hashes with each reference build.
+- Keep Windows services outside the gameplay path. Defer the ISO importer, updater, crash dumps, D3D, editor, MIDI and cinematics. Muting alone won't resolve the MIDI compile restriction.
+- Preserve save formats, safe file replacement and Czech text. Audit Windows path assumptions, text encodings and binary reads on ARM64. Keep writable state outside the app bundle.
+
+Preserve [upstream licensing and attribution](https://github.com/luboshorak/spellcross-reloaded/blob/e97755288d40e976cbfd3beb3eef41ae4a576e25/docs/legal/LICENSING.md). Retail assets and saves stay private.

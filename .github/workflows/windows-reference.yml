@@ -1,0 +1,140 @@
+name: Windows reference
+on: workflow_dispatch
+permissions:
+  contents: read
+
+env:
+  ENGINE_SHA: e97755288d40e976cbfd3beb3eef41ae4a576e25
+
+jobs:
+  reference:
+    runs-on: windows-2025-vs2026
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: luboshorak/spellcross-reloaded
+          ref: ${{ env.ENGINE_SHA }}
+          persist-credentials: false
+      - name: Identify source and compiler dependencies
+        id: deps
+        run: |
+          if ((git rev-parse HEAD) -ne $env:ENGINE_SHA) { throw 'Unexpected source revision' }
+          $root = $env:VCPKG_INSTALLATION_ROOT
+          if (!$root) { throw 'Missing vcpkg installation' }
+          $revision = git -C $root rev-parse HEAD
+          if ($LASTEXITCODE -ne 0) { throw 'Unknown vcpkg revision' }
+          "revision=$revision" >> $env:GITHUB_OUTPUT
+          $cache = Join-Path $env:RUNNER_TEMP 'packages'
+          New-Item -ItemType Directory -Force $cache | Out-Null
+          "VCPKG_BINARY_SOURCES=clear;files,$cache,readwrite" >> $env:GITHUB_ENV
+      - uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        id: cache
+        with:
+          path: ${{ runner.temp }}/packages
+          key: wx-windows-2025-vs2026-x64-${{ steps.deps.outputs.revision }}
+      - name: Install x64 wxWidgets
+        timeout-minutes: 45
+        run: |
+          vcpkg install wxwidgets:x64-windows --classic
+          if ($LASTEXITCODE -ne 0) { throw 'wxWidgets install failed' }
+          vcpkg integrate install
+          if ($LASTEXITCODE -ne 0) { throw 'vcpkg integration failed' }
+      - uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        if: steps.cache.outputs.cache-hit != 'true'
+        with:
+          path: ${{ runner.temp }}/packages
+          key: ${{ steps.cache.outputs.cache-primary-key }}
+      - name: Build upstream game and stage only executable and dependencies
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
+          $msbuild = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'MSBuild/Current/Bin/MSBuild.exe' | Select-Object -First 1
+          if (!$msbuild) { throw 'MSBuild with C++ support missing' }
+          $wx = Join-Path $env:VCPKG_INSTALLATION_ROOT 'installed/x64-windows'
+          $project = 'spellcross-remaster-main/source/spellcross_map_editor.vcxproj'
+          $options = @('/p:Configuration=Release', '/p:Platform=x64', "/p:wxwin=$wx\", '/p:VcpkgEnabled=true', '/p:VcpkgAutoLink=true', '/p:VcpkgTriplet=x64-windows', '/p:VcpkgApplocalDeps=true')
+          & $msbuild $project @options /m /t:Rebuild /v:minimal
+          if ($LASTEXITCODE -ne 0) { throw 'Release x64 build failed' }
+          $out = 'spellcross-remaster-main/builds/x64/Release'
+          $stage = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/reference"
+          Copy-Item "$out/Spellcross.exe" $stage
+          Copy-Item "$out/*.dll" $stage
+          if (!(Get-ChildItem $stage -Filter 'wx*.dll')) { throw 'Missing app-local wxWidgets DLLs' }
+          $tools = & $msbuild $project @options '-getProperty:VCToolsVersion,WindowsTargetPlatformVersion,PlatformToolset,MSBuildVersion'
+          if ($LASTEXITCODE -ne 0) { throw 'Toolchain identification failed' }
+          $packages = & vcpkg list
+          if ($LASTEXITCODE -ne 0) { throw 'Package inventory failed' }
+          [ordered]@{
+            source = $env:ENGINE_SHA; workflow = $env:GITHUB_SHA; run = $env:GITHUB_RUN_ID
+            image = $env:ImageVersion; vcpkg = '${{ steps.deps.outputs.revision }}'
+            tools = ($tools | Out-String | ConvertFrom-Json).Properties; packages = $packages
+            project = $project; projectSHA256 = (Get-FileHash $project).Hash; options = $options
+          } | ConvertTo-Json -Depth 4 | Set-Content "$stage/build.json" -Encoding utf8
+      - name: Include corresponding source, relinking instructions and dependency notices
+        run: |
+          $stage = "$env:RUNNER_TEMP/reference"
+          # Use the exact clean tree, not build outputs. Omit research dumps, music and runtime archives.
+          $inputs = @('LICENSE', 'docs/legal', 'docs/build-and-run.md', 'packaging/SOURCE-AND-RELINKING.txt',
+            'third_party', 'spellcross-remaster-main/LICENSE', 'spellcross-remaster-main/data/font.ttf',
+            'spellcross-remaster-main/source', ':(exclude)spellcross-remaster-main/source/spellcross_ui_coordinate_catalog',
+            ':(exclude)spellcross-remaster-main/source/resources')
+          git archive --format=zip "--output=$stage/source.zip" $env:ENGINE_SHA -- @inputs
+          if ($LASTEXITCODE -ne 0) { throw 'Source export failed' }
+          Copy-Item LICENSE, docs/legal/NOTICE.md, packaging/SOURCE-AND-RELINKING.txt $stage
+          Add-Content "$stage/SOURCE-AND-RELINKING.txt" @"
+
+          This reference build includes only the game, not the editor. Use the commit below instead of a release tag.
+          https://github.com/luboshorak/spellcross-reloaded/tree/$env:ENGINE_SHA
+          source.zip includes the game project, corresponding code, embedded resources and licenses.
+          For a full rebuild including the post-build copy step, use the upstream checkout at that revision.
+          See build.json for the toolchain and flags. Dependency notices are in dependency-licenses.zip.
+          "@
+          $share = Join-Path $env:VCPKG_INSTALLATION_ROOT 'installed/x64-windows/share'
+          $notices = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/notices"
+          Get-ChildItem "$share/*/copyright" -File | ForEach-Object {
+            Copy-Item $_.FullName (Join-Path $notices ($_.Directory.Name + '.txt'))
+          }
+          if (!(Test-Path "$notices/wxwidgets.txt")) { throw 'Missing wxWidgets license' }
+          Compress-Archive -Path "$notices/*" -DestinationPath "$stage/dependency-licenses.zip"
+      - name: Require replay rejection of a missing save without retail data
+        timeout-minutes: 2
+        run: |
+          $stage = "$env:RUNNER_TEMP/reference"
+          $scratch = "$env:RUNNER_TEMP/replay-negative"
+          $start = [System.Diagnostics.ProcessStartInfo]::new("$stage/Spellcross.exe")
+          $start.WorkingDirectory = $stage
+          $start.UseShellExecute = $false
+          $start.Environment['PATH'] = "$env:SystemRoot\System32;$env:SystemRoot"
+          foreach ($arg in @('--tactical-replay', "$env:RUNNER_TEMP/missing.scsave", $stage, $stage, $stage, $scratch, '197', '10', 'original')) {
+            $start.ArgumentList.Add($arg)
+          }
+          $process = [System.Diagnostics.Process]::Start($start)
+          if (!$process.WaitForExit(30000)) { $process.Kill(); throw 'Replay timed out' }
+          $report = Get-Content "$scratch/replay.txt" -Raw
+          if ($process.ExitCode -ne 1 -or $report -notmatch 'error=missing save or resource directory' -or $report -match 'result=') {
+            throw "Unexpected replay result: $($process.ExitCode) $report"
+          }
+          Copy-Item "$scratch/replay.txt" "$stage/negative.txt"
+          $files = Get-ChildItem "$stage/Spellcross.exe", "$stage/*.dll", "$stage/build.json", "$stage/negative.txt", "$stage/source.zip", "$stage/LICENSE", "$stage/NOTICE.md", "$stage/SOURCE-AND-RELINKING.txt", "$stage/dependency-licenses.zip" -File
+          $files | Sort-Object Name | ForEach-Object {
+            '{0}  {1}' -f (Get-FileHash $_.FullName).Hash.ToLowerInvariant(), $_.Name
+          } | Set-Content "$stage/SHA256SUMS" -Encoding ascii
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: spellcross-windows-${{ env.ENGINE_SHA }}
+          path: |
+            ${{ runner.temp }}/reference/Spellcross.exe
+            ${{ runner.temp }}/reference/*.dll
+            ${{ runner.temp }}/reference/build.json
+            ${{ runner.temp }}/reference/negative.txt
+            ${{ runner.temp }}/reference/source.zip
+            ${{ runner.temp }}/reference/LICENSE
+            ${{ runner.temp }}/reference/NOTICE.md
+            ${{ runner.temp }}/reference/SOURCE-AND-RELINKING.txt
+            ${{ runner.temp }}/reference/dependency-licenses.zip
+            ${{ runner.temp }}/reference/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7

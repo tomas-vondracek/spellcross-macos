@@ -1,0 +1,26 @@
+diff --git a/src/gui/main.cpp b/src/gui/main.cpp
+index 66c4f44..40739d3 100644
+--- a/src/gui/main.cpp
++++ b/src/gui/main.cpp
+@@ -826,7 +826,7 @@ class Frame final : public wxFrame {
+         if(pcm)args.insert(args.end(),{"-map","1:a:0","-c:a","flac","-sample_fmt","s16"});
+         args.insert(args.end(),{"-map_metadata","-1","movie.mkv"});
+         run_media(ffmpeg,dir,std::move(args));
+-        std::vector<wxString> verify_args={"-nostdin","-hide_banner","-loglevel","error","-y","-i","movie.mkv","-map","0:v:0","-vsync","0","-f","rawvideo","-pix_fmt","rgb24","verified.rgb"};
++        std::vector<wxString> verify_args={"-nostdin","-hide_banner","-loglevel","error","-y","-i","movie.mkv","-map","0:v:0","-fps_mode","passthrough","-f","rawvideo","-pix_fmt","rgb24","verified.rgb"};
+         if(pcm)verify_args.insert(verify_args.end(),{"-map","0:a:0","-c:a","pcm_s16le","verified.wav"});
+         run_media(ffmpeg,dir,std::move(verify_args));
+         same_file(dir/"frames.rgb",dir/"verified.rgb");
+diff --git a/tests/test_ffmpeg_roundtrip.py b/tests/test_ffmpeg_roundtrip.py
+index 3202aca..207f17a 100644
+--- a/tests/test_ffmpeg_roundtrip.py
++++ b/tests/test_ffmpeg_roundtrip.py
+@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory() as work:
+            "-map", "0:v:0", "-c:v", "ffv1", "-level", "3", "-pix_fmt", "bgr0",
+            "-threads", "4", "-slices", "4", "-map", "1:a:0", "-c:a", "flac", "-sample_fmt", "s16",
+            "-map_metadata", "-1", "movie.mkv")
+-    ffmpeg("-i", "movie.mkv", "-map", "0:v:0", "-vsync", "0", "-f", "rawvideo",
++    ffmpeg("-i", "movie.mkv", "-map", "0:v:0", "-fps_mode", "passthrough", "-f", "rawvideo",
+            "-pix_fmt", "rgb24", "verified.rgb",
+            "-map", "0:a:0", "-c:a", "pcm_s16le", "verified.wav")
+     assert (root / "verified.rgb").read_bytes() == rgb

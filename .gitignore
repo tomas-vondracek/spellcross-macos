@@ -1,0 +1,11 @@
+# Original game media, unpacked data, DOS drives, saves, and local checkouts
+*.rar
+*.iso
+*.scsave
+*.sav
+*.FS
+*.FSU
+/local/
+/game_data/
+/save/
+.DS_Store

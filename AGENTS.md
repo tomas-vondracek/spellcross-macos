@@ -1,0 +1,12 @@
+# Testing Spellcross Reloaded
+
+Use `./agent.sh` to test UI interactions in a disposable, offline Linux Wine desktop. `./play.sh` is for the user's interactive macOS session. Do not control or capture the host desktop. Keep `local/` (including retail content, saves, and test images) private.
+
+- Prerequisites: local Docker Desktop with linux/amd64 support, `bsdtar`, and this workspace's `local/reloaded/Spellcross.exe`, DLLs, `data/`, `locales/` and Czech `game_data/cz/` archives. Run `./agent.sh build` once or after Dockerfile changes. The image contains tools only.
+- Regression: `./agent.sh smoke` starts a fresh game, clicks **nová hra** and checks that mission `M01_01A` opens, then removes the container. Inspect `local/agent/smoke-menu.png` and `local/agent/smoke-mission.png`. The mission might still have a video overlay. A passing smoke test is not a gameplay check.
+- Live viewing: the user can open `Watch Spellcross.command` in Finder or `./agent.sh watch` in their graphical Terminal before or during a session. It waits for the next container when idle. Use interactive `start` rather than `smoke` for a demonstration, and give the user time to see the menu. Don't run the viewer from the agent's background session.
+- Exploration: `./agent.sh start`, then read `local/agent/frame.png` with the image reader. After **each** action read the updated frame before deciding the next step. Coordinates are absolute in the 1280×800 image, origin top left. Use `./agent.sh shot` to refresh after transitions. `./agent.sh logs` tails the loader, game and Wine logs.
+- Controls: `./agent.sh move X Y`, `./agent.sh click X Y`, `./agent.sh right X Y`, `./agent.sh key Escape` or `./agent.sh key i` (tactical report). In the v0.9.9.3 Czech menu, `click 640 410` starts a campaign. Click the center of the video/briefing to dismiss it when visible. Confirm movement by comparing unit position and action points, not just command exit status.
+- End with `./agent.sh stop` even after a failed interaction. This discards the test prefix, cache and saves. Copy any evidence you need from `frame.png` before overwriting it. One session at a time; don't stop another agent's session.
+
+This setup cannot verify macOS-specific rendering, audio or Rosetta. The virtual machine has no audio device; MIDI and sound errors are expected. Do not grant the agent Accessibility or Screen Recording permissions for these tests.

@@ -1,0 +1,112 @@
+# Spellcross setup and research notes
+
+[Project direction](README.md) · [Porting decisions](PORTING.md) · [Verification plan](VERIFICATION.md) · [Agent controls](AGENTS.md)
+
+## Play Reloaded under Wine (default prototype)
+
+Run the fresh setup below first, then double-click **`Play Spellcross.command`** in Finder or run `sh play.sh` in Terminal from this folder. Bring your own retail image. The test installation used 12 Czech retail archives in `local/reloaded/game_data/cz/`. No DOS installer, patch or mounted disc is needed. The game starts windowed with CPU rendering and update checks off. Wine runs the Windows x64 build via Rosetta on Apple Silicon; a native arm64 port is a separate project.
+
+**Verified:** Wine 11 ran `Spellcross.exe` v0.9.9.3. The local `Spellcross-startup.log` recorded `COMPLETE: Data loading finished.` and `debug.log` recorded menu track 02. The test ran in a macOS `Background` session; Wine reported `nodrv_CreateWindow` and the test timed out. Use a graphical login session for the next check: confirm the visible menu, start the first mission, check mouse input and sound, end a turn, save and reload.
+
+- **Fresh setup only:** `sh setup-reloaded.sh` downloads and verifies the SHA-256 hashes of [Wine Stable 11.0_1](https://github.com/Gcenx/macOS_Wine_builds/releases/tag/11.0_1) and the [Reloaded portable ZIP](https://github.com/luboshorak/spellcross-reloaded/releases/tag/v0.9.9.3). Existing installations are left alone. Rosetta is required on Apple Silicon. On a clean launch, choose **Select an ISO image file** and open `local/original/Spellcross.iso` via Wine's `Z:` drive (the Mac filesystem). Reloaded imports the data itself.
+- **Change retail data:** `sh play.sh reloaded select` reopens the source wizard. Back up `local/reloaded/save/` first. The English demo is for DOSBox only.
+- **Local state:** Wine uses `local/wine-prefix/` rather than `~/.wine`. This separates settings, not filesystem access. Reloaded stores settings in `local/reloaded/config.ini` and saves beside the game. Keep `local/` private. If Wine reports a missing VC runtime, see [the release notes](https://github.com/luboshorak/spellcross-reloaded/releases/tag/v0.9.9.3); the current setup reached data loading without a separate runtime installation.
+
+## Watch an agent play live
+
+Double-click **`Watch Spellcross.command`** in Finder, or run `./agent.sh watch` from a Mac Terminal. The viewer joins an existing agent session or waits for the next one. If it says **Waiting**, leave it open and ask the agent to start an interactive session. A black screen during Wine startup is normal. Unlike `Play Spellcross.command`, this does not launch a second game.
+
+The viewer shows the virtual screen and pointer, without sound or input control. Press **F** for fullscreen, **Q** to close the viewer, or **Ctrl+C** to cancel while waiting. Closing the viewer leaves the game running. It uses local `ffplay` and Docker Desktop, with no network listener, recording, or Mac screen capture.
+
+## Agent testing without Mac desktop access
+
+`./agent.sh` runs the Windows game in a disposable Linux Wine container with a 1280×800 virtual display (Xvfb). The image contains only test tools. At startup the script copies the executable, DLLs, supporting files and `local/reloaded/game_data/cz/` into a fresh container. There are no host mounts, network access or personal saves. Use a local Docker engine; do not send the game to a remote Docker context.
+
+```sh
+./agent.sh build     # once, using Docker Desktop with linux/amd64 support
+./agent.sh smoke     # check the Czech main menu → first mission, then clean up
+```
+
+For interactive tests, run `./agent.sh start`, inspect `local/agent/frame.png`, then use commands like `./agent.sh click 640 410`. Each action produces a new frame. `./agent.sh stop` discards the session. See [AGENTS.md](AGENTS.md) for all commands and verification limits. This tests game behavior separately from the macOS Wine build. Audio output is unavailable in the container.
+
+## Original DOS release (optional reference)
+
+Provide the Czech ISO at `local/original/Spellcross.iso` or the unpacked English demo at `local/demo-en/cd/`. `play.sh` does not yet have an English retail target. From this folder, with [DOSBox Staging 0.83+](https://formulae.brew.sh/formula/dosbox-staging):
+
+```sh
+brew install dosbox-staging
+sh play.sh cz install       # choose C:\SPELL in the installer, then exit DOSBox
+sh play.sh cz play
+```
+
+For the [English demo](https://archive.org/details/SPDEMO), use `sh play.sh demo-en install` and `sh play.sh demo-en play`, also choosing `C:\SPELL`. The launcher gives each edition its own writable C: (`local/drive-cz` and `local/drive-demo-en`) and mounts the disc on D: each time. It runs `INSTALUJ.EXE` for Czech and `DOSINST.BAT` for the demo, per its `README.TXT`. The installed game executable is **`SPELCROS.EXE`**. Keep the two installations and their saves separate.
+
+**Verification:** shell syntax and arguments passed with a stub emulator. DOSBox is not installed here. No DOS game, installer, or patch was run. Once installed, check the opening mission, mouse input, sound, end turn, save, quit and reload. An ISO contains only the data track; choose MIDI rather than CD audio for this Czech image. The ISO includes `MUSIC.FS` inside `INSTALL.DTA`.
+
+## Editions and sources
+
+| Source | What was verified |
+| --- | --- |
+| `local/original/Spellcross.iso` | 394,237,952 bytes, ISO 9660 `SPELLCROSS`. Czech installer text (`INSTALL.CZ`), 1997 campaign, speech, music and video archives. `spelv106.exe` is a separate Windows self-extracting patch. The CD was **not** patched. The native converter scan found 32,643 assets and zero warnings; see `local/inventory/cz-retail-scan.txt`. |
+| `local/demo-en/SPDEMO.zip` | [Internet Archive download](https://archive.org/download/SPDEMO/SPDEMO.zip), 22,340,343 bytes, SHA-1 `6eff6140b331ed4b33894c644d0700668f0caaca` matches [archive metadata](https://archive.org/metadata/SPDEMO). Unpacked to `local/demo-en/cd`. English installer and in-game text, despite a German `INFO.TXT`. Not a retail data set. |
+| `local/original/Spellcross_EN.iso` | English retail image inspected locally for format research. 595,439,616 bytes; SHA-256 `d1e3a19292e0f1351751198c231fcb312920783e9b2dddce3afcd301584b3abc`. Its declared ISO data volume is smaller than the physical file and `bsdtar` lists no entries, but the converter's bounded reader found 33,291 assets, 51 installer files and zero warnings. The trailing content is not yet identified. See `local/inventory/en-retail-scan.txt`. |
+
+Retail images are excluded. Use media you have rights to use. [GOG](https://www.gog.com/dreamlist/game/spellcross-the-last-battle) lists a request, not a purchase. The English retail disc to look for is the [1998 UK SCi release](https://www.mobygames.com/game/3450/spellcross/releases/). [VisionGame](https://visiongame.cz/hra/spellcross-posledni-bitva) catalogs the Czech edition and patches. Reloaded documents an [EN retail executable fingerprint](https://github.com/luboshorak/spellcross-reloaded/blob/main/docs/reverse-engineering-addresses.md) for identifying an installed copy.
+
+### Repeating the local inspection
+
+macOS `bsdtar` handled this RAR v4 file directly. To repeat in a **fresh** output folder:
+
+```sh
+bsdtar -tf spellcross.rar
+mkdir -p local/original/cd
+bsdtar -xkf spellcross.rar -C local/original Spellcross.iso Spelv106.txt spelv106.exe
+bsdtar -tvf local/original/Spellcross.iso
+bsdtar -xkf local/original/Spellcross.iso -C local/original/cd DATA/INSTALL.DTA DATA/INSTALL.FS
+```
+
+The `cd` subfolder here is only for inspection. Use the complete ISO for DOSBox. ISO SHA-256: `45af2aa160a12ed246da5df695f7e617f2a88cc31b9953911fe262ba764c67ff`.
+
+`local/inventory/` contains read-only directory listings made with `hexdump`. Columns: padded filename, offset, byte length, and (for `cz-install.txt`) directory ID. Offsets are **relative to the containing archive**. In this Czech `INSTALL.DTA`, `COMMON.FS` starts at byte 44,475. Add that to `cz-common.txt` offsets. The demo has a loose `DATA/COMMON.FS`.
+
+- Czech: 51 installer entries. `COMMON.FS` has 1,136 entries including 10 `LEVEL_XX.DEF` files, 104 `Mxx_yy.DTA` maps and 136 `Mxx_yyA.DEF`-style mission definitions. The first mission points to `M01_01.DTA` (100×84, T11 terrain) and `M01_01A.DEF`.
+- English demo: 944 common entries, one `LEVEL_02.DEF`, six `M02_XX.DTA` maps and four tutorial map files. These counts describe files, not necessarily playable missions.
+- `M02_01.DTA` and `M02_02.DTA` each have matching SHA-256 across the two data sets. `M02_03.DTA` differs: Czech 60×90 vs demo 40×60. Use these as positive and negative checks for a native importer. Include the edition in the cache key; filenames alone are insufficient.
+
+## Native feasibility
+
+**Built:** the [Spellcross Asset Converter](https://github.com/luboshorak/spellcross-asset-converter) core at `25f6861b` compiled on this Mac with AppleClang, CMake and the GUI disabled. `local/build-converter/converter_tests` is Mach-O arm64. FFmpeg 9.1 rejected `-vsync 0`; [ffmpeg9.patch](ffmpeg9.patch) switches the verification command and its test to `-fps_mode passthrough`. Applied in `local/spellcross-asset-converter`. All three tests registered in this headless configuration passed again during this investigation: inventory, native PAK reader, FFV1/FLAC round trip. These are synthetic checks. Neither the converter GUI nor a complete retail conversion was tested. Both retail ISOs were successfully inventory-scanned with zero warnings, and their first-mission `M01_01.DTA` payloads are byte-identical (SHA-256 `a62b6dd1f7b7c29a9e22140a9add3ed3b2404168006ed894dffbdf37f5d9f173`); their mission DEF files differ.
+
+```sh
+# In a fresh checkout of the converter at the revision above, apply the patch once:
+# git -C local/spellcross-asset-converter apply ../../ffmpeg9.patch
+cmake -S local/spellcross-asset-converter -B local/build-converter \
+  -DSC_CONVERTER_GUI=OFF -DSC_BUNDLE_FFMPEG=OFF -DCMAKE_BUILD_TYPE=Release
+cmake --build local/build-converter -j 4
+ctest --test-dir local/build-converter --output-on-failure
+```
+
+## Reloaded source baseline
+
+**Checked out, not built:** [Reloaded](https://github.com/luboshorak/spellcross-reloaded) at `e97755288d40e976cbfd3beb3eef41ae4a576e25`, including tests, auxiliary data and locales. The pinned submodules are `external/asset-converter` at `8a1464d` and `external/map-editor` at `77f19db`. The separate converter experiment above is not a port dependency. The installed Wine release (`v0.9.9.3`) predates this baseline.
+
+`port/macos` is local to the ignored engine checkout. It is not backed up by workspace commits. `main` tracks `origin/main`. To check for updates without changing the port:
+
+```sh
+git -C local/spellcross-reloaded fetch origin main
+git -C local/spellcross-reloaded log --oneline port/macos..origin/main
+```
+
+Follow the [update policy](PORTING.md) before adopting a revision. Use the submodule commits recorded by the candidate, not the latest submodule branches.
+
+### Windows reference build
+
+Run [Windows reference](../../actions/workflows/windows-reference.yml) manually on `main`. The [workflow](.github/workflows/windows-reference.yml) builds the pinned public engine and checks that replay rejects a missing save. The artifact includes the executable, DLLs, corresponding source, notices, build details and checksums. No retail data or saves go to CI. A successful build still requires a separate local Wine replay.
+
+Keep the extracted artifact under `local/reference/`, separate from `local/reloaded/`. Run `shasum -a 256 -c SHA256SUMS` there and check `build.json` against the pinned source before use.
+
+## Alternatives considered
+
+- **CrossOver:** another Wine-based option if the local Wine build fails in a graphical session. Use the same portable Windows ZIP and original ISO.
+- **Static translation:** [M-HT/SR](https://github.com/M-HT/SR) targets macOS arm64 for selected DOS titles, but has no Spellcross target. The supplied executable uses DOS/4GW and LE. Translating x86 instructions would still leave DOS services, graphics, input, timing and audio. Consider this if exact original behavior outweighs development cost.
+- **Fresh engine:** [Mašláň's editor](https://github.com/smaslan/spellcross-map-edit) and [ziman's unpackers](https://github.com/ziman/spellcross) document important formats. A rewrite would still need campaign rules, mission events, AI and persistence. [CZ Hard](https://github.com/smaslan/Spellcross-Mod-CZ-Hard) adapts Czech content to the English DOS engine, changes balance and expects the English game. It is useful for comparing formats, not a baseline for original behavior.
