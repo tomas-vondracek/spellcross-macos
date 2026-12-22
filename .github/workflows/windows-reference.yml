@@ -71,7 +71,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Cannot materialize patched tree' }
           New-Item -ItemType Directory native | Out-Null
           Copy-Item port/native/licenses, port/NOTICES.md, port/native/windows-campaign.targets native -Recurse
-          foreach ($unit in 'campaign.cpp','campaign_save.cpp','campaign_save.h','campaign_hierarchy.cpp','campaign_hierarchy.h','replay_main.cpp','replay_frames.cpp','player.cpp','player.h') {
+          foreach ($unit in 'campaign.cpp','campaign_save.cpp','campaign_save.h','campaign_hierarchy.cpp','campaign_hierarchy.h','replay_main.cpp','replay_frames.cpp','player.cpp','player.h','windows_gui_guards.cpp') {
             Copy-Item "port/native/$unit" native
           }
           $project = 'spellcross-remaster-main/source/spellcross_map_editor.vcxproj'
