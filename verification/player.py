@@ -63,7 +63,7 @@ def run(exe, cwd, folder, command, scenario):
 
 def check_view(state, mission='M01_01A'):
     dimensions = {'M01_01A': (100, 84), 'M02_02A': (45, 65), 'M02_02B': (45, 65),
-                  'M02_02': (45, 65), 'M02_04A': (35, 85), 'M02_05A': (55, 95),
+                  'M02_02': (45, 65), 'M02_03A': (60, 90), 'M02_04A': (35, 85), 'M02_05A': (55, 95),
                   'M03_02A': (60, 80), 'M03_03': (70, 95)}
     require(mission in dimensions, 'unverified battlefield')
     sortie = mission != 'M01_01A'

@@ -63,7 +63,7 @@
         ? `Territories owned: ${s.owned} · Companies selected: ${s.selected}`
         : s.known ? `${s.known} tiles explored` : '';
       el('order').textContent = s.order.replace('end_turn', 'End turn');
-      if (['defeat', 'victory', 'action limit'].includes(s.phase)) return;
+      if (['defeat', 'victory', 'action limit', 'decision required'].includes(s.phase)) return;
       if (s.phase !== 'live') delay = 400;
     } catch { el('phase').textContent = 'Disconnected'; delay = 1500; }
     setTimeout(refresh, delay);

@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 
 from . import army, campaign_frames, chapters, conquest, counterattack, equipment, finish, generated
-from . import hierarchy, mission, resume, vehicles
+from . import hierarchy, mission, operations, resume, vehicles
 from . import reference as ref
 from .player import check_contacts, check_view
 from .trace import require, snapshots as tactical_snapshots
@@ -366,6 +366,8 @@ def verify(exe, opening, out, record, *, patrol=False, render=False):
         record.update(chapterTwoVictory='PASS', chapterThreeDeployment='PASS')
         record['defenceEvidence'] = vehicles.verify(exe, args, out, snapshots, check_strategy, evidence)
         record.update(chapterThreeDefences='PASS', vehicleUpgrades='PASS')
+        record['operationsEvidence'] = operations.verify(exe, out, opening, snapshots, check_strategy, evidence)
+        record.update(autonomousSorties='PASS', autonomousRebuild='PASS')
         hierarchy.verify(exe, args, out, snapshots, check_strategy)
         record.update(depletion='PASS', surrender='PASS', hierarchy='PASS')
         record['chapterSlotHashes'] = chapters.verify(exe, args, out, snapshots, canonical, check_strategy)

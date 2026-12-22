@@ -56,6 +56,10 @@ The conquest check also replays the winning orders in two more fresh processes. 
 
 This checks the patched controllers across platforms. The additional resume, hierarchy, equipment, surrender, generated placement, defence and recapture victories, and chapter checks have native coverage only. Windows desktop play and independent DOS gameplay approval remain unverified.
 
+### Autonomous strategic orders
+
+`verification.operations` starts with the opening save and no strategic orders. Require two victories, including a manual defence, and match the tactical traces and contacts of the separately verified battalion and defence runs. The staff posts companies in a different order; check its slot assignments separately. Resume at turn 6, recruit, buy four companies, complete two projects and issue the first tactical order in `M02_03A`. Run fresh pilots uninterrupted and require identical orders, public replies, private strategic saves, contacts and tactical timing across the split. `autonomousSorties` and `autonomousRebuild` do not imply a third victory.
+
 ### Campaign spectator
 
 `verification.campaign --conquest --render` checks 21 orders across two resumed sessions, including an ordinary attack and a generated defence. Compare two watched runs to an unwatched one for every reply, strategic save, contact record and tactical trace. Compare decoded RGB between the watched runs. Check toolbar selection, roster changes, research and resource views, both hierarchy pages, recruitment quality, tactical selection and the change in ownership after a failed defence. A modal decision must retain the previous complete frame. These are native pixel regressions; strategic Windows pixel parity is unverified.
