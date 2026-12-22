@@ -1,0 +1,2211 @@
+diff --git a/docs/legal/CHANGES.md b/docs/legal/CHANGES.md
+index 8df9e48c906868ab4a02cf1e735c29a0e90c603e..8e9c3ee8b2ca575eb8aa128fb521a8abc113ebe1 100644
+--- a/docs/legal/CHANGES.md
++++ b/docs/legal/CHANGES.md
+@@ -1,5 +1,9 @@
+ # Changes to Covered Code
+ 
++- 2026-12-22: Independent macOS replay port derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Adapt paths, errors and packed tactical map reads for ARM64, resolve Windows save references in a fresh cache, select silent output, separate legacy CRT draws from reaction initiative, and write portable format-1 trace bytes. No change to the save schema. The cxxmidi output adapter retains MIT terms.
++
++- 2026-12-21: Independent macOS archive port derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Adapt binary paths and UTF conversion, validate FS/FSU reads and cache paths, preserve lazy member sources, fix LZW bounds and overlap, and decode sprites without wxWidgets or shared worker bounds. Adjust MIT cxxmidi header and file paths separately. Existing attribution and license terms retained.
++
+ - 2026-11-25: establish CPAL-1.0 attribution for project-owned restoration contributions; display attribution in About; retain MIT and third-party notices and document corresponding-source distribution. See the Git commit history for dated file-level changes and subsequent releases.
+ 
+ - 2026-11-26: reorganize licensing documentation under `docs/legal/` and contributor guidance under `.github/`; update references and distribution staging without changing license terms or game behavior.
+diff --git a/spellcross-remaster-main/source/LZ_spell.cpp b/spellcross-remaster-main/source/LZ_spell.cpp
+index 40c1129d3fba4e5abd152d0940b769c003b309c9..8021e311760abd2bbe259c599605dbb31645f40d 100644
+--- a/spellcross-remaster-main/source/LZ_spell.cpp
++++ b/spellcross-remaster-main/source/LZ_spell.cpp
+@@ -31,6 +31,8 @@
+ #include "LZ_spell.h"
+ 
+ #include <cstdint>
++#include <cstring>
++#include <algorithm>
+ #include <limits>
+ #include <stdexcept>
+ //---------------------------------------------------------------------------
+@@ -46,8 +48,9 @@ uint8_t gu8(uint8_t **p)
+ // get u16 from stream
+ uint16_t gu16(uint8_t**p)
+ {
+-	uint16_t w = *((uint16_t*)(*p));
+-	*p = (uint8_t*)(((uint16_t*)*p) + 1);
++	// macOS port: dictionary headers need not be aligned.
++	uint16_t w = (*p)[0] | (uint16_t((*p)[1]) << 8);
++	*p += 2;
+ 	return(w);
+ }
+ 
+@@ -67,7 +70,7 @@ int LZWdct::Load(uint8_t **src, uint8_t *end)
+ 	int i;
+ 
+ 	// check parameters
+-	if(!src || !end)
++	if(!src || !*src || !end || end - *src < 3)
+ 	{
+ 		return(1);
+ 	}
+@@ -79,6 +82,9 @@ int LZWdct::Load(uint8_t **src, uint8_t *end)
+ 
+ 	// item len
+ 	ibw = gu8(src);
++	if(len < 1 || len > DMLEN || ibw < 1 || ibw > 12 ||
++		(!(len & 0x100) && end - *src < len))
++		return 1;
+ 
+ 	// get initial dictionary
+ 	for (i = 0; i < len; i++)
+@@ -129,13 +135,14 @@ LZWdct::~LZWdct(void)
+ //---------------------------------------------------------------------------
+ int LZWdct::ins(LZWdictElem *ita, LZWdictElem *itb)
+ {
+-	if(ita==NULL || itb==NULL)
++	if(!ita || !itb || cdict_len >= DMLEN || data_used > DMLEN * DMLEN - ita->len - 1)
+ 		return(1);
+ 
+ 	// copy A
+ 	cdict[cdict_len].len = ita->len + 1;
+ 	cdict[cdict_len].ofs = data_used;	
+-	std::memcpy((void*)&data[data_used], (void*)&data[ita->ofs], ita->len);
++	// The previous entry can overlap the next write after a dictionary reset.
++	std::memmove(data + data_used, data + ita->ofs, ita->len);
+ 	data_used += ita->len;
+ 	// copy first symbol of B
+ 	data[data_used++] = data[itb->ofs];
+@@ -212,19 +219,14 @@ int LZWexpand::GetWord(uint8_t** dsrc, uint8_t* dend)
+ 	}
+ 
+ 	// get word from stream
+-	uint32_t msk = mskl[dct.cbw - 1] >> (7 - bofs);
+-	union {
+-		uint32_t u32;
+-		uint8_t u8[4];
+-	}dwrd;
+-	uint8_t* wdat = (uint8_t*)(*dsrc);
+-	// bswap	
+-	dwrd.u8[3] = *wdat++;
+-	dwrd.u8[2] = *wdat++;
+-	dwrd.u8[1] = *wdat++;
+-	dwrd.u8[0] = *wdat++;
+-	// mask and align to LSB
+-	dwrd.u32 = (dwrd.u32 & msk) >> (25 + bofs - dct.cbw);
++	if(dct.cbw < 1 || dct.cbw > 12)
++		return -1;
++	const uint32_t msk = mskl[dct.cbw - 1] >> (7 - bofs);
++	// Never read past the final packed word into another archive member.
++	uint32_t word = 0;
++	for(int k = 0; k < 4 && k < dend - *dsrc; ++k)
++		word |= uint32_t((*dsrc)[k]) << (24 - 8*k);
++	word = (word & msk) >> (25 + bofs - dct.cbw);
+ 
+ 	//new offset
+ 	bofs -= dct.cbw;
+@@ -236,7 +238,7 @@ int LZWexpand::GetWord(uint8_t** dsrc, uint8_t* dend)
+ 		(*dsrc)++;
+ 	}
+ 
+-	return(dwrd.u32);
++	return(word);
+ }
+ 
+ 
+@@ -275,7 +277,7 @@ std::vector<uint8_t>& LZWexpand::Decode(uint8_t* dsrc,uint8_t* dend)
+ int LZWexpand::DecodeCore(uint8_t*dsrc, uint8_t *dend)
+ {
+ 	LZWdictElem *cwrd = NULL;
+-	LZWdictElem pwrd;
++	LZWdictElem pwrd{};
+ 	int ccd;
+ 
+ 	// reset local output buffer
+@@ -295,7 +297,8 @@ int LZWexpand::DecodeCore(uint8_t*dsrc, uint8_t *dend)
+ 	*dest = NULL;*/
+ 	
+ 	// load dictionary (clears the old one)
+-	dct.Load(&dsrc, dend);
++	if(dct.Load(&dsrc, dend))
++		return 1;
+ 
+ 	// init bitstream
+ 	GetWord(NULL, NULL);
+@@ -324,8 +327,8 @@ int LZWexpand::DecodeCore(uint8_t*dsrc, uint8_t *dend)
+ 				// too long - leave (this should never happen but if so ...)
+ 				return(3);
+ 			}
+-			if(pwrd.len != 0)
+-				std::memcpy((void*)temp_chunk,(void*)pwrd.data,pwrd.len);
++			if(pwrd.len != 0 && pwrd.data != temp_chunk)
++				std::memcpy(temp_chunk, pwrd.data, pwrd.len);
+ 			pwrd.data = temp_chunk;
+ 
+ 			// now clear dictionary
+@@ -372,9 +375,11 @@ int LZWexpand::DecodeCore(uint8_t*dsrc, uint8_t *dend)
+ 
+ 		// write chunk to local output buffer:
+ 		//  ###note: this is much faster than using vector resize every time even if preallocated by reserve()
+-		int min_size = output_size + cwrd->len;
++		if(cwrd->len > std::numeric_limits<int>::max() - output_size)
++			return 1;
++		const size_t min_size = output_size + cwrd->len;
+ 		if(buffer.size() < min_size)
+-			buffer.resize(buffer.size()*2);
++			buffer.resize((std::max)(buffer.size()*2, min_size));
+ 		std::memcpy(&buffer[output_size], cwrd->data, cwrd->len);
+ 		output_size += cwrd->len;
+ 
+diff --git a/spellcross-remaster-main/source/cxxmidi/file.hpp b/spellcross-remaster-main/source/cxxmidi/file.hpp
+index da0118150e898e4cacfc542adc0706cd3d7b296c..a9fd876dd2d98188240ed20c93b812aae4898b6c 100644
+--- a/spellcross-remaster-main/source/cxxmidi/file.hpp
++++ b/spellcross-remaster-main/source/cxxmidi/file.hpp
+@@ -25,6 +25,7 @@ SOFTWARE.
+ 
+ #include <chrono>  // NOLINT() CPP11_INCLUDES
+ #include <cstdint>
++#include <filesystem>
+ #include <fstream>
+ #include <iostream>
+ #include <limits>
+@@ -116,7 +117,7 @@ File::File(std::vector<uint8_t> &data) : time_division_(500)
+ 
+ int File::SaveAs(std::wstring path)
+ {
+-  std::ofstream out_file(path, std::ios_base::binary);
++  std::ofstream out_file(std::filesystem::path(path), std::ios_base::binary);
+ 
+   if (!out_file.good()) {
+     return(1);
+@@ -230,7 +231,7 @@ void File::SetTimeDivision(uint16_t time_division) {
+ int File::Load(std::wstring path)
+ {
+     // open file
+-    std::ifstream file(path,std::ifstream::in | std::ifstream::binary | std::ifstream::ate);
++    std::ifstream file(std::filesystem::path(path),std::ifstream::in | std::ifstream::binary | std::ifstream::ate);
+ 
+     if(!file.is_open()) {
+ #ifndef CXXMIDI_QUIET
+diff --git a/spellcross-remaster-main/source/cxxmidi/guts/endianness.hpp b/spellcross-remaster-main/source/cxxmidi/guts/endianness.hpp
+index 0eb8cffa7833015c8a40715e532654f8ca8ca857..6417a5accebe654917c46d632511ab2517b9fa9b 100644
+--- a/spellcross-remaster-main/source/cxxmidi/guts/endianness.hpp
++++ b/spellcross-remaster-main/source/cxxmidi/guts/endianness.hpp
+@@ -26,7 +26,7 @@ SOFTWARE.
+ #include <cstdint>
+ #include <fstream>
+ #include <iostream>
+-#include <cxxmidi\guts\FileData.hpp>
++#include <cxxmidi/guts/FileData.hpp>
+ 
+ namespace cxxmidi {
+ namespace guts {
+diff --git a/spellcross-remaster-main/source/cxxmidi/output/default.hpp b/spellcross-remaster-main/source/cxxmidi/output/default.hpp
+index 4d257e20ee31774f9dc80d88b9cf641db55f5d19..76cbee35e44f7f2c02c8dbeadeb5ad6fd52171f0 100644
+--- a/spellcross-remaster-main/source/cxxmidi/output/default.hpp
++++ b/spellcross-remaster-main/source/cxxmidi/output/default.hpp
+@@ -30,6 +30,16 @@ namespace cxxmidi {
+         typedef output::Windows Default;
+     }  // namespace output
+ }  // namespace cxxmidi
++#elif defined(__APPLE__) && defined(SPELLCROSS_SILENT_REPLAY)
++#include <cxxmidi/output/null.hpp>
++namespace cxxmidi::output {
++// Reloaded extends the output interface with volume and port selection.
++class Default : public Null {
++ public:
++  explicit Default(unsigned int = 0) {}
++  void SetVolume(double) override {}
++};
++}
+ #elif __APPLE__  // Mac OS X
+ #error "CxxMidi: OSX Midi output not yet implemented"
+ #elif __unix  // Linux, *BSD, Mac OS X
+diff --git a/spellcross-remaster-main/source/fs_archive.cpp b/spellcross-remaster-main/source/fs_archive.cpp
+index 3a27e517a4a6f837bab11d369d9c8df277187e5c..5a620fe26edd59bd67a9e854d09c9b36b019c1ea 100644
+--- a/spellcross-remaster-main/source/fs_archive.cpp
++++ b/spellcross-remaster-main/source/fs_archive.cpp
+@@ -79,7 +79,6 @@ static bool looks_like_spellcross_lz(const uint8_t* buf, size_t len)
+ // load entire archive file
+ FSarchive::FSarchive(wstring path, int options)
+ {
+-	m_lzw = NULL;
+ 	m_fs_name = std::filesystem::path(path).filename().string();
+ 	Append(path, options);
+ }
+@@ -87,32 +86,29 @@ FSarchive::FSarchive(wstring path, int options)
+ // load more data to FS archive object
+ void FSarchive::Append(wstring path,int options)
+ {
+-	// try to open FS archive
+-	m_file_path = path;
+-	ifstream fr(path,ios::in | ios::binary);
++	// macOS port: use native paths and validate the on-disk directory before allocating.
++	const auto archive = filesystem::absolute(filesystem::path(path));
++	ifstream fr(archive, ios::binary | ios::ate);
+ 	if(!fr)
+-		throw runtime_error(string_format("Cannot open \"%ls\"!",path.c_str()));
+-
+-	// init LZW decoder?
+-	m_options = options;
+-	if(options & Options::DELZ_ALL && !m_lzw)
+-	{
+-		m_lzw = new LZWexpand(1000000);
+-		if(!m_lzw)
+-			throw runtime_error("Cannot create LZW decoder!");
+-	}
+-
+-	// get count of files in archive
++		throw runtime_error("Cannot open archive: " + archive.string());
++	const auto bytes = fr.tellg();
++	fr.seekg(0);
+ 	uint32_t count;
+-	fr.read((char*)&count,sizeof(uint32_t));
+-
+-	// rellocate file list
+-	m_files.reserve(m_files.size() + count);
++	constexpr size_t entry_size = 13 + 2 * sizeof(uint32_t);
++	if(!fr.read(reinterpret_cast<char*>(&count), sizeof(count)) ||
++		count > (static_cast<uint64_t>(bytes) - sizeof(count)) / entry_size)
++		throw runtime_error("Invalid FS directory");
++	if((options & Options::DELZ_ALL) && !m_lzw)
++		m_lzw = std::make_unique<LZWexpand>(1000000);
++	std::vector<std::unique_ptr<FSfile>> pending;
++	pending.reserve(count);
+ 
+ 	for(uint32_t i = 0; i < count; i++)
+ 	{	
+ 		// make file record
+-		FSfile *file = new FSfile();
++		auto file = std::make_unique<FSfile>();
++		file->archive_path = archive;
++		file->options = options;
+ 		
+ 		//read file name
+ 		char name[14];
+@@ -127,6 +123,8 @@ void FSarchive::Append(wstring path,int options)
+ 		// get file len
+ 		uint32_t aflen;
+ 		fr.read((char*)&aflen,sizeof(uint32_t));
++		if(!fr || uint64_t(afofs) + aflen > static_cast<uint64_t>(bytes))
++			throw runtime_error("Invalid FS member range");
+ 
+ 		// file position and size on FS
+ 		file->file_size = aflen;
+@@ -146,7 +144,8 @@ void FSarchive::Append(wstring path,int options)
+ 			file->data.resize(aflen);
+ 			streampos next = fr.tellg();
+ 			fr.seekg(afofs);
+-			fr.read((char*)file->data.data(),aflen);
++			if(!fr.read(reinterpret_cast<char*>(file->data.data()),aflen))
++				throw runtime_error("Incomplete FS member");
+ 			fr.seekg(next);
+ 
+ 			// optional deLZ of known types
+@@ -166,7 +165,6 @@ void FSarchive::Append(wstring path,int options)
+ 						auto &dec = m_lzw->Decode(cur.data(), cur.data() + cur.size());
+ 						if(dec.empty())
+ 						{
+-							delete file;
+ 							throw std::runtime_error(string_format("DeLZ of file \"%s\" failed!",name));
+ 						}
+ 						cur = dec;
+@@ -179,11 +177,11 @@ void FSarchive::Append(wstring path,int options)
+ 		}
+ 
+ 		// store file data to list
+-		m_files.push_back(file);
++		pending.push_back(std::move(file));
+ 	}
+-
+-	// close file
+-	fr.close();
++	m_files.reserve(m_files.size() + count);
++	for(auto& file : pending)
++		m_files.push_back(file.release());
+ }
+ 
+ // load file data for given file record if not loaded before
+@@ -193,22 +191,23 @@ int FSarchive::LoadFile(FSfile *fsfile)
+ 		return(0);
+ 
+ 	// try open FS archive
+-	ifstream fr(m_file_path,ios::in | ios::binary);
++	ifstream fr(fsfile->archive_path, ios::binary);
+ 	if(!fr)
+ 		return(1);
+ 
+ 	// load file data to buffer
+ 	fsfile->data.resize(fsfile->file_size);	
+ 	fr.seekg(fsfile->file_pos);
+-	fr.read((char*)fsfile->data.data(),fsfile->file_size);
++	if(!fr.read(reinterpret_cast<char*>(fsfile->data.data()), fsfile->file_size))
++		return(1);
+ 	fr.close();
+ 	
+ 	// optional deLZ of known types
+ 	if(m_lzw)
+ 	{
+ 		std::string ext = std::filesystem::path(fsfile->name).extension().string();
+-		if(m_options & Options::DELZ_LZ && ext.compare(".LZ") == 0
+-			|| m_options & Options::DELZ_LZ0 && ext.compare(".LZ0") == 0)
++		if((fsfile->options & Options::DELZ_LZ && ext == ".LZ")
++			|| (fsfile->options & Options::DELZ_LZ0 && ext == ".LZ0"))
+ 		{
+ 			std::vector<uint8_t> cur = fsfile->data;
+ 			const int kMaxDepth = 4;
+@@ -251,7 +250,7 @@ int FSarchive::FreeFileData(const char *name)
+ {
+ 	for(auto& file : m_files)
+ 	{
+-		if(_strcmpi(file->name.c_str(),name) == 0)
++		if(iequals(file->name,name))
+ 		{
+ 			FreeFileData(file);
+ 			return(0);
+@@ -274,9 +273,6 @@ FSarchive::~FSarchive()
+ 	for(auto & file : m_files)
+ 		delete file;
+ 	m_files.clear();
+-
+-	if(m_lzw)
+-		delete m_lzw;
+ }
+ 
+ // return files count
+@@ -300,7 +296,7 @@ int FSarchive::GetFile(const char* name, uint8_t** data, int* size)
+ {
+ 	for(auto & file : m_files)
+ 	{
+-		if (_strcmpi(file->name.c_str(), name) == 0)
++		if (iequals(file->name, name))
+ 		{
+ 			if(!file->is_loaded)
+ 			{
+@@ -334,8 +330,8 @@ string FSarchive::GetFile(const char* name)
+ 	int size;
+ 	if(GetFile(name, &data, &size))
+ 		return(text);
+-	text.resize(size);
+-	memcpy(&text[0],data,size);
++	if(size)
++		text.assign(reinterpret_cast<const char*>(data), size);
+ 	return(text);
+ }
+ 
+@@ -389,8 +385,18 @@ int FSarchive::DumpToFolder(const std::filesystem::path& folder, bool skip_exist
+ {
+         try
+         {
+-                std::filesystem::create_directories(folder);
+-                std::filesystem::path archive_dir = folder / GetFSname(false);
++                // A cache is flat. Reject unsafe paths before writing or pruning anything.
++                auto safe_name = [](const std::string& name) {
++                        return !name.empty() && name != "." && name != ".." &&
++                               name.find_first_of("/\\:") == std::string::npos;
++                };
++                const auto stem = GetFSname(false);
++                if(!safe_name(stem)) return 1;
++                std::filesystem::path archive_dir = folder / stem;
++                if(std::filesystem::is_symlink(archive_dir)) return 1;
++                for(const auto* file : m_files)
++                        if(!safe_name(file->name) || std::filesystem::is_symlink(archive_dir / file->name))
++                                return 1;
+                 std::filesystem::create_directories(archive_dir);
+ 
+                 // temp/<archive> is a cache mirror, not an overlay.  When the
+diff --git a/spellcross-remaster-main/source/fs_archive.h b/spellcross-remaster-main/source/fs_archive.h
+index 6096170b6a905d16006155dd270e7a715e611c93..d8e4867a841d754dd9a85bef92370391dd8194ea 100644
+--- a/spellcross-remaster-main/source/fs_archive.h
++++ b/spellcross-remaster-main/source/fs_archive.h
+@@ -30,6 +30,7 @@
+ #include <string>
+ #include <cstdint>
+ #include <filesystem>
++#include <memory>
+ #include "LZ_spell.h"
+ 
+ class FSarchive
+@@ -49,6 +50,9 @@ class FSarchive
+ 		class FSfile
+ 		{
+ 		public:
++			// macOS port: lazy reads must reopen the owning archive, even after Append.
++			std::filesystem::path archive_path;
++			int options;
+ 			bool is_loaded;
+ 			std::streampos file_pos;
+ 			uint32_t file_size;
+@@ -63,7 +67,7 @@ class FSarchive
+ 		int GetFile(const char* name, uint8_t** data, int* size);
+ 		int GetFile(std::string &name,uint8_t** data,int* size);
+ 		int GetFile(int id, uint8_t** data, int* size, const char** name=NULL);		
+-		inline std::string GetFile(const char* name);
++		std::string GetFile(const char* name);
+ 		std::string GetFile(std::string& name);
+ 		int FreeFileData(const char* name);
+ 		int FreeFileData(std::string name);
+@@ -76,10 +80,8 @@ class FSarchive
+ 
+ 	private:			
+ 		
+-		int m_options;
+-		std::wstring m_file_path;
+ 		std::string m_fs_name;
+-		LZWexpand* m_lzw;
++		std::unique_ptr<LZWexpand> m_lzw;
+ 		std::vector<FSfile*> m_files;
+ 		int LoadFile(FSfile* fsfile);
+ 		int FreeFileData(FSfile* fsfile);
+diff --git a/spellcross-remaster-main/source/fsu_archive.cpp b/spellcross-remaster-main/source/fsu_archive.cpp
+index d641b020b98af98748f69f33985706d39a291b27..f7e4bce98133441bfce6a44abee5d2d02d827355 100644
+--- a/spellcross-remaster-main/source/fsu_archive.cpp
++++ b/spellcross-remaster-main/source/fsu_archive.cpp
+@@ -29,10 +29,13 @@
+ #undef _HAS_STD_BYTE
+ #define _HAS_STD_BYTE 0
+ 
+-#include <atomic>
++#include <algorithm>
++#include <mutex>
++#include <numbers>
+ #include "fsu_archive.h"
+ #include "advanced_rendering.h"
+-#include "sprites.h"
++#include <cmath>
++#include <future>
+ #include "LZ_spell.h"
+ #include "other.h"
+ 
+@@ -44,102 +47,77 @@
+ 
+ using namespace std;
+ 
++// macOS port: packed little-endian records and decoded rows are not aligned.
++template<typename T>
++static T readPacked(uint8_t*& src)
++{
++	T value;
++	std::memcpy(&value, src, sizeof(value));
++	src += sizeof(value);
++	return value;
++}
++
+ //---------------------------------------------------------------------------
+ // load FS archive
+ //---------------------------------------------------------------------------
+ FSUarchive::FSUarchive(std::wstring &path,std::function<void(std::string)> status_item,std::function<void(size_t,size_t)> status_progress)
+ {
+ 	// try open file
+-	ifstream fr(path, ios::in | ios::binary | ios::ate);
++	ifstream fr(filesystem::path(path), ios::binary | ios::ate);
+ 	if (!fr.is_open())
+ 		throw runtime_error("FSUarchive: failed to open archive file!");
+ 
+ 	// read to local buffer and close
+-	streampos flen = fr.tellg();
++	const streamoff flen = fr.tellg();
++	if(flen < 8) throw runtime_error("Incomplete FSU header");
+ 	fr.seekg(0);
+ 	std::vector<uint8_t> data(flen);
+-	fr.read((char*)data.data(), flen);	
+-	fr.close();
+-
+-	// read total graphic resources count
+-	uint32_t units_count = *(uint32_t*)&data[4];
+-	
+-	
+-	// --- multithreaded load (was too slow):
+-	// max cores
+-	int cores = thread::hardware_concurrency();
+-    if (cores < 1) cores = 1;
+-    std::atomic<size_t> completed{0};
+-    if (status_progress) status_progress(0, units_count);
+-    // LoadResourceGroup reports each decoded resource after LoadResource returns.
+-    auto report = [&](std::string name) {
+-        if (status_item) status_item(std::move(name));
+-        if (status_progress) status_progress(++completed, units_count);
+-    };
+-	std::vector<std::thread> threads;
+-	std::vector<std::vector<FSU_resource*>> lists(cores);
+-
+-	// load/decode:
+-	for (int k = 0; k < cores; k++)
+-		threads.emplace_back(&FSUarchive::LoadResourceGroup,this,data.data(),k,units_count,cores,&lists[k],report);
+-
+-	// wait for threads
+-	for(auto & thread : threads)
+-		thread.join();
+-
+-	// merge results
+-	for(auto & batch : lists)
+-		list.insert(list.end(),batch.begin(),batch.end());
+-
++	if(!fr.read(reinterpret_cast<char*>(data.data()), flen))
++		throw runtime_error("Incomplete FSU archive");
++	uint8_t* header = data.data() + 4;
++	const auto count = readPacked<uint32_t>(header);
++	if(!count || count > (data.size() - 8) / 9) throw runtime_error("Invalid FSU directory");
++
++	// Keep archive order independent of CPU count. Join before computing global bounds.
++	list.resize(count);
++	const auto cores = (std::min)(count, (std::max)(1u, thread::hardware_concurrency()));
++	std::mutex progress;
++	size_t completed = 0;
++	if(status_progress) status_progress(0, count);
++	std::vector<std::future<void>> workers;
++	for(unsigned first = 0; first < cores; ++first)
++		workers.push_back(std::async(std::launch::async, [&, first] {
++			LZWexpand delz(100000);
++			for(size_t k = first; k < count; k += cores)
++			{
++				auto& res = list[k];
++				res = std::make_unique<FSU_resource>();
++				if(LoadResource(data.data(), data.size(), k, res.get(), &delz))
++					throw runtime_error("Cannot decode FSU resource " + std::to_string(k));
++				std::lock_guard lock(progress);
++				if(status_item) status_item(res->name);
++				if(status_progress) status_progress(++completed, count);
++			}
++		}));
++	for(auto& worker : workers) worker.get();
++	xmin = ymin = 65536;
++	xmax = ymax = 0;
++	for(const auto& res : list)
++		for(const auto* sprite : res->list)
++		{
++			xmin = (std::min)(xmin, sprite->x_min);
++			xmax = (std::max)(xmax, sprite->x_max);
++			ymin = (std::min)(ymin, sprite->y_ofs);
++			ymax = (std::max)(ymax, sprite->y_ofs + sprite->y_size);
++		}
+ }
+ 
+-//---------------------------------------------------------------------------
+-// Close FS archive
+-//---------------------------------------------------------------------------
+-FSUarchive::~FSUarchive()
+-{
+-	for(auto item : list)
+-		delete item;
+-	list.clear();
+-}
+-
+-//---------------------------------------------------------------------------
+-// Thread that loads multiple resources
+-//---------------------------------------------------------------------------
+-int FSUarchive::LoadResourceGroup(uint8_t* data, int first, int count, int step, std::vector<FSU_resource*> *list,std::function<void(std::string)> status_item)
+-{
+-	// read total graphic resources count
+-	uint32_t max_count = *(uint32_t*)&data[4];
+-
+-	// initialize LZW decoder
+-	// note: this object should not be destroyed for each sprite otherwise ti will be slow as hell!
+-	LZWexpand delz(100000);
+-
+-	for (unsigned k = first; k < max_count; k += step)
+-	{
+-		// make new unit record
+-		FSU_resource* res = new FSU_resource();
+-		
+-		// try decode
+-		LoadResource(data, k, res, &delz);
+-
+-		if(status_item)
+-			status_item(res->name);
+-
+-		// add to list
+-		list->push_back(res);
+-
+-		if (list->size() >= (unsigned)count)
+-			break;
+-	}
+-
+-	return(0);
+-}
++FSUarchive::~FSUarchive() = default;
+ 
+ //---------------------------------------------------------------------------
+ // Load item content into list
+ //---------------------------------------------------------------------------
+-int FSUarchive::LoadResource(uint8_t *data, int rid, FSU_resource *res, LZWexpand* delz)
++int FSUarchive::LoadResource(uint8_t *data, size_t size, size_t rid, FSU_resource *res, LZWexpand* delz)
+ {
+ 	int i,j,k;
+ 
+@@ -156,23 +134,20 @@ int FSUarchive::LoadResource(uint8_t *data, int rid, FSU_resource *res, LZWexpan
+ 	}
+ 
+ 	// get unit sprite list offset in FSU data
+-	res->offset = *(uint32_t*)head;
++	res->offset = readPacked<uint32_t>(head);
++	if(res->offset > size - 2) return 1;
+ 
+ 	// go to unit sprites list
+ 	uint8_t* plist = &data[res->offset];
+ 
+ 	// read total sprites count
+-	res->tot_sprites = *(uint16_t*)plist; plist += sizeof(uint16_t);
+-			
+-	// for each sprite
+-	xmin  =65536;
+-	xmax = 0;
+-	ymin = 65536;
+-	ymax = 0;
++	res->tot_sprites = readPacked<uint16_t>(plist);
++	if(!res->tot_sprites || res->tot_sprites > (size - res->offset - 2) / 9) return 1;
++	res->list.reserve(res->tot_sprites);
+ 	for (i = 0; i < res->tot_sprites; i++)
+ 	{
+ 		// make new sprite
+-		FSU_sprite* sprite = new FSU_sprite();
++		auto sprite = std::make_unique<FSU_sprite>();
+ 
+ 		// get sprite name
+ 		std::memset((void*)sprite->name, '\0', sizeof(sprite->name));
+@@ -180,10 +155,11 @@ int FSUarchive::LoadResource(uint8_t *data, int rid, FSU_resource *res, LZWexpan
+ 		plist += 3;
+ 		
+ 		// get sprite data offset in FSU
+-		uint32_t start = *(uint32_t*)plist; plist += sizeof(uint32_t);
++		uint32_t start = readPacked<uint32_t>(plist);
+ 
+ 		// get sprite data len
+-		uint16_t len = *(uint16_t*)plist; plist += sizeof(uint16_t);
++		uint16_t len = readPacked<uint16_t>(plist);
++		if(!len || size_t(start) + len > size) return 1;
+ 
+ 		// load compressed sprite data
+ 		uint8_t* src = &data[start];
+@@ -193,31 +169,24 @@ int FSUarchive::LoadResource(uint8_t *data, int rid, FSU_resource *res, LZWexpan
+ 
+ 		// try to decode sprite archive		
+ 		auto &spr = delz->Decode(src, srce);
+-		if (spr.empty())
+-		{
+-			// something has fucked while decompressing
+-			delete sprite;
+-			return(1);
+-		}
++		if(spr.size() < 4) return 1;
+ 
+ 		// sprite data local pointer
+ 		uint8_t* sd = spr.data();
+ 		
+ 		// === decode sprite ===
+ 		// get sprite heigth
+-		sprite->y_size = *(uint16_t*)sd; sd += sizeof(uint16_t);
++		sprite->y_size = readPacked<uint16_t>(sd);
+ 
+ 		// get sprite offset
+-		sprite->y_ofs = (int)*(int16_t*)sd; sd += sizeof(int16_t);
+-		if(sprite->y_ofs < ymin)
+-			ymin = sprite->y_ofs;
++		sprite->y_ofs = readPacked<int16_t>(sd);
+ 		
+ 		// sprite data end
+ 		uint8_t *se = spr.data() + spr.size();
+ 
+ 		// alloc decoded image data (maximum possible size)
+-		uint8_t *img_data = new uint8_t[spr.size()*2];
+-		uint8_t *img = img_data;
++		std::vector<uint8_t> image(spr.size() + sprite->y_size * 2 * sizeof(int));
++		uint8_t *img = image.data();
+ 
+ 		// for each line
+ 		int lxmax = 0;
+@@ -225,16 +194,15 @@ int FSUarchive::LoadResource(uint8_t *data, int rid, FSU_resource *res, LZWexpan
+ 		for (j = 0; j < sprite->y_size; j++)
+ 		{
+ 			// check for EOF (don't know why, but some are shorter that they should be)
+-			if(sd >= (se-4))
++			if(se - sd <= 4)
+ 			{
+-				*(int*)img = 0; img += sizeof(int);
+-				*(int*)img = 0; img += sizeof(int);
++				img += 2 * sizeof(int); // zero-filled empty row
+ 				continue;
+ 			}
+ 
+ 			// get line offset
+-			int ofs = (int)*(int16_t*)sd; sd += sizeof(int16_t);
+-			*(int*)img = ofs; img += sizeof(int);
++			int ofs = readPacked<int16_t>(sd);
++			std::memcpy(img, &ofs, sizeof(ofs)); img += sizeof(ofs);
+ 			
+ 			// reserve line line item
+ 			uint8_t* llen = img; img += sizeof(int);
+@@ -244,6 +212,7 @@ int FSUarchive::LoadResource(uint8_t *data, int rid, FSU_resource *res, LZWexpan
+ 
+ 			// get partial chunks count
+ 			int par = *sd++;
++			if(se - sd < ful*4 + par*8) return 1;
+ 
+ 			// detect minimal offset
+ 			if((ful || par) && ofs<lxmin)
+@@ -259,7 +228,6 @@ int FSUarchive::LoadResource(uint8_t *data, int rid, FSU_resource *res, LZWexpan
+ 			}			
+ 			img += ful*4;
+ 			sd += ful*4;
+-			uint8_t *md = sd+4;
+ 
+ 			// read partial chunks
+ 			uint8_t *imge = img;
+@@ -268,7 +236,7 @@ int FSUarchive::LoadResource(uint8_t *data, int rid, FSU_resource *res, LZWexpan
+ 				int m;
+ 				for (m = 0; m < 4; m++)
+ 				{
+-					if(md[m])
++					if(sd[4+m])
+ 						*img++ = 0x00;
+ 					else
+ 					{
+@@ -280,7 +248,6 @@ int FSUarchive::LoadResource(uint8_t *data, int rid, FSU_resource *res, LZWexpan
+ 					}
+ 				}
+ 				sd += 8;
+-				md += 8;
+ 			}
+ 			img = imge;
+ 
+@@ -288,42 +255,19 @@ int FSUarchive::LoadResource(uint8_t *data, int rid, FSU_resource *res, LZWexpan
+ 			int xlen = (int)(imge - (llen + sizeof(int)));
+ 
+ 			// store real line len
+-			*(int*)llen = xlen;
++			std::memcpy(llen, &xlen, sizeof(xlen));
+ 
+ 			// detect maximal line len
+ 			if(ofs + xlen>lxmax)
+ 				lxmax = ofs + xlen;
+ 		}
+ 
+-		// loose LZ decoder output buffer
+-		//delete[] spr;
+-
+-		// global ymax
+-		if(sprite->y_ofs + sprite->y_size > ymax)
+-			ymax = sprite->y_ofs + sprite->y_size;
+-
+-		// store x limits
+ 		sprite->x_min = lxmin;
+ 		sprite->x_max = lxmax;
+-
+-		// global xmin
+-		if(lxmin < xmin)
+-			xmin = lxmin;
+-
+-		// global xmax
+-		if(lxmax > xmax)
+-			xmax = lxmax;
+-
+-		// store image
+-		int img_data_len = (int)(img - img_data);
+-		sprite->data = new uint8_t[img_data_len];
+-		std::memcpy((void*)sprite->data, (void*)img_data, img_data_len);
+-
+-		// loose temp image buffer
+-		delete[] img_data;		
+-
+-		// store new sprite
+-		res->list.push_back(sprite);
++		const size_t bytes = img - image.data();
++		sprite->data = new uint8_t[bytes];
++		std::memcpy(sprite->data, image.data(), bytes);
++		res->list.push_back(sprite.release());
+ 	}
+ 
+ 	/*if(strcmp(res->name,"SRANG") == 0)
+@@ -365,7 +309,7 @@ int FSUarchive::LoadResource(uint8_t *data, int rid, FSU_resource *res, LZWexpan
+ 			// frames count
+ 			res->anim.frames = i / j;
+ 			// make list of azimuths
+-			res->anim.lists = new FSU_sprite ** [res->anim.azimuths];
++			res->anim.lists = new FSU_sprite ** [res->anim.azimuths]{};
+ 			// for each azimuth:
+ 			for (int azid = 0; azid < res->anim.azimuths; azid++)
+ 			{
+@@ -403,7 +347,7 @@ int FSUarchive::LoadResource(uint8_t *data, int rid, FSU_resource *res, LZWexpan
+ 			// frames count
+ 			res->anim.frames = res->tot_sprites / 13;
+ 			// make list of azimuths
+-			res->anim.lists = new FSU_sprite * *[res->anim.slopes];
++			res->anim.lists = new FSU_sprite * *[res->anim.slopes]{};
+ 			// for each azimuth:
+ 			for(int azid = 0; azid < res->anim.slopes; azid++)
+ 			{
+@@ -425,13 +369,14 @@ int FSUarchive::LoadResource(uint8_t *data, int rid, FSU_resource *res, LZWexpan
+ 					break;
+ 
+ 			// azimuths count
++			if(j == 0) return 1;
+ 			res->anim.azimuths = j;
+ 			// slopes count
+ 			res->anim.slopes = 0;
+ 			// frames count
+ 			res->anim.frames = res->tot_sprites / j;
+ 			// make list of azimuths
+-			res->anim.lists = new FSU_sprite * *[res->anim.azimuths];
++			res->anim.lists = new FSU_sprite * *[res->anim.azimuths]{};
+ 			// for each azimuth:
+ 			for (int azid = 0; azid < res->anim.azimuths; azid++)
+ 			{
+@@ -456,6 +401,7 @@ int FSUarchive::LoadResource(uint8_t *data, int rid, FSU_resource *res, LZWexpan
+ 			res->stat.azimuths = j;
+ 			// single slope only
+ 			res->stat.slopes = res->tot_sprites / j;
++			if(res->stat.slopes > std::size(res->stat.lists)) return 1;
+ 			// make list of standing sprites, one for each azimuth		
+ 			for (int sid = 0; sid < res->stat.slopes; sid++)
+ 			{
+@@ -474,8 +420,8 @@ int FSUarchive::LoadResource(uint8_t *data, int rid, FSU_resource *res, LZWexpan
+ FSU_resource *FSUarchive::GetResource(const char* name)
+ {
+ 	for (unsigned k = 0; k < list.size(); k++)
+-		if (_strcmpi(list[k]->name, name) == 0)
+-			return(list[k]);
++		if (iequals(list[k]->name, name))
++			return list[k].get();
+ 	return(NULL);
+ }
+ 
+@@ -540,17 +486,17 @@ int FSUarchive::SaveAuxData(std::wstring path)
+ 
+ 	// close file
+ 	fw.close();
+-
+-	return(0);
++	return fw.fail() ? 1 : 0;
+ }
+ 
+ // save auxiliary data asociated to FSU archive
+-int FSUarchive::LoadAuxData(std::wstring path)
++int FSUarchive::LoadAuxData(std::wstring path) try
+ {
+ 	// create file
+ 	ifstreamext fr(path,ios::in | ios::binary);
+ 	if(!fr.is_open())
+ 		return(1);
++	fr.exceptions(ios::badbit | ios::failbit);
+ 
+ 	// store last path
+ 	aux_data_path = path;
+@@ -621,6 +567,10 @@ int FSUarchive::LoadAuxData(std::wstring path)
+ 
+ 	return(0);
+ }
++catch(const std::ios_base::failure&)
++{
++	return 1;
++}
+ 
+ 
+ 
+@@ -636,6 +586,7 @@ FSU_resource::FSU_resource()
+ 		stat.lists[k] = NULL;
+ 	stat.azimuths = 0;
+ 	stat.slopes = 0;
++	anim.slopes = 0;
+ 	anim.azimuths = 0;
+ 	anim.frames = 0;	
+ 	anim.lists = NULL;
+@@ -723,7 +674,7 @@ int FSU_resource::GetStaticFireAzim(int slope,double angle)
+ 		auto &org = origins[aid];
+ 		double dx = org.x - xy0.x;
+ 		double dy = org.y - xy0.y;
+-		double da = abs(atan2(-dy,dx)*180.0/M_PI - angle);
++		double da = abs(atan2(-dy,dx)*180.0/std::numbers::pi - angle);
+ 		if(da < angle_min)
+ 		{
+ 			angle_min = da;
+@@ -744,7 +695,7 @@ int FSU_resource::GetAnimFireAzim(double angle)
+ 		auto& org = origins[aid];
+ 		double dx = org.x - xy0.x;
+ 		double dy = org.y - xy0.y;
+-		double da = abs(atan2(-dy,dx)*180.0/M_PI - angle);
++		double da = abs(atan2(-dy,dx)*180.0/std::numbers::pi - angle);
+ 		if(da < angle_min)
+ 		{
+ 			angle_min = da;
+@@ -819,9 +770,9 @@ void FSU_sprite::Render(uint8_t* buffer, uint8_t* buf_end, int buf_x_pos, int bu
+ 	for (int y = 0; y < y_size; y++)
+ 	{
+ 		// line x-offset
+-		int offset = *(int*)data; data += sizeof(int);
++		int offset = readPacked<int>(data);
+ 		// pixels count
+-		int count = *(int*)data; data += sizeof(int);
++		int count = readPacked<int>(data);
+ 
+ 		uint8_t *line_data = data;
+ 		for(int z = 0; z < zoom; z++)
+diff --git a/spellcross-remaster-main/source/fsu_archive.h b/spellcross-remaster-main/source/fsu_archive.h
+index de60093c3d54d45eeff0b635bb493797159ddc94..90970255b8e3a318b6305a8111b16bd243851150 100644
+--- a/spellcross-remaster-main/source/fsu_archive.h
++++ b/spellcross-remaster-main/source/fsu_archive.h
+@@ -30,7 +30,8 @@
+ #define fsu_archiveH
+ //---------------------------------------------------------------------------
+ #include "LZ_spell.h"
+-#include "sprites.h"
++// macOS port: archive decoding is independent of wxWidgets previews.
++#include <memory>
+ #include <vector>
+ #include <fstream>
+ #include <string>
+@@ -118,10 +119,9 @@ public:
+ class FSUarchive{
+ 	private:
+ 		// graphics resource list
+-		std::vector<FSU_resource*> list;		
+-		
+-		int LoadResource(uint8_t* data, int rid, FSU_resource* res, LZWexpand* delz);
+-		int LoadResourceGroup(uint8_t* data, int first, int count, int step, std::vector<FSU_resource*> *list,std::function<void(std::string)> status_item=NULL);
++		std::vector<std::unique_ptr<FSU_resource>> list;
++
++		int LoadResource(uint8_t* data, size_t size, size_t rid, FSU_resource* res, LZWexpand* delz);
+ 
+ 		std::wstring aux_data_path;
+ 
+diff --git a/spellcross-remaster-main/source/map.cpp b/spellcross-remaster-main/source/map.cpp
+index 09bc5c6da04e8b5b68a8c58c8c038b04bcd67b5e..f061db57e5707b1799557623c606ccdb74a21344 100644
+--- a/spellcross-remaster-main/source/map.cpp
++++ b/spellcross-remaster-main/source/map.cpp
+@@ -372,7 +372,7 @@ void MapSprite::SetL1(Sprite* sprite, int elev)
+ 			// The old random range sometimes returned exactly 0 HP, leaving
+ 			// a visible wall that subsequent DamageTarget() refused to hit.
+ 			const int halfHp = (std::max)(1, max_hp / 2);
+-			hp = (std::max)(1, (std::max)((10 * max_hp) / 100, rand() % halfHp));
++			hp = (std::max)(1, (std::max)((10 * max_hp) / 100, spellcross_tactical::rng::LegacyDraw() % halfHp));
+ 		}
+ 		else if (L1->is_destructed)
+ 			hp = 0;
+@@ -390,7 +390,7 @@ void MapSprite::SetL2(Sprite* sprite, int flags)
+ 		// init hit points
+ 		int max_hp = L2->destructible->hp;
+ 		if (L2->two_stage_desctruct && L2->is_destructed)
+-			hp = (std::max)((10 * max_hp) / 100, rand() % (max_hp / 2));
++			hp = (std::max)((10 * max_hp) / 100, spellcross_tactical::rng::LegacyDraw() % (max_hp / 2));
+ 		else if (L2->is_destructed)
+ 			hp = 0;
+ 		else
+@@ -786,7 +786,7 @@ void SpellMap::AdjustEnemyExperienceForDifficulty(MapUnit* enemy)
+ 	// distribution but clamp the representable result to rank 11.
+ 	base_rank = (std::clamp)(base_rank, 0, 12);
+ 
+-	int candidate_rank = base_rank + (std::rand() % 3);
++	int candidate_rank = base_rank + (spellcross_tactical::rng::LegacyDraw() % 3);
+ 	candidate_rank = (std::min)(candidate_rank, base_rank + 1);
+ 	candidate_rank = (std::clamp)(candidate_rank, 0, 11);
+ 	const int candidate_level = candidate_rank + 1;
+@@ -1002,7 +1002,7 @@ MapSound* SpellMap::GetRandomSound(double* left, double* right)
+ 		return(NULL);
+ 
+ 	// get random sound
+-	auto sound = list[rand() % list.size()];
++	auto sound = list[spellcross_tactical::rng::LegacyDraw() % list.size()];
+ 	auto pos = sound->GetPosition();
+ 
+ 	// relative sound position normalized to +-1.0
+diff --git a/spellcross-remaster-main/source/other.cpp b/spellcross-remaster-main/source/other.cpp
+index c09c157c25847128dc75f577945a6fd77a045904..8d4ac2d89696edc37d78172caaf77f5e1f8d4d9e 100644
+--- a/spellcross-remaster-main/source/other.cpp
++++ b/spellcross-remaster-main/source/other.cpp
+@@ -29,14 +29,47 @@
+ #include <regex>
+ #include <limits>
+ #include <stdexcept>
++#include <algorithm>
++#include <chrono>
++#include <cmath>
++#include <cctype>
++#ifdef _WIN32
+ #include <Windows.h>
+-
++#else
++#include <bit>
++#include <iconv.h>
++
++// macOS port: wide strings are UTF-32, not the UTF-16 used by Win32.
++// Convert explicit byte counts so embedded NULs survive wide-to-UTF-8 conversion.
++static_assert(sizeof(wchar_t) == 4 && std::endian::native == std::endian::little);
++template<class String>
++static String transcode(const char* from, const char* to, const void* input, size_t bytes, size_t capacity)
++{
++    String result(capacity, 0);
++    iconv_t converter = iconv_open(to, from);
++    if (converter == (iconv_t)-1)
++        throw std::runtime_error("Unicode converter unavailable");
++    char* src = const_cast<char*>(static_cast<const char*>(input));
++    char* dst = reinterpret_cast<char*>(result.data());
++    size_t remaining = capacity * sizeof(typename String::value_type);
++    const auto errors = iconv(converter, &src, &bytes, &dst, &remaining);
++    iconv_close(converter);
++    if (errors != 0 || bytes != 0)
++        throw std::range_error("Invalid Unicode string");
++    result.resize(capacity - remaining / sizeof(typename String::value_type));
++    return result;
++}
++#endif
+ 
+ // Windows wchar_t uses UTF-16. Replace deprecated codecvt with strict conversions.
+ std::wstring char2wstring(const char* str)
+ {
+     if (!str)
+         throw std::invalid_argument("Null UTF-8 string");
++#ifndef _WIN32
++    const auto size = std::strlen(str);
++    return transcode<std::wstring>("UTF-8", "UTF-32LE", str, size, size);
++#else
+     const int required = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, str, -1, nullptr, 0);
+     if (required == 0)
+         throw std::range_error("Invalid UTF-8 string");
+@@ -46,6 +79,7 @@ std::wstring char2wstring(const char* str)
+         throw std::range_error("UTF-8 to UTF-16 conversion failed");
+     result.pop_back(); // Exclude the terminating NUL included by -1.
+     return result;
++#endif
+ }
+ 
+ std::wstring string2wstring(std::string str)
+@@ -61,6 +95,10 @@ std::string wstring2string(const std::wstring& str)
+     if (str.size() > static_cast<size_t>(std::numeric_limits<int>::max()))
+         throw std::length_error("UTF-16 string exceeds Windows API length limit");
+ 
++#ifndef _WIN32
++    const auto bytes = str.size() * sizeof(wchar_t);
++    return transcode<std::string>("UTF-32LE", "UTF-8", str.data(), bytes, bytes);
++#else
+     const int chars = static_cast<int>(str.size());
+     const int required = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS,
+         str.data(), chars, nullptr, 0, nullptr, nullptr);
+@@ -72,6 +110,7 @@ std::string wstring2string(const std::wstring& str)
+         str.data(), chars, result.data(), required, nullptr, nullptr) == 0)
+         throw std::range_error("UTF-16 to UTF-8 conversion failed");
+     return result;
++#endif
+ }
+ 
+ // Original Polish language tables use Windows-1250, not UTF-8.
+@@ -292,7 +331,7 @@ bool iequals(const std::string& a,const std::string& b)
+ {
+     return std::equal(a.begin(),a.end(),
+         b.begin(),b.end(),
+-        [](char a,char b) {
++        [](unsigned char a,unsigned char b) {
+             return std::tolower(a) == std::tolower(b);
+         });
+ }
+diff --git a/spellcross-remaster-main/source/other.h b/spellcross-remaster-main/source/other.h
+index f4a70c37fc66606683aabd06c3d005690b526c94..89c0920ebc1b4d256140380b000a000a1ad882ed 100644
+--- a/spellcross-remaster-main/source/other.h
++++ b/spellcross-remaster-main/source/other.h
+@@ -24,6 +24,9 @@
+ #ifndef other_H
+ #define other_H
+ 
++// macOS port: pass native filesystem paths to the binary stream constructors.
++#include <cstdint>
++#include <cstring>
+ #include <string>
+ #include <filesystem>
+ #include <fstream>
+@@ -93,7 +96,7 @@ public:
+     ofstreamext(std::string name,int options)
+         : std::ofstream(name,options) {};
+     ofstreamext(std::wstring name,int options)
+-        : std::ofstream(name,options) {};
++        : std::ofstream(std::filesystem::path(name),options) {};
+     ~ofstreamext() = default;
+     
+     int write(const char *data, long size) {
+@@ -161,7 +164,7 @@ public:
+     ifstreamext(std::string name,int options)
+         : std::ifstream(name,options) {};
+     ifstreamext(std::wstring name,int options)
+-        : std::ifstream(name,options) {};
++        : std::ifstream(std::filesystem::path(name),options) {};
+     ~ifstreamext() = default;
+ 
+     uint32_t read_u32(){
+@@ -177,7 +180,7 @@ public:
+     };
+ 
+     uint16_t read_u16() {
+-        uint16_t val;
++        uint16_t val{};
+         std::ifstream::read((char*)&val,sizeof(uint16_t));
+         return(val);
+     };
+@@ -204,9 +207,13 @@ public:
+     std::string read_str_p16()
+     {
+         uint16_t len = read_u16();
++        if(!*this || !len) {
++            setstate(std::ios::failbit);
++            return {};
++        }
+         std::string str(len,'\0');
+         std::ifstream::read(str.data(),len);
+-        str.resize(len-1);
++        str.pop_back();
+         return(str);
+     }
+ 
+diff --git a/spellcross-remaster-main/source/spell_filter.cpp b/spellcross-remaster-main/source/spell_filter.cpp
+index 9dd119bb335a66894c003bdab2e493fb6b7d5ac4..7ab5874c06b44599e47e4585aa906e9800159b87 100644
+--- a/spellcross-remaster-main/source/spell_filter.cpp
++++ b/spellcross-remaster-main/source/spell_filter.cpp
+@@ -23,7 +23,7 @@
+ 
+ #include "spell_filter.h"
+ 
+-//#include <filesystem>
++#include <filesystem>
+ #include <fstream>
+ #include <algorithm>
+ 
+@@ -87,7 +87,7 @@ void SpellFilterRec::SetFilter(uint8_t* pal,string name,double red,double green,
+ // save filter to Spellcross filter file (256 bytes long)
+ int SpellFilterRec::SaveFilter(wstring& path)
+ {
+-	ofstream fw(path,ios::out | ios::binary);
++	ofstream fw(std::filesystem::path(path),ios::out | ios::binary);
+ 	if(!fw.is_open())
+ 		return(1);
+ 	fw.write((char*)filter, sizeof(filter));
+diff --git a/spellcross-remaster-main/source/spell_font.cpp b/spellcross-remaster-main/source/spell_font.cpp
+index dbe6dc9e2423ad55868c79bb2be1d29a05d81dbb..9f7e3c23934bf4ef1d189952d5bf0f686cc6ca65 100644
+--- a/spellcross-remaster-main/source/spell_font.cpp
++++ b/spellcross-remaster-main/source/spell_font.cpp
+@@ -30,6 +30,7 @@
+ #include <vector>
+ #include <fstream>
+ #include <stdexcept>
++#include <filesystem>
+ #include <algorithm>
+ #include <limits>
+ 
+@@ -72,12 +73,12 @@ SpellFontSymbol::SpellFontSymbol(uint8_t** buf,uint8_t* buf_end,int sym_h)
+ 		name = get_string_null(buf,buf_end);
+ 
+ 		if(*buf >= buf_end)
+-			throw std::exception("Ivalid data in SimpleFont2.0 symbol!");
++			throw std::runtime_error("Invalid data in SimpleFont2.0 symbol!");
+ 		int sym_w = (int)(unsigned)**buf;(*buf)++;
+ 
+ 		// check data consistency
+-		if(*buf + 32*32 >= buf_end)
+-			throw std::exception("Ivalid data in SimpleFont2.0 symbol!");
++		if(buf_end - *buf <= 32*32)
++			throw std::runtime_error("Invalid data in SimpleFont2.0 symbol!");
+ 
+ 		// load pixels
+ 		pixels.resize(sym_h);
+@@ -103,16 +104,16 @@ SpellFontSymbol::SpellFontSymbol(uint8_t** buf,uint8_t* buf_end,int sym_h)
+ 
+ 		// get symbol size
+ 		if(*buf >= buf_end)
+-			throw std::exception("Ivalid data in FONT_001.FNT!");
++			throw std::runtime_error("Invalid data in FONT_001.FNT!");
+ 		int sym_w = (int)(unsigned)**buf;(*buf)++;
+ 		if(*buf >= buf_end)
+-			throw std::exception("Ivalid data in FONT_001.FNT!");
++			throw std::runtime_error("Invalid data in FONT_001.FNT!");
+ 		int sym_h = (int)(unsigned)**buf;(*buf)++;
+ 
+ 		// check data integrity
+ 		int sym_size = (sym_w/8 + (sym_w%8)?1:0)*sym_h;
+-		if(*buf + sym_size > buf_end)
+-			throw std::exception("Ivalid data in FONT_001.FNT!");
++		if(buf_end - *buf < sym_size)
++			throw std::runtime_error("Invalid data in FONT_001.FNT!");
+ 
+ 		// decode symbol pixels
+ 		name = "";
+@@ -165,7 +166,7 @@ SpellFont::SpellFont(uint8_t* data, int len)
+ 	
+ 	// get chars count
+ 	if(len < 1)
+-		throw std::exception("Ivalid data in FONT_001.FNT!");
++		throw std::runtime_error("Invalid data in FONT_001.FNT!");
+ 	int count = (int)((unsigned)data[0]);
+ 
+ 	// store font name
+@@ -176,7 +177,7 @@ SpellFont::SpellFont(uint8_t* data, int len)
+ 	m_max_x = 0;
+ 
+ 	if(3 > len)
+-		throw std::exception("Ivalid data in FONT_001.FNT!");
++		throw std::runtime_error("Invalid data in FONT_001.FNT!");
+ 	int sym_w = (int)(unsigned)data[1];
+ 	int sym_h = (int)(unsigned)data[2];
+ 
+@@ -216,7 +217,7 @@ SpellFont::SpellFont(uint8_t* data, int len)
+ SpellFont::SpellFont(std::wstring font_path)
+ {
+ 	// try open file
+-	ifstream fr(font_path.c_str(), ios::in | ios::binary | ios::ate);
++	ifstream fr(std::filesystem::path(font_path), ios::in | ios::binary | ios::ate);
+ 	if(!fr.is_open())
+ 		throw runtime_error("Cannot open font file!");
+ 
+@@ -234,7 +235,7 @@ SpellFont::SpellFont(std::wstring font_path)
+ 	const char *simple_font_mark = "SMfont_generV2.0";
+ 	const size_t mark_len = strlen(simple_font_mark);
+ 	if(data.size() < mark_len)
+-		throw std::exception("Ivalid data in font file!");
++		throw std::runtime_error("Invalid data in font file!");
+ 	int is_simple_font20 = memcmp(data.data(), simple_font_mark, mark_len) == 0;
+ 
+ 	if(!is_simple_font20)
+diff --git a/spellcross-remaster-main/source/spell_graphics.cpp b/spellcross-remaster-main/source/spell_graphics.cpp
+index b9ea1050510172682f047a6871444c2a10d8167c..9ba7ff2d378464c38434eb496e1a173cc7030f65 100644
+--- a/spellcross-remaster-main/source/spell_graphics.cpp
++++ b/spellcross-remaster-main/source/spell_graphics.cpp
+@@ -34,6 +34,7 @@
+ #include "wx/dcgraph.h"
+ #include "wx/dcbuffer.h"
+ #include <wx/rawbmp.h>
++#include <stdexcept>
+ #include <algorithm>
+ #include <cstring>
+ 
+@@ -591,7 +592,7 @@ SpellProjectile::SpellProjectile(SpellGraphicItem& glyph)
+ 	// identify projectile direction
+ 	int direction = hex2num(glyph.name[2]);
+ 	if(direction < 0 || direction > 15)
+-		throw std::exception("Invalid name of projection GFK file!");
++		throw std::runtime_error("Invalid name of projection GFK file!");
+ 
+ 	// init glyphs
+ 	for(int k = 0; k < 16; k++)
+diff --git a/spellcross-remaster-main/source/spell_map_event.cpp b/spellcross-remaster-main/source/spell_map_event.cpp
+index b3509f2a9ffc8a613bf61649c5b2071abea04f61..e077f77a626b40ada5e302a78ceffaa9f3224c37 100644
+--- a/spellcross-remaster-main/source/spell_map_event.cpp
++++ b/spellcross-remaster-main/source/spell_map_event.cpp
+@@ -24,6 +24,7 @@
+ #include "spell_map_event.h"
+ #include "spell_units.h"
+ #include "map.h"
++#include "tactical_rng.h"
+ #include "other.h"
+ #include <stdexcept>
+ #include <tuple>
+@@ -1005,7 +1006,7 @@ void SpellMapEvents::ResetEvents()
+ 	{
+ 		evt->is_done = false;
+ 		evt->next = NULL;
+-		evt->hide = evt->probability < rand()%101;
++		evt->hide = evt->probability < spellcross_tactical::rng::LegacyDraw() % 101;
+ 		for(auto & text : evt->texts)
+ 			text.is_done = false;
+ 		for(auto& unit : evt->units)
+diff --git a/spellcross-remaster-main/source/spell_midi.cpp b/spellcross-remaster-main/source/spell_midi.cpp
+index ead0eb9974ba291b70a690041082caabba1e9e8f..aba4623538fbbb4d6548a75b44f6768ef8f37682 100644
+--- a/spellcross-remaster-main/source/spell_midi.cpp
++++ b/spellcross-remaster-main/source/spell_midi.cpp
+@@ -179,7 +179,7 @@ int SpellMIDIfile::SaveAs(std::wstring path)
+ {
+     if(m_raw.empty())
+         return(1);
+-    ofstream fw(path,ios::out | ios::binary);
++    ofstream fw(std::filesystem::path(path),ios::out | ios::binary);
+     if(!fw)
+         return(1);
+     fw.write((char*)m_raw.data(),m_raw.size());
+@@ -322,7 +322,7 @@ int SpellMIDI::Play(std::string name)
+ int SpellMIDI::Play(std::wstring path)
+ {
+     // read file local buffer and close
+-    ifstream fr(path,ios::in | ios::binary | ios::ate);
++    ifstream fr(std::filesystem::path(path),ios::in | ios::binary | ios::ate);
+     if(!fr)
+         return(1);
+     streampos flen = fr.tellg();
+diff --git a/spellcross-remaster-main/source/spell_units.cpp b/spellcross-remaster-main/source/spell_units.cpp
+index 9b39228e6c522882409ecd874fdaffe8a1e5ffaf..e6164c5b009a5ae0c8d1a263975bb6254f2bca70 100644
+--- a/spellcross-remaster-main/source/spell_units.cpp
++++ b/spellcross-remaster-main/source/spell_units.cpp
+@@ -36,6 +36,7 @@
+ #include "spellcross.h"
+ #include "spell_map_event.h"
+ #include "map.h"
++#include "tactical_rng.h"
+ #include <sstream>
+ #include <vector>
+ #include <stdexcept>
+@@ -1519,7 +1520,7 @@ int MapUnit::InitExperience(int level)
+ 	int lev_a = unit->GetExperiencePts(experience_level);
+ 	int lev_b = unit->GetNextExperiencePts(experience_level);
+ 	int half_interval = (lev_b - lev_a)/2;
+-	experience = lev_a + (half_interval > 0 ? rand()%half_interval : 0);
++	experience = lev_a + (half_interval > 0 ? spellcross_tactical::rng::LegacyDraw() % half_interval : 0);
+ 
+ 	return(experience);
+ }
+@@ -2182,7 +2183,7 @@ MapUnit::AttackResult MapUnit::DamageTarget(MapUnit* target)
+ 
+ 	auto rnd = [](int exclusive) -> int
+ 	{
+-		return exclusive > 0 ? (std::rand() % exclusive) : 0;
++		return exclusive > 0 ? (spellcross_tactical::rng::LegacyDraw() % exclusive) : 0;
+ 	};
+ 	auto rank_of = [](const MapUnit* u) -> int
+ 	{
+diff --git a/spellcross-remaster-main/source/spell_video.cpp b/spellcross-remaster-main/source/spell_video.cpp
+index c2be3bc85bea7e1be1dd110ea201f8bcdd198b55..f564881ef122a2f1da918211ad47d3b8cd6a9e6c 100644
+--- a/spellcross-remaster-main/source/spell_video.cpp
++++ b/spellcross-remaster-main/source/spell_video.cpp
+@@ -130,7 +130,7 @@ std::vector<std::string> SpellVideoResources::GetNames(std::string wild)
+ SpellVideo::SpellVideo(std::wstring path)
+ {
+ 	// try open file
+-	ifstream fr(path.c_str(),ios::in | ios::binary | ios::ate);
++	ifstream fr(std::filesystem::path(path),ios::in | ios::binary | ios::ate);
+ 	if(!fr.is_open())
+ 		throw runtime_error("Cannot open video file!");
+ 
+@@ -160,7 +160,7 @@ SpellVideo::SpellVideo(std::wstring path)
+ 	{		
+ 		// try open complement wave file
+ 		std::wstring wave_path = std::filesystem::path(path).replace_extension("").wstring();
+-		ifstream frw(wave_path.c_str(),ios::in | ios::binary | ios::ate);
++		ifstream frw(std::filesystem::path(wave_path),ios::in | ios::binary | ios::ate);
+ 		if(!frw.is_open())
+ 			throw runtime_error("Cannot open complement wave file!");
+ 
+@@ -197,7 +197,7 @@ SpellVideo::SpellVideo(FSarchive* fs,std::string name)
+ 	uint8_t *v_data;
+ 	int v_size;
+ 	if(fs->GetFile(name, &v_data, &v_size))
+-		throw runtime_error(string_format("Loading video file: video file \"%s\" not found in archive!",name));
++		throw runtime_error(string_format("Loading video file: video file \"%s\" not found in archive!",name.c_str()));
+ 	
+ 	std::string ext = std::filesystem::path(name).extension().string();
+ 	std::transform(ext.begin(), ext.end(), ext.begin(), ::toupper);
+@@ -219,7 +219,7 @@ SpellVideo::SpellVideo(FSarchive* fs,std::string name)
+ 		{
+ 			std::string audio_name = std::filesystem::path(name).replace_extension("").string();
+ 			if(fs->GetFile(audio_name,&a_data,&a_size))
+-				throw runtime_error(string_format("Loading video file: complement audio file \"%s\" not found in archive!",audio_name));
++				throw runtime_error(string_format("Loading video file: complement audio file \"%s\" not found in archive!",audio_name.c_str()));
+ 		}
+ 
+ 		// try decode
+@@ -646,7 +646,7 @@ int SpellVideo::SaveFrames(std::wstring folder_path)
+ 		auto frame = &frames[fid];
+ 
+ 		// frame path
+-		wstring path = std::filesystem::path(folder_path) / std::filesystem::path(string_format("frame_%04d.raw",fid));
++		const auto path = std::filesystem::path(folder_path) / string_format("frame_%04d.raw",fid);
+ 
+ 		// store frame file
+ 		ofstream fw(path,ios::out | ios::binary);
+@@ -657,7 +657,7 @@ int SpellVideo::SaveFrames(std::wstring folder_path)
+ 	}
+ 
+ 	// store frame file
+-	wstring path = std::filesystem::path(folder_path) / std::filesystem::path("audio.raw");
++	const auto path = std::filesystem::path(folder_path) / "audio.raw";
+ 	ofstream fw(path,ios::out | ios::binary);
+ 	if(!fw.is_open())
+ 		return(1);
+diff --git a/spellcross-remaster-main/source/spellcross.cpp b/spellcross-remaster-main/source/spellcross.cpp
+index 22079aec48b4945c2ecf29660b90647b1144ad10..012934c16aec49d8055f753beb233126f8aaf32c 100644
+--- a/spellcross-remaster-main/source/spellcross.cpp
++++ b/spellcross-remaster-main/source/spellcross.cpp
+@@ -106,7 +106,7 @@ vector<SpellDefCmd*>& SpellDefSection::GetData()
+ SpellDEF::SpellDEF(wstring &path)
+ {
+ 	// try open file
+-	ifstream fr(path.c_str(), ios::in | ios::binary | ios::ate);
++	ifstream fr(std::filesystem::path(path), ios::in | ios::binary | ios::ate);
+ 	if (!fr.is_open())
+ 		throw runtime_error("Cannot open DEF file!");
+ 
+@@ -654,11 +654,14 @@ SpellData::SpellData(const SpellDataFiles& files,wstring& spec_path,std::functio
+ 			this->~SpellData();
+ 			if(status_list)
+ 				status_list("   - failed!");
+-			throw runtime_error(string_format("Loading \"%ls\" archive failed (%s)!",path,error.what()));
++			throw runtime_error(string_format("Loading \"%ls\" archive failed (%s)!",path.c_str(),error.what()));
+ 		}
+ 
+ 		// try load aux FS data
+-		wstring aux_path = std::filesystem::path(spec_path) / std::filesystem::path(name);
++		auto overlay = std::filesystem::path(spec_path) / name;
++		// Reloaded ships PUST.fs and DEVAST.fs alongside T11.FS.
++		if (!std::filesystem::exists(overlay)) overlay.replace_extension(".fs");
++		wstring aux_path = overlay.wstring();
+ 		try{			
+ 			terrain_fs->Append(aux_path);
+ 		}catch(...){
+@@ -989,14 +992,13 @@ SpellData::~SpellData()
+ // auto build sprite context from all available spellcross maps
+ int SpellData::BuildSpriteContextOfMaps(wstring folder, string terrain_name,std::function<void(std::string)> status_cb)
+ {
+-	// for each file in given folder:
+ 	int count = 0;
+ 	for(const auto& entry : std::filesystem::directory_iterator(folder))
+-	{		
+-		if(wildcmp("*.DTA",wstring2string(entry.path().filename()).c_str()))
++	{
++		const auto name = wstring2string(entry.path().filename().wstring());
++		if(wildcmp("*.DTA",name.c_str()))
+ 		{
+-			// this seems to be a map data file
+-			wstring map_path = entry.path();
++			wstring map_path = entry.path().wstring();
+ 			
+ 			// try to load map
+ 			SpellMap map;				
+@@ -1010,7 +1012,6 @@ int SpellData::BuildSpriteContextOfMaps(wstring folder, string terrain_name,std:
+ 				continue;
+ 			}
+ 
+-			string name = wstring2string(entry.path().filename());
+ 			string status = string_format("Processing map #%d: %s",++count, name.c_str());
+ 			if(status_cb)
+ 				status_cb(status);
+@@ -1033,14 +1034,13 @@ int SpellData::BuildSpriteContextOfMaps(wstring folder, string terrain_name,std:
+ // auto build house objects (DMAx_xxx tiles) from all available spellcross maps
+ int SpellData::BuildHouseObjectsOfMaps(wstring folder,string terrain_name,std::function<void(std::string)> status_cb)
+ {
+-	// for each file in given folder:
+ 	int count = 0;
+ 	for(const auto& entry : std::filesystem::directory_iterator(folder))
+ 	{
+-		if(wildcmp("*.DTA",wstring2string(entry.path().filename()).c_str()))
++		const auto name = wstring2string(entry.path().filename().wstring());
++		if(wildcmp("*.DTA",name.c_str()))
+ 		{
+-			// this seems to be a map data file
+-			wstring map_path = entry.path();
++			wstring map_path = entry.path().wstring();
+ 
+ 			// try to load map
+ 			SpellMap map;
+@@ -1054,7 +1054,6 @@ int SpellData::BuildHouseObjectsOfMaps(wstring folder,string terrain_name,std::f
+ 				continue;
+ 			}
+ 
+-			string name = wstring2string(entry.path().filename());
+ 			string status = string_format("Processing map #%d: %s",++count,name.c_str());
+ 			if(status_cb)
+ 				status_cb(status);
+diff --git a/spellcross-remaster-main/source/spellcross.h b/spellcross-remaster-main/source/spellcross.h
+index af8c23d9169ee36afabaac0314503c9d06648d38..f35cd8f7d42baae4b0722b8a2bf401571c797ad4 100644
+--- a/spellcross-remaster-main/source/spellcross.h
++++ b/spellcross-remaster-main/source/spellcross.h
+@@ -25,7 +25,9 @@
+ 
+ #pragma once
+ 
++#ifdef _WIN32
+ #include "windows.h"
++#endif
+ #include "cstdint"
+ #include <vector>
+ #include <list>
+diff --git a/spellcross-remaster-main/source/sprites.cpp b/spellcross-remaster-main/source/sprites.cpp
+index e498b6eba76af6d45c37324325854841309db933..30c88c13538dd6da696a59f137c64532aa6e10e9 100644
+--- a/spellcross-remaster-main/source/sprites.cpp
++++ b/spellcross-remaster-main/source/sprites.cpp
+@@ -35,9 +35,9 @@
+ #include "fsu_archive.h"
+ #include "map_types.h"
+ #include "map.h"
++#include "tactical_rng.h"
+ #include "spellcross.h"
+ 
+-#include "simpleini.h"
+ #include <string>
+ #include <vector>
+ #include <stdexcept>
+@@ -1277,7 +1277,7 @@ int Sprite::ShuffleContext()
+ 				int lsize = list.size();
+ 				if(lsize > 1)
+ 				{
+-					int id = rand() % lsize;
++					int id = spellcross_tactical::rng::LegacyDraw() % lsize;
+ 					auto temp = list[0];
+ 					list[0] = list[id];
+ 					list[id] = temp;
+@@ -1956,7 +1956,7 @@ Sprite* Terrain::GetSpriteWild(const char* wild, WildMode mode)
+ 			if(wildcmp(wild,sprites[k]->name.c_str()))
+ 				list[count++] = sprites[k];
+ 		if(count)
+-			ret = list[rand()%count];
++			ret = list[spellcross_tactical::rng::LegacyDraw() % count];
+ 		delete[] list;
+ 		return(ret);
+ 	}
+@@ -2370,7 +2370,7 @@ int Terrain::UpdateSpriteContext(std::function<void(std::string)> status_cb)
+ 		ref->ClearContext(2);
+ 		ref->ClearContext(3);*/
+ 
+-		string status = string_format("Processing sprite #%d: %s", ref->GetIndex(), ref->name);
++		string status = string_format("Processing sprite #%d: %s", ref->GetIndex(), ref->name.c_str());
+ 		if(status_cb)
+ 			status_cb(status);
+ 		
+@@ -2398,7 +2398,7 @@ int Terrain::UpdateSpriteContext(std::function<void(std::string)> status_cb)
+ 	// for each sprite:
+ 	for(auto const& ref : sprites)
+ 	{						
+-		string status = string_format("Verifying context for sprite #%d: %s",ref->GetIndex(),ref->name);
++		string status = string_format("Verifying context for sprite #%d: %s",ref->GetIndex(),ref->name.c_str());
+ 		if(status_cb)
+ 			status_cb(status);
+ 
+diff --git a/spellcross-remaster-main/source/tactical/map_ai_groups.cpp b/spellcross-remaster-main/source/tactical/map_ai_groups.cpp
+index 63d1f46c2cdfa209cc1f7c6f20b3fd4397f9db45..171b02daf80ad9e91ee9e38dc3cb24187c2e6b3f 100644
+--- a/spellcross-remaster-main/source/tactical/map_ai_groups.cpp
++++ b/spellcross-remaster-main/source/tactical/map_ai_groups.cpp
+@@ -26,6 +26,7 @@
+ 
+ 
+ #include "../map.h"
++#include "../tactical_rng.h"
+ #include "../runtime_diagnostics.h"
+ #include "../tactical_navigation_rules.h"
+ #include "../tactical_ai_group_rules.h"
+@@ -1782,7 +1783,7 @@ MapXY SpellMap::PrepareEnemyScoutGoal(AITacticalGroup& group)
+     const auto reachable = unit_range->FindScoutRange(leader);
+     const auto frontier = spellcross_tactical::AIScoutFrontier(reachable, leader->coor);
+     if (!frontier.empty())
+-        group.target_pos = frontier[static_cast<std::size_t>(rand()) % frontier.size()];
++        group.target_pos = frontier[static_cast<std::size_t>(spellcross_tactical::rng::LegacyDraw()) % frontier.size()];
+     return group.target_pos;
+ }
+ 
+@@ -1840,7 +1841,7 @@ MapXY SpellMap::ResolveEnemyGroupGoal(AITacticalGroup& group)
+             // Legacy order 1 chooses its own exploratory destination.  Do not
+             // reuse the DTA counter-attack-position layer as patrol waypoints.
+             if (x_size > 2 && y_size > 2)
+-                group.target_pos = MapXY(1 + rand() % (x_size - 2), 1 + rand() % (y_size - 2));
++                group.target_pos = MapXY(1 + spellcross_tactical::rng::LegacyDraw() % (x_size - 2), 1 + spellcross_tactical::rng::LegacyDraw() % (y_size - 2));
+         }
+         return group.target_pos;
+     }
+@@ -1909,9 +1910,9 @@ MapUnit* SpellMap::SelectGroupAttackTarget(MapUnit* enemy, const AITacticalGroup
+         {
+             // 0xAB7C1..0xAB857: one 0..5 roll with the difficulty/side sign.
+             if (GetGameDifficulty() == GameDifficulty::HARD)
+-                effect.difficulty_adjustment = std::rand() % 6;
++                effect.difficulty_adjustment = spellcross_tactical::rng::LegacyDraw() % 6;
+             else if (GetGameDifficulty() == GameDifficulty::EASY)
+-                effect.difficulty_adjustment = -(std::rand() % 6);
++                effect.difficulty_adjustment = -(spellcross_tactical::rng::LegacyDraw() % 6);
+         }
+         const int base_effect = retail::WeaponEffect(effect);
+         if (base_effect <= 0)
+@@ -2372,7 +2373,7 @@ bool SpellMap::MoveEnemyRandomly(MapUnit* enemy, const AITacticalGroup& group)
+     }
+     while (!candidates.empty())
+     {
+-        size_t idx = (size_t)(rand() % candidates.size());
++        size_t idx = (size_t)(spellcross_tactical::rng::LegacyDraw() % candidates.size());
+         MapXY t = candidates[idx];
+         candidates.erase(candidates.begin() + idx);
+         if (StartMove_NoRangeCheck(enemy, t))
+diff --git a/spellcross-remaster-main/source/tactical/map_ai_turn.cpp b/spellcross-remaster-main/source/tactical/map_ai_turn.cpp
+index 0fae275418bf061f4b924893da7a689c77f31ec2..e4e3a1804797b36ac5dde711c482d5bc0946b1ef 100644
+--- a/spellcross-remaster-main/source/tactical/map_ai_turn.cpp
++++ b/spellcross-remaster-main/source/tactical/map_ai_turn.cpp
+@@ -406,7 +406,7 @@ bool SpellMap::PanicTurnStep()
+ 		};
+ 
+ 		// Try to move as far as possible in a random direction. Use StartMove_NoRangeCheck (sync) to respect AP/path rules.
+-		int start_angle = rand() & 7;
++		int start_angle = spellcross_tactical::rng::LegacyDraw() & 7;
+ 		bool moved = false;
+ 		for (int pass = 0; pass < 8 && !moved; pass++)
+ 		{
+@@ -449,7 +449,7 @@ bool SpellMap::PanicTurnStep()
+ 			unit_range->ResultLock(true);
+ 
+ 			static const int dirs[8][2] = { {1,0},{-1,0},{0,1},{0,-1},{1,1},{-1,-1},{1,-1},{-1,1} };
+-			int did = rand() & 7;
++			int did = spellcross_tactical::rng::LegacyDraw() & 7;
+ 			int dirx = dirs[did][0];
+ 			int diry = dirs[did][1];
+ 
+diff --git a/spellcross-remaster-main/source/tactical/map_combat.cpp b/spellcross-remaster-main/source/tactical/map_combat.cpp
+index f48f8674de0fb8626f6e2bdebcbdab5193b64a25..80635ec4606be8a6e9ba7d04e9fac87771dfb679 100644
+--- a/spellcross-remaster-main/source/tactical/map_combat.cpp
++++ b/spellcross-remaster-main/source/tactical/map_combat.cpp
+@@ -213,7 +213,7 @@ static int _dos_morale_jitter(int base)
+ 	if (base <= 0) return 0;
+ 	const int low = (3 * base) / 4;
+ 	const int span = 2 * (base - low);
+-	return low + (span > 0 ? (std::rand() % span) : 0);
++	return low + (span > 0 ? (spellcross_tactical::rng::LegacyDraw() % span) : 0);
+ }
+ 
+ static int _morale_rank(const MapUnit* unit)
+@@ -293,12 +293,12 @@ void SpellMap::ApplyMoraleSpecialAction(MapUnit* caster)
+ 				(difficulty == GameDifficulty::EASY && !caster->is_enemy);
+ 			const bool penalized = (difficulty == GameDifficulty::HARD && !caster->is_enemy) ||
+ 				(difficulty == GameDifficulty::EASY && caster->is_enemy);
+-			const int chance_bonus = favored ? std::rand() % 16 : 0;
+-			if (std::rand() % 100 > spellcross_tactical::predator_blast::HitChance(attack, defence, chance_bonus))
++			const int chance_bonus = favored ? spellcross_tactical::rng::LegacyDraw() % 16 : 0;
++			if (spellcross_tactical::rng::LegacyDraw() % 100 > spellcross_tactical::predator_blast::HitChance(attack, defence, chance_bonus))
+ 				continue;
+-			const int attack_roll = std::rand() % 6;
+-			const int defence_roll = std::rand() % 6;
+-			const int effect_bonus = favored ? std::rand() % 6 : penalized ? -(std::rand() % 6) : 0;
++			const int attack_roll = spellcross_tactical::rng::LegacyDraw() % 6;
++			const int defence_roll = spellcross_tactical::rng::LegacyDraw() % 6;
++			const int effect_bonus = favored ? spellcross_tactical::rng::LegacyDraw() % 6 : penalized ? -(spellcross_tactical::rng::LegacyDraw() % 6) : 0;
+ 			const int effect = spellcross_tactical::predator_blast::Lethality(attack, defence, attack_roll, defence_roll, effect_bonus);
+ 			const auto damage = spellcross_tactical::predator_blast::Apply(target->man, target->unit->cnt, target->damage_remainder,
+ 				effect, target->unit->die_action_params[2] != 0);
+@@ -337,7 +337,7 @@ void SpellMap::ApplyMoraleSpecialAction(MapUnit* caster)
+ 		// Original special-effect resistance: experience rank reduces the 90%
+ 		// base chance, but every target always retains at least a 10% chance.
+ 		const int chance = (std::max)(10, 90 - _morale_rank(target) * resistance_step);
+-		if ((std::rand() % 100) >= chance)
++		if ((spellcross_tactical::rng::LegacyDraw() % 100) >= chance)
+ 			continue;
+ 
+ 		// Action 14 (Breorn) is not a morale debuff at all.  The original
+diff --git a/spellcross-remaster-main/source/tactical/map_io.cpp b/spellcross-remaster-main/source/tactical/map_io.cpp
+index 095a1e0f46b6e3ef8d41ac82f807a93166bc3e13..bc650f760a8db3b2e32bb3ac566c98bb4badab50 100644
+--- a/spellcross-remaster-main/source/tactical/map_io.cpp
++++ b/spellcross-remaster-main/source/tactical/map_io.cpp
+@@ -436,7 +436,7 @@ int SpellMap::Load(wstring& path, SpellData* spelldata)
+ 
+ 	// --- Load MAP file to buffer
+ 	// try open file
+-	ifstream fr(map_path, ios::in | ios::binary | ios::ate);
++	ifstream fr(std::filesystem::path(map_path), ios::in | ios::binary | ios::ate);
+ 	if (!fr.is_open())
+ 	{
+ 		last_error = string_format("Loading map DTA file '%ls' failed!", map_path.c_str());
+@@ -447,22 +447,42 @@ int SpellMap::Load(wstring& path, SpellData* spelldata)
+ 	}
+ 
+ 	// read to local buffer and close
+-	streampos flen = fr.tellg();
++	auto corrupted = [&]() {
++		last_error = "Possibly corrupted map DTA file '" + wstring2string(map_path) + "'!";
++		delete def;
++		Close();
++		return 1;
++	};
++	const streamoff flen = fr.tellg();
++	if (flen < 26) return corrupted();
+ 	fr.seekg(0);
+ 	vector<uint8_t> map_buffer(flen);
+-	fr.read((char*)map_buffer.data(), flen);
++	if (!fr.read(reinterpret_cast<char*>(map_buffer.data()), flen)) return corrupted();
+ 	fr.close();
+-	unsigned char* data = map_buffer.data();
+-	unsigned char* dend = map_buffer.data() + map_buffer.size();
+-
+-
+-	// get L1 data offset
+-	//int L1_offset = *(int32_t*)data;
+-	data += 4;
+-
+-	// get L1 sprites list size
+-	int L1_count = *(int32_t*)data;
+-	data += 4;
++	auto* data = map_buffer.data() + 4; // skip L1 offset
++	const auto* dend = map_buffer.data() + map_buffer.size();
++
++	// Windows and Apple Silicon are little endian. DTA records have no alignment padding.
++	// Verify each complete table before allocating or walking its packed records.
++	auto read16 = [&]() {
++		uint16_t value;
++		std::memcpy(&value, data, sizeof(value));
++		data += sizeof(value);
++		return value;
++	};
++	auto read32 = [&]() {
++		int32_t value;
++		std::memcpy(&value, data, sizeof(value));
++		data += sizeof(value);
++		return value;
++	};
++	auto tableCount = [&](size_t stride) -> int {
++		if (dend - data < 4) return -1;
++		const int count = read32();
++		return count >= 0 && size_t(count) <= size_t(dend - data) / stride ? count : -1;
++	};
++	const int L1_count = read32();
++	if (L1_count < 0) return corrupted();
+ 	if (L1_count > 4095)
+ 	{
+ 		last_error = string_format("More than %d sprites in terrain layer!", L1_count);
+@@ -483,10 +503,11 @@ int SpellMap::Load(wstring& path, SpellData* spelldata)
+ 	}
+ 
+ 	// get map size
+-	this->x_size = *(int16_t*)data;
+-	data += 2;
+-	this->y_size = *(int16_t*)data;
+-	data += 2;
++	this->x_size = static_cast<int16_t>(read16());
++	this->y_size = static_cast<int16_t>(read16());
++	if (x_size <= 0 || y_size <= 0) return corrupted();
++	const size_t cells = size_t(x_size) * y_size;
++	if (13 + L1_count * 8 + cells * 2 > size_t(dend - data)) return corrupted();
+ 
+ 	// get map terrain name
+ 	std::memset((void*)this->terrain_name, '\0', sizeof(this->terrain_name));
+@@ -541,8 +562,7 @@ int SpellMap::Load(wstring& path, SpellData* spelldata)
+ 	for (auto& tile : tiles)
+ 	{
+ 		// get cell code
+-		int16_t code = *(int16_t*)data;
+-		data += 2;
++		int16_t code = static_cast<int16_t>(read16());
+ 
+ 		// extract sprite index
+ 		int sid = code & 0x0FFF;
+@@ -579,13 +599,9 @@ int SpellMap::Load(wstring& path, SpellData* spelldata)
+ 	//////////////
+ 
+ 	// read count of L2 sprites
+-	int L2_count = *(int32_t*)data;
+-	data += 4;
+-	if (L2_count > 255)
+-	{
+-		Close();
+-		return(1);
+-	}
++	const int L2_count = tableCount(8);
++	if (L2_count < 0 || L2_count > 255 || L2_count * 8 + cells * 2 > size_t(dend - data))
++		return corrupted();
+ 
+ 	// load list of used L2 sprites
+ 	sprites.assign(L2_count, NULL);
+@@ -636,7 +652,8 @@ int SpellMap::Load(wstring& path, SpellData* spelldata)
+ 	//////////////////////////////
+ 
+ 	// read count of ANM used
+-	int L3_count = *(int32_t*)data; data += 4;
++	const int L3_count = tableCount(8);
++	if (L3_count < 0) return corrupted();
+ 
+ 	// load list of used L3 sprites
+ 	if (L3_count)
+@@ -667,7 +684,8 @@ int SpellMap::Load(wstring& path, SpellData* spelldata)
+ 		if (L3_count)
+ 		{
+ 			// get total ANM items count
+-			int L3_items = *(int32_t*)data; data += 4;
++			const int L3_items = tableCount(9);
++			if (L3_items < 0) return corrupted();
+ 
+ 			// for each item:
+ 			L3.reserve(L3_items);
+@@ -677,12 +695,12 @@ int SpellMap::Load(wstring& path, SpellData* spelldata)
+ 				int frame_ofs = *data++;
+ 				// frames count limit, ###note: this may be actually frames count from offset???
+ 				// ###todo: findout why frame offset is byte and frames count word??? Maybe it is byte limit, and another byte of whatever?
+-				int frame_limit = *(int16_t*)data; data += 2;
++				int frame_limit = static_cast<int16_t>(read16());
+ 				// x,y position in map
+-				int x_pos = *(int16_t*)data; data += 2;
+-				int y_pos = *(int16_t*)data; data += 2;
++				int x_pos = static_cast<int16_t>(read16());
++				int y_pos = static_cast<int16_t>(read16());
+ 				// animation ID
+-				int aid = *(int16_t*)data; data += 2;
++				int aid = read16();
+ 				if (aid >= L3_count)
+ 				{
+ 					last_error = string_format("Map DTA ANM layer animation index %d out of range!", aid);
+@@ -707,7 +725,8 @@ int SpellMap::Load(wstring& path, SpellData* spelldata)
+ 	//////////////////////////////
+ 
+ 	// read count of L4 animations
+-	int L4_count = *(int32_t*)data; data += 4;
++	const int L4_count = tableCount(8);
++	if (L4_count < 0) return corrupted();
+ 
+ 	// load list of used L3 sprites
+ 	vector<AnimPNM*> pnims(L4_count);
+@@ -736,7 +755,8 @@ int SpellMap::Load(wstring& path, SpellData* spelldata)
+ 	if (L4_count)
+ 	{
+ 		// get total PNM items count
+-		int L4_items = *(int32_t*)data; data += 4;
++		const int L4_items = tableCount(17);
++		if (L4_items < 0) return corrupted();
+ 
+ 		// for each item:
+ 		for (int k = 0; k < L4_items; k++)
+@@ -747,16 +767,16 @@ int SpellMap::Load(wstring& path, SpellData* spelldata)
+ 			int frame_ofs = *data++;
+ 			// frames count limit, ###note: this may be actually frames count from offset???
+ 			// ###todo: findout why frame offset is byte and frames count word??? Maybe it is byte limit, and another byte of whatever?
+-			int frame_limit = *(uint16_t*)data; data += 2;
++			int frame_limit = read16();
+ 			// x,y position in map
+-			int x_pos = *(uint16_t*)data; data += 2;
+-			int y_pos = *(uint16_t*)data; data += 2;
++			int x_pos = read16();
++			int y_pos = read16();
+ 			// animation ID
+-			int pid = *(uint16_t*)data; data += 2;
++			int pid = read16();
+ 			// origin shift in pixels, ###todo: really 4-byte integers??? Seems strange waste of memory
+ 			// ###note: the coordinates seem to be in y,x order for whatever reason
+-			int y_ofs = *(int32_t*)data; data += 4;
+-			int x_ofs = *(int32_t*)data; data += 4;
++			int y_ofs = read32();
++			int x_ofs = read32();
+ 			if (pid >= L4_count)
+ 			{
+ 				last_error = string_format("Map DTA PNM layer animation index %d out of range!", pid);
+@@ -777,26 +797,13 @@ int SpellMap::Load(wstring& path, SpellData* spelldata)
+ 	///// L5 - Other Side counter-attack posts /////
+ 	////////////////////////////////////////////////
+ 
+-	if (data + sizeof(uint32_t) > dend)
+-	{
+-		last_error = string_format("Possibly corrupted map DTA file '%s'!", map_path);
+-		if (def) delete def;
+-		Close();
+-		return(1);
+-	}
+-	int L5_count = *(int32_t*)data; data += 4;
+-	if (L5_count < 0 || data + (size_t)L5_count * sizeof(uint16_t) > dend)
+-	{
+-		last_error = string_format("Possibly corrupted map DTA file '%s'!", map_path);
+-		if (def) delete def;
+-		Close();
+-		return(1);
+-	}
++	const int L5_count = tableCount(2);
++	if (L5_count < 0) return corrupted();
+ 	counter_attack_post_enemy.clear();
+ 	counter_attack_post_enemy.reserve(L5_count);
+ 	for (int k = 0; k < L5_count; k++)
+ 	{
+-		int pxy = *(uint16_t*)data; data += 2;
++		int pxy = read16();
+ 		counter_attack_post_enemy.push_back(MapXY(pxy % x_size, pxy / x_size));
+ 	}
+ 
+@@ -804,26 +811,13 @@ int SpellMap::Load(wstring& path, SpellData* spelldata)
+ 	///// L6 - Alliance counter-attack posts /////
+ 	/////////////////////////////////////////////
+ 
+-	if (data + sizeof(uint32_t) > dend)
+-	{
+-		last_error = string_format("Possibly corrupted map DTA file '%s'!", map_path);
+-		if (def) delete def;
+-		Close();
+-		return(1);
+-	}
+-	int L6_count = *(int32_t*)data; data += 4;
+-	if (L6_count < 0 || data + (size_t)L6_count * sizeof(uint16_t) > dend)
+-	{
+-		last_error = string_format("Possibly corrupted map DTA file '%s'!", map_path);
+-		if (def) delete def;
+-		Close();
+-		return(1);
+-	}
++	const int L6_count = tableCount(2);
++	if (L6_count < 0) return corrupted();
+ 	counter_attack_post_player.clear();
+ 	counter_attack_post_player.reserve(L6_count);
+ 	for (int k = 0; k < L6_count; k++)
+ 	{
+-		int pxy = *(uint16_t*)data; data += 2;
++		int pxy = read16();
+ 		counter_attack_post_player.push_back(MapXY(pxy % x_size, pxy / x_size));
+ 	}
+ 
+@@ -833,15 +827,20 @@ int SpellMap::Load(wstring& path, SpellData* spelldata)
+ 
+ 	std::vector<SpellSample*> L7_list;
+ 	sounds = new MapSounds(spelldata, x_size, y_size);
+-	int L7_names_count = *(int32_t*)data; data += 4;
++	auto soundName = [&]() -> const char* {
++		auto* limit = data + std::min<std::ptrdiff_t>(9, dend - data);
++		auto* end = std::find(data, limit, 0);
++		if (end == limit) return nullptr;
++		const auto* name = reinterpret_cast<const char*>(data);
++		data = end + 1;
++		return name;
++	};
++	const int L7_names_count = tableCount(1);
++	if (L7_names_count < 0) return corrupted();
+ 	for (int k = 0; k < L7_names_count; k++)
+ 	{
+-		char name[9];
+-		char* pstr = name;
+-		while (*data)
+-			*pstr++ = *data++;
+-		data++;
+-		*pstr = '\0';
++		const auto* name = soundName();
++		if (!name) return corrupted();
+ 		auto snd_ref = spelldata->sounds->GetSample(name);
+ 		if (!snd_ref && spelldata->sounds->GetSamplesCount() > 0)
+ 		{
+@@ -855,10 +854,11 @@ int SpellMap::Load(wstring& path, SpellData* spelldata)
+ 		/*auto sound = new SpellSound(spelldata->sounds->channels,snd_ref);
+ 		sounds->list.push_back(sound);*/
+ 	}
+-	int L7_count = *(int32_t*)data; data += 4;
++	const int L7_count = tableCount(3);
++	if (L7_count < 0) return corrupted();
+ 	for (int k = 0; k < L7_count; k++)
+ 	{
+-		int pxy = *(uint16_t*)data; data += 2;
++		int pxy = read16();
+ 		int sid = (int)*data; data++;
+ 		if (sid >= L7_names_count)
+ 		{
+@@ -877,16 +877,13 @@ int SpellMap::Load(wstring& path, SpellData* spelldata)
+ 	///// L8 - Sounds #2 /////
+ 	//////////////////////////
+ 
+-	int L8_names_count = *(int32_t*)data; data += 4;
++	const int L8_names_count = tableCount(1);
++	if (L8_names_count < 0) return corrupted();
+ 	vector<SpellSample*> L8_sounds;
+ 	for (int k = 0; k < L8_names_count; k++)
+ 	{
+-		char name[9];
+-		char* pstr = name;
+-		while (*data)
+-			*pstr++ = *data++;
+-		data++;
+-		*pstr = '\0';
++		const auto* name = soundName();
++		if (!name) return corrupted();
+ 		auto snd_ref = spelldata->sounds->GetSample(name);
+ 		if (!snd_ref && spelldata->sounds->GetSamplesCount() > 0)
+ 		{
+@@ -898,10 +895,11 @@ int SpellMap::Load(wstring& path, SpellData* spelldata)
+ 		}
+ 		L8_sounds.push_back(snd_ref); // nullptr is valid in intentional silent mode
+ 	}
+-	int L8_count = *(int32_t*)data; data += 4;
++	const int L8_count = tableCount(3);
++	if (L8_count < 0) return corrupted();
+ 	for (int k = 0; k < L8_count; k++)
+ 	{
+-		int pxy = *(uint16_t*)data; data += 2;
++		int pxy = read16();
+ 		int sid = (int)*data; data++;
+ 		if (sid >= L8_names_count)
+ 		{
+@@ -1636,7 +1634,7 @@ int SpellMap::SaveDEF(std::wstring path)
+ 	std::string mission_data = "MissionData {\n";
+ 
+ 	// MissionMap()
+-	auto map_name = wstring2string(std::wstring(filesystem::path(map_path).stem()));
++	auto map_name = wstring2string(filesystem::path(map_path).stem().wstring());
+ 	mission_data += "    MissionMap(" + map_name + ")\n";
+ 
+ 	// list of static enemy units
+@@ -1756,7 +1754,7 @@ int SpellMap::SaveDEF(std::wstring path)
+ 	std::string def_data = mission_data + event_data + mission_params;
+ 
+ 	// try open file
+-	ofstream fw(path, ios::out | ios::trunc);
++	ofstream fw(std::filesystem::path(path), ios::out | ios::trunc);
+ 	if (!fw.is_open())
+ 		return(1);
+ 
+diff --git a/spellcross-remaster-main/source/tactical/map_save.cpp b/spellcross-remaster-main/source/tactical/map_save.cpp
+index 55c01dd59082310c8f6b9abfd4bb3394f03e483e..1644aeef6e9e608db8395fb4032979740ed96952 100644
+--- a/spellcross-remaster-main/source/tactical/map_save.cpp
++++ b/spellcross-remaster-main/source/tactical/map_save.cpp
+@@ -656,6 +656,23 @@ int SpellMap::LoadGameStateFromFile(const std::wstring& path)
+ 		return 3;
+ 	}
+ 
++#ifdef SPELLCROSS_SILENT_REPLAY
++	// Windows saves contain literal backslashes. Resolve only the basename in
++	// the fresh replay cache, never an absolute path from another installation.
++	const auto leaf = map_path_s.substr(map_path_s.find_last_of("/\\") + 1);
++	if (leaf.empty() || leaf == "." || leaf == ".." || leaf.find('\0') != std::string::npos)
++	{
++		last_error = "Invalid saved map name.";
++		return 3;
++	}
++	const auto cached = std::filesystem::current_path() / "temp" / "COMMON" / leaf;
++	if (!std::filesystem::is_regular_file(cached))
++	{
++		last_error = "Saved map missing from COMMON cache.";
++		return 4;
++	}
++	std::wstring map_path_w = cached.wstring();
++#else
+ 	std::wstring map_path_w(map_path_s.begin(), map_path_s.end());
+ 	// Older *.scsave files persist an absolute development/install path.
+ 	// In a portable release the same map may be extracted under temp/COMMON
+@@ -693,6 +710,7 @@ int SpellMap::LoadGameStateFromFile(const std::wstring& path)
+ 			}
+ 		}
+ 	}
++#endif
+ 	spellcross_diag::Log(spellcross_diag::Level::Info, "SAVE",
+ 		"Tactical load stage: reloading base map");
+ 	if (Load(map_path_w, spelldata))
+diff --git a/spellcross-remaster-main/source/tactical_replay.cpp b/spellcross-remaster-main/source/tactical_replay.cpp
+index 20329add80abd64a98eb57e50b225f38b3e78f81..25ca8356bda9d7c861eb5a8213390d73d6b54354 100644
+--- a/spellcross-remaster-main/source/tactical_replay.cpp
++++ b/spellcross-remaster-main/source/tactical_replay.cpp
+@@ -34,6 +34,9 @@
+ #include <limits>
+ #include <wx/log.h>
+ 
++// Format 1 was emitted by Windows text streams. Write those exact bytes on every OS.
++static constexpr char ReplayEol[] = "\r\n";
++
+ // Access is restricted to this diagnostic runner; no game save schema changes.
+ struct TacticalReplayAccess
+ {
+@@ -57,7 +60,7 @@ struct TacticalReplayAccess
+             << " messages=" << messages
+             << " mission_pending=" << map.m_mission_end_req.pending
+             << " mission_success=" << map.m_mission_end_req.success
+-            << " campaign_defeat=" << map.m_mission_end_req.campaign_defeat << '\n';
++            << " campaign_defeat=" << map.m_mission_end_req.campaign_defeat << ReplayEol;
+         const auto liveId = [&](const MapUnit* unit)
+         {
+             if (!unit || std::find(map.units.begin(), map.units.end(), unit) == map.units.end())
+@@ -66,7 +69,7 @@ struct TacticalReplayAccess
+         };
+         for (const auto& shot : map.reaction_fire_queue)
+             out << "queued " << liveId(shot.shooter)
+-                << ' ' << liveId(shot.target) << ' ' << shot.priority << '\n';
++                << ' ' << liveId(shot.target) << ' ' << shot.priority << ReplayEol;
+ 
+         std::vector<const MapUnit*> units;
+         for (const auto* unit : map.units)
+@@ -87,7 +90,7 @@ struct TacticalReplayAccess
+                 << " seen=" << u->was_seen << " dig=" << u->dig_level
+                 << " morale=" << std::setprecision(std::numeric_limits<double>::max_digits10) << u->morale
+                 << " panic=" << u->panic_turns << " frozen=" << u->freeze_turns
+-                << " paralyzed=" << u->paralyze_turns << " healing=" << u->healing << '\n';
++                << " paralyzed=" << u->paralyze_turns << " healing=" << u->healing << ReplayEol;
+         }
+         if (map.events)
+         {
+@@ -96,7 +99,7 @@ struct TacticalReplayAccess
+             {
+                 if (evt && evt->is_objective)
+                     out << "objective " << index << " type=" << evt->evt_type
+-                        << " done=" << evt->is_done << " trigger=" << evt->trig_unit_id << '\n';
++                        << " done=" << evt->is_done << " trigger=" << evt->trig_unit_id << ReplayEol;
+                 ++index;
+             }
+         }
+@@ -164,10 +167,10 @@ int RunTacticalReplay(const std::vector<std::wstring>& args)
+         // Never reuse a previous run's extracted cache or write into a
+         // pre-existing directory. All inputs are resolved before changing cwd.
+         if (!fs::create_directory(scratch)) return 2;
+-        report.open(scratch / "replay.txt", std::ios::out | std::ios::trunc);
++        report.open(scratch / "replay.txt", std::ios::binary | std::ios::out | std::ios::trunc);
+         if (!report) return 2;
+         report.imbue(std::locale::classic());
+-        report << "format=1 seed=" << seed << " mode=" << (enhanced ? "enhanced" : "original") << '\n';
++        report << "format=1 seed=" << seed << " mode=" << (enhanced ? "enhanced" : "original") << ReplayEol;
+         report.flush();
+         WorkingDirectory cwd(scratch);
+         delete wxLog::SetActiveTarget(new wxLogStderr());
+@@ -176,7 +179,7 @@ int RunTacticalReplay(const std::vector<std::wstring>& args)
+         // A fresh process is required for each replay: Tick and legacy helper
+         // RNGs still have process-lifetime state. The seeded seam currently
+         // covers reaction initiative; seed the remaining legacy CRT stream too.
+-        std::srand(seed);
++        spellcross_tactical::rng::SeedLegacy(seed);
+         spellcross_tactical::rng::ScopedSeed scopedSeed(seed);
+         spellcross_tactical::movement::Set(false, spellcross_tactical::movement::Mode::Jump);
+         spellcross_tactical::movement::Set(true, spellcross_tactical::movement::Mode::Jump);
+@@ -208,7 +211,7 @@ int RunTacticalReplay(const std::vector<std::wstring>& args)
+             throw std::runtime_error("fixture is not an idle live tactical battle");
+ 
+         auto previous = TacticalReplayAccess::Snapshot(map, messages);
+-        report << "before\n" << previous;
++        report << "before" << ReplayEol << previous;
+         report.flush();
+         const int initialRound = map.GetTacticalRound();
+         map.OnHUDswitchEndTurn();
+@@ -223,7 +226,7 @@ int RunTacticalReplay(const std::vector<std::wstring>& args)
+             auto current = TacticalReplayAccess::Snapshot(map, messages);
+             if (current != previous)
+             {
+-                report << "tick=" << tick << '\n' << current;
++                report << "tick=" << tick << ReplayEol << current;
+                 report.flush();
+                 previous = std::move(current);
+             }
+@@ -233,7 +236,7 @@ int RunTacticalReplay(const std::vector<std::wstring>& args)
+                  map.GetTacticalRound() != initialRound))
+             {
+                 report << "result=" << (map.m_mission_end_req.pending ? "mission_end" : "round_complete")
+-                    << " ticks=" << tick << '\n';
++                    << " ticks=" << tick << ReplayEol;
+                 report.flush();
+                 spellcross_diag::CleanExit();
+                 return report ? 0 : 1;
+@@ -243,7 +246,7 @@ int RunTacticalReplay(const std::vector<std::wstring>& args)
+     }
+     catch (const std::exception& error)
+     {
+-        if (report) { report << "error=" << error.what() << '\n'; report.flush(); }
++        if (report) { report << "error=" << error.what() << ReplayEol; report.flush(); }
+         return 1;
+     }
+ }
+diff --git a/spellcross-remaster-main/source/tactical_rng.cpp b/spellcross-remaster-main/source/tactical_rng.cpp
+index 08fc74c8c6007a07e69636b4bf3cebf2ae1f22bc..b452dc6322fd92fb4a19cdc81194ec8ab8d0226d 100644
+--- a/spellcross-remaster-main/source/tactical_rng.cpp
++++ b/spellcross-remaster-main/source/tactical_rng.cpp
+@@ -24,12 +24,27 @@ namespace spellcross_tactical::rng
+         thread_local std::mt19937* test_engine = nullptr;
+     }
+ 
++#ifdef SPELLCROSS_SILENT_REPLAY
++    // MSVC's CRT rand uses per-thread 32-bit state and a 15-bit result.
++    // An unsigned multiply wraps in exactly the same way on ARM64.
++    static thread_local std::uint32_t legacy = 1;
++    void SeedLegacy(std::uint32_t seed) { legacy = seed; }
++    int LegacyDraw()
++    {
++        legacy = legacy * 214013u + 2531011u;
++        return static_cast<int>((legacy >> 16) & 0x7fffu);
++    }
++#else
++    void SeedLegacy(std::uint32_t seed) { std::srand(seed); }
++    int LegacyDraw() { return std::rand(); }
++#endif
++
+     int Roll(int exclusive)
+     {
+         if (exclusive <= 0)
+             return 0;
+         if (!test_engine)
+-            return std::rand() % exclusive;
++            return LegacyDraw() % exclusive;
+         return static_cast<int>((*test_engine)() % static_cast<std::uint32_t>(exclusive));
+     }
+ 
+diff --git a/spellcross-remaster-main/source/tactical_rng.h b/spellcross-remaster-main/source/tactical_rng.h
+index 6699735d35abae92f4b13bbda2954d09a389b6a6..e0bdc422f92988b7597a99cf7d916f87f283f64f 100644
+--- a/spellcross-remaster-main/source/tactical_rng.h
++++ b/spellcross-remaster-main/source/tactical_rng.h
+@@ -24,6 +24,11 @@ namespace spellcross_tactical::rng
+     // each positive bound, with unchanged modulo semantics.
+     int Roll(int exclusive);
+ 
++    // Separate from reaction initiative: combat, AI and load-time draws share
++    // the Windows CRT sequence in the native diagnostic runner.
++    void SeedLegacy(std::uint32_t seed);
++    int LegacyDraw();
++
+     // Test-only override for the calling thread. Lexically nested scopes
+     // restore their predecessor; never moves or seeds the production CRT RNG.
+     // This is not a full-engine determinism guarantee (workers are separate).

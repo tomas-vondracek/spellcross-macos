@@ -4,7 +4,7 @@
 
 ## Play Reloaded under Wine (default prototype)
 
-Run the fresh setup below first, then double-click **`Play Spellcross.command`** in Finder or run `sh play.sh` in Terminal from this folder. Bring your own retail image. The test installation used 12 Czech retail archives in `local/reloaded/game_data/cz/`. No DOS installer, patch or mounted disc is needed. The game starts windowed with CPU rendering and update checks off. Wine runs the Windows x64 build via Rosetta on Apple Silicon; a native arm64 port is a separate project.
+Run the fresh setup below first, then double-click **`Play Spellcross.command`** in Finder or run `sh play.sh` in Terminal from this folder. Bring your own retail image. The test installation used 12 Czech retail archives in `local/reloaded/game_data/cz/`. No DOS installer, patch or mounted disc is needed. The game starts windowed with CPU rendering and update checks off. Wine runs the Windows x64 build via Rosetta on Apple Silicon. [Native tactical replay](#native-tactical-replay) runs separately without a window or Rosetta.
 
 **Verified:** Wine 11 ran `Spellcross.exe` v0.9.9.3. The local `Spellcross-startup.log` recorded `COMPLETE: Data loading finished.` and `debug.log` recorded menu track 02. The test ran in a macOS `Background` session; Wine reported `nodrv_CreateWindow` and the test timed out. Use a graphical login session for the next check: confirm the visible menu, start the first mission, check mouse input and sound, end a turn, save and reload.
 
@@ -88,9 +88,9 @@ ctest --test-dir local/build-converter --output-on-failure
 
 ## Reloaded source baseline
 
-**Checked out, not built:** [Reloaded](https://github.com/luboshorak/spellcross-reloaded) at `e97755288d40e976cbfd3beb3eef41ae4a576e25`, including tests, auxiliary data and locales. The pinned submodules are `external/asset-converter` at `8a1464d` and `external/map-editor` at `77f19db`. The separate converter experiment above is not a port dependency. The installed Wine release (`v0.9.9.3`) predates this baseline.
+**Windows reference and native ARM64 replay built and compared:** [Reloaded](https://github.com/luboshorak/spellcross-reloaded) at `e97755288d40e976cbfd3beb3eef41ae4a576e25`, including tests, auxiliary data and locales. The pinned submodules are `external/asset-converter` at `8a1464d` and `external/map-editor` at `77f19db`. The separate converter experiment above is not a port dependency. The installed Wine release (`v0.9.9.3`) predates this baseline.
 
-`port/macos` is local to the ignored engine checkout. It is not backed up by workspace commits. `main` tracks `origin/main`. To check for updates without changing the port:
+`port/macos` is local to the ignored engine checkout. The reproducible engine changes are in [native/reloaded-macos.patch](native/reloaded-macos.patch). Refresh that patch from the pinned base before sharing further engine changes. To check for updates without changing the port:
 
 ```sh
 git -C local/spellcross-reloaded fetch origin main
@@ -103,7 +103,88 @@ Follow the [update policy](PORTING.md) before adopting a revision. Use the submo
 
 Run [Windows reference](../../actions/workflows/windows-reference.yml) manually on `main`. The [workflow](.github/workflows/windows-reference.yml) builds the pinned public engine and checks that replay rejects a missing save. The artifact includes the executable, DLLs, corresponding source, notices, build details and checksums. No retail data or saves go to CI. A successful build still requires a separate local Wine replay.
 
-Keep the extracted artifact under `local/reference/`, separate from `local/reloaded/`. Run `shasum -a 256 -c SHA256SUMS` there and check `build.json` against the pinned source before use.
+Keep the extracted artifact under `local/reference/`, separate from `local/reloaded/`. Inside the artifact directory run `tr -d '\r' < SHA256SUMS | shasum -a 256 -c -` to handle Windows line endings. Check `build.json` against the pinned source before use.
+
+### Replay the Czech opening turn
+
+Python 3.11+, local Docker and `./agent.sh build` are required for replay. From the project root:
+
+```sh
+python3 -m unittest discover -s verification/tests -v  # synthetic, no Docker or game files
+python3 -m verification.reference capture              # repeatability only
+python3 -m verification.reference verify               # requires independent approval
+```
+
+Both modes accept an optional fixture directory under `local/reference/`. The default is `local/reference/50894730597/` from [this build](https://github.com/tomas-vondracek/spellcross-macos/actions/runs/50894730597). The fixture is private and is **not** included in a fresh clone. It contains:
+
+- `windows/` — extracted artifact; `czturn001.scsave` — an idle first-turn save created before moving Alexander or ending the turn.
+- `czturn001.json` — `scenario` = `cz-turn-001`, `mission` = `M01_01A`, `edition` = `Czech retail, unpatched`, `source` = engine commit, `fixtureSHA256` and `executableSHA256` = lowercase file hashes.
+- `retail.sha256` and `aux.sha256` — trusted `shasum -a 256` lists for `game_data/cz/` under `local/reloaded/` and `data/` under the pinned `spellcross-remaster-main/`, respectively. Paths are relative to those roots. Only seven retail archives are needed for silent replay.
+
+Each capture ends the turn twice in fresh offline containers (original mode, seed 197). See `local/reference/runs/<run>/manifest.json`, console logs, traces and per-run `cache.sha256` lists. Both traces and both cache inventories must agree. The manifest’s `cache.sha256` field is the SHA-256 of the sorted inventory (`LC_ALL=C sort a/cache.sha256 | shasum -a 256`). For verification, a reviewer must separately supply `expected.txt` (exact trace bytes) and `review.json` with `reviewer`, `rationale`, `inputsSHA256` and `traceSHA256`. Review the gameplay expectations, including fractional damage, before approving a trace. Exit codes: 0 = requested check completed, 1 = failure, 2 = blocked. Capture never grants approval.
+
+### Native component checks
+
+Use AppleClang with C++23, CMake 3.20+ and the macOS SDK. For a **new checkout only**, from the workspace root:
+
+```sh
+git clone https://github.com/luboshorak/spellcross-reloaded.git local/spellcross-reloaded
+git -C local/spellcross-reloaded switch -c port/macos e97755288d40e976cbfd3beb3eef41ae4a576e25
+git -C local/spellcross-reloaded apply --check "$PWD/native/reloaded-macos.patch"
+git -C local/spellcross-reloaded apply "$PWD/native/reloaded-macos.patch"
+```
+
+The default suite needs no Wine, game media, submodules or wxWidgets. It builds eight upstream checks plus a synthetic FS/FSU, decompression, cache and Unicode path test. Set `-DRELOADED=/path/to/patched/checkout` to use another source tree.
+
+```sh
+cmake -S native -B local/build-native -DCMAKE_OSX_ARCHITECTURES=arm64 -DCMAKE_BUILD_TYPE=Debug
+cmake --build local/build-native -j 4
+ctest --test-dir local/build-native --output-on-failure
+```
+
+### Czech archive comparison
+
+With Python 3.11+ and unpatched Czech retail files, enable the tenth check and instrument the archive target with AddressSanitizer and UndefinedBehaviorSanitizer:
+
+```sh
+cmake -S native -B local/build-archives -DCMAKE_OSX_ARCHITECTURES=arm64 \
+  -DCMAKE_BUILD_TYPE=Debug -DARCHIVE_SANITIZERS=ON -DSPELLCROSS_CZ="$PWD/local/reloaded/game_data/cz"
+cmake --build local/build-archives -j 4
+ctest --test-dir local/build-archives -V
+```
+
+`native/check_cz.py` checks the seven archive and four auxiliary input hashes against the Wine fixture. The ARM64 driver uses Reloaded's FS, FSU, LZW and level loaders in a disposable directory under `local/`. It resolves `LEVEL_01.DEF` → `M01_01A` → `M01_01.DTA` and compares all 7,377 names and payload hashes exported by `COMMON`, `T11`, `PUST` and `DEVAST` with the unmodified Windows build under Wine. The expected digest is embedded; running this comparison needs neither Docker nor a private save.
+
+`TEXTS.FS` and `INFO.FS` have count checks. `UNITS.FSU` decodes 137 resources, with an in-memory sprite render and an auxiliary file round trip. These three archives are not in the Wine cache comparison. This archive driver is separate from the full replay below.
+
+### Native tactical replay
+
+Start with the patched checkout above. Use CMake 3.27+, Python 3.11+, AppleClang and ARM64 wxWidgets 3.2 (`brew install wxwidgets@3.2` if needed). The build uses the `core` and `base` libraries, without starting a GUI. Set `WX` to your own `wx-config` if necessary. This workspace has a private copy at `$PWD/local/wx/bin/wx-config-3.2`.
+
+```sh
+WX="$(brew --prefix wxwidgets@3.2)/bin/wx-config-3.2"
+cmake -S native -B local/replay-release -DCMAKE_OSX_ARCHITECTURES=arm64 \
+  -DCMAKE_BUILD_TYPE=Release -DSPELLCROSS_REPLAY=ON -DwxWidgets_CONFIG_EXECUTABLE="$WX"
+cmake --build local/replay-release -j 8
+ctest --test-dir local/replay-release --output-on-failure
+```
+
+Without retail files this includes the Windows CRT sequence test and missing-save / existing-scratch rejection. To compare gameplay, first [capture the Wine turn](#replay-the-czech-opening-turn). Keep its complete run directory and the original private fixture, including the Windows artifact. Supply the **run directory** containing `manifest.json`, not an individual `a/` or `b/` folder:
+
+```sh
+WINE_RUN="$PWD/local/reference/runs/cz-turn-001-REPLACE_ME"
+python3 -B -m verification.native local/replay-release/tactical_replay "$WINE_RUN"
+# Or include both private checks in CTest (13 tests total):
+cmake -S native -B local/replay-release -DSPELLCROSS_CZ="$PWD/local/reloaded/game_data/cz" \
+  -DSPELLCROSS_WINE_RUN="$WINE_RUN"
+ctest --test-dir local/replay-release --output-on-failure
+```
+
+The native comparison needs no running Docker or Wine. It reuses the Wine input validation, checks the ARM64 executable, stages only the save, retail and auxiliary data in two fresh private directories, and runs upstream `RunTacticalReplay` in separate processes. `--fixture PATH` selects a non-default private fixture. Reports, checksums, any first failing comparison diff and the run manifest stay under `local/reference/runs/native-cz-turn-001-*/`. Extracted caches are disposable. `PASS` here means cross-platform agreement; it never creates `expected.txt` or `review.json`.
+
+The first matched scenario is Czech `M01_01A`, seed 197, original reaction mode: 473 ticks, four reactions, Alexander's AP restored to 71, damage remainder 120 and player control restored. The native runner resolves the Windows save's map basename inside its own `temp/COMMON`, reads packed DTA fields without alignment assumptions, and uses the MSVC legacy random sequence separately from the seeded reaction generator. The trace writer emits the same CRLF bytes as Windows. No filtering of ticks or values is applied.
+
+CMake selects production engine and tactical sources from `spellcross_map_editor.vcxproj`, excluding the application entry point, forms, application controllers and strategic renderer. The executable is a silent command-line diagnostic for trusted local fixtures. It does not initialize the game window, play audio, write personal saves or verify the full campaign.
 
 ## Alternatives considered
 

@@ -1,6 +1,6 @@
 # Verifying gameplay
 
-**The agent plays through game actions. A separate observer checks what happened.** Today the Wine smoke test only confirms that the first mission window opens. Reloaded’s experimental replay can advance an enemy turn from a save; the interactive state interface is planned.
+**The agent plays through game actions. A separate observer checks what happened.** The UI smoke test checks mission startup. The [native replay harness](WORKSPACE.md#native-tactical-replay) compares an entire enemy turn against a repeated Wine capture, including movement, reaction fire, damage and return of control. The interactive player interface is planned.
 
 ```mermaid
 flowchart LR
@@ -21,7 +21,7 @@ The agent gets objectives, friendly units, known terrain, visible enemies and ac
 | Does Reloaded match the original? | Independently reviewed behavior of an identified DOS edition and patch. |
 | Does the Mac app work? | Real Mac checks for rendering, Retina, input, sound, saving and packaged launch. |
 
-Matching runs on one build show repeatability; matching runs across platforms show agreement. Each scenario also needs an independently reviewed expected result.
+Matching runs on one build show repeatability; matching runs across platforms show agreement. For the unpatched Czech opening turn, both native traces matched both Wine traces, including ticks and damage. The first implementation diverged at tick 43 when using macOS `rand()`. The diagnostic now reproduces the Windows CRT sequence and emits format-1 CRLF directly. The verifier compares raw bytes and separately checks the exported caches. Gameplay approval still requires independent expectations.
 
 ## First checks
 
