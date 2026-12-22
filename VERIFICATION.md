@@ -23,13 +23,15 @@ The agent gets objectives, friendly units, known terrain, visible enemies and ac
 
 Matching runs on one build show repeatability; matching runs across platforms show agreement. For the unpatched Czech opening turn, both native traces matched both Wine traces, including ticks and damage. The first implementation diverged at tick 43 when using macOS `rand()`. The diagnostic now reproduces the Windows CRT sequence and emits format-1 CRLF directly. The verifier compares raw bytes and separately checks the exported caches. Gameplay approval still requires independent expectations.
 
-[Offscreen rendering](WORKSPACE.md#native-map-rendering) checks one exact Windows/Wine canvas and compares five native views across fresh processes. Rendering must preserve the tactical trace. Pixel agreement covers presentation only. The [native spectator](WORKSPACE.md#native-spectator) also compares tactical snapshots before and after each frame. The opening attack, move and enemy turn produced identical traces with and without live frames. Actual Mac game-window input remains unverified.
+[Offscreen rendering](WORKSPACE.md#native-map-rendering) checks one exact Windows/Wine canvas and compares five native views across fresh processes. Rendering must preserve the tactical trace. Pixel agreement covers presentation only. The [native spectator](WORKSPACE.md#native-spectator) also compares tactical snapshots before and after each frame. The opening attack, move and enemy turn produced identical traces with and without live frames. The user confirmed the initial Cocoa preview opens and supports play on a Mac. The updated cursor, inspection and toolbar still need hands-on confirmation.
 
 ## Mac bundle checks
 
 The [native preview](WORKSPACE.md#native-mac-preview) checks the ad-hoc signature, thin arm64 executables and bundled library paths. `check_input.py` runs the packaged launcher in `--probe` mode from an unrelated directory. It uses the real engine pipe and AppKit bitmap representation, checks letterbox coordinates, rejects an off-canvas click, verifies that camera and range controls change pixels without changing public state, then attacks, moves and ends the turn through canvas coordinates. Expect Alexander’s AP to go 71 → 54 → 44 → 71 and the targeted orcs to drop from 100 to 74 active soldiers after the attack.
 
-The probe does not open a window. In Finder, check first launch, orientation, resize, fullscreen, physical clicks and keyboard shortcuts, then restart and quit during animation. Check the same clicks at Retina scale. These graphical checks require a user session.
+The control probe also decodes six retail cursors, checks hover and inspection against public unit positions, rejects fog inspection, exercises map navigation, settings and the HUD buttons, then compares the attack, move and enemy turn with a clean session. Switching air/ground twice must keep Alexander selected; the loaded tile chain can contain a second entry outside the live roster.
+
+The probe does not open a window. In Finder, check cursor changes over a friendly, an enemy and open ground. Inspect the orcs with a right-click, dismiss without firing, then check map navigation and settings. Check orientation, resize, fullscreen, physical clicks and keyboard shortcuts, then restart and quit during animation. Check the same clicks at Retina scale. These graphical checks require a user session.
 
 ## First checks
 

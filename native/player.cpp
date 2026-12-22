@@ -259,7 +259,7 @@ bool dispatch(SpellMap& map, const Order& order, const ReplayAdvance& advance,
 
 bool PlayBattle(SpellMap& map, const ReplayAdvance& advance, bool campaign,
                 const std::function<void()>& retreat,
-                const std::function<std::string(const std::string&)>& translate) {
+                const TranslateOrder& translate) {
     auto state = observe(map, bool(retreat));
     if (retreat) {
         // The launch itself receives the first tactical observation.
@@ -269,13 +269,21 @@ bool PlayBattle(SpellMap& map, const ReplayAdvance& advance, bool campaign,
     }
     std::string line;
     while (readPlayerOrder(line)) {
-        if (translate) line = translate(line);
+        const auto findOrder = [&](const std::string& text) {
+            return std::find_if(state.actions.begin(), state.actions.end(),
+                [&](const Order& order) { return order.text == text; });
+        };
+        if (translate) {
+            auto* before = map.GetSelectedUnit();
+            line = translate(line, [&](const auto& text) { return findOrder(text) != state.actions.end(); });
+            // Switching air/ground preference can select the other friendly layer.
+            if (before != map.GetSelectedUnit()) state = observe(map, bool(retreat));
+        }
         bool ok = line == "observe";
         if (!ok) {
             // Exact membership prevents malformed coordinates, hidden target
             // probes and arbitrary commands from reaching the engine.
-            const auto it = std::find_if(state.actions.begin(), state.actions.end(),
-                [&](const Order& order) { return order.text == line; });
+            const auto it = findOrder(line);
             ok = it != state.actions.end() && dispatch(map, *it, advance, retreat);
             if (ok && campaign && map.m_mission_end_req.pending) return true;
             if (ok) {

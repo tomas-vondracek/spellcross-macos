@@ -4,9 +4,11 @@
 #include <signal.h>
 #include <unistd.h>
 #include "canvas.h"
+#import "panels.h"
 
 @interface Engine : NSObject
 - (BOOL)start;
+- (NSDictionary *)cursorBitmaps;
 - (NSDictionary *)send:(NSString *)order frame:(void (^)(NSData *))present;
 - (void)stop;
 @end
@@ -56,6 +58,26 @@
     return _output != NULL;
 }
 
+- (NSDictionary *)cursorBitmaps {
+    NSMutableDictionary *result = [NSMutableDictionary dictionary];
+    NSString *directory = [_temporary stringByAppendingPathComponent:@"battle"];
+    for (NSString *name in @[@"pointer", @"wait", @"move", @"select", @"attack", @"info"]) {
+        NSString *file = [directory stringByAppendingPathComponent:[name stringByAppendingString:@".rgba"]];
+        NSData *data = [NSData dataWithContentsOfFile:file];
+        if (data.length < 2) continue;
+        const uint8_t *bytes = data.bytes;
+        NSUInteger w = bytes[0], h = bytes[1];
+        if (!w || !h || w > 64 || h > 64 || data.length != 2 + w * h * 4) continue;
+        NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL
+            pixelsWide:w pixelsHigh:h bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO
+            colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:w * 4 bitsPerPixel:32];
+        if (!rep.bitmapData) continue;
+        memcpy(rep.bitmapData, bytes + 2, data.length - 2);
+        result[name] = rep;
+    }
+    return result;
+}
+
 // A command can produce several animation frames followed by exactly one
 // settled public reply. Never accept another click during an enemy turn.
 - (NSDictionary *)send:(NSString *)order frame:(void (^)(NSData *))present {
@@ -63,14 +85,22 @@
     if (![_input writeData:request error:NULL]) return nil;
     char *line = NULL;
     size_t capacity = 0;
-    NSDictionary *reply = nil;
+    NSMutableDictionary *reply = nil;
+    NSDictionary *desktop = nil;
     ssize_t count;
     while ((count = getline(&line, &capacity, _output)) > 0) {
         if (strcmp(line, "RGB\n") != 0) {
             NSData *data = [NSData dataWithBytes:line length:count];
             id value = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
-            if ([value isKindOfClass:NSDictionary.class] && [value[@"state"] isKindOfClass:NSDictionary.class])
-                reply = value;
+            if (![value isKindOfClass:NSDictionary.class]) break;
+            if (!desktop && [value[@"desktop"] isKindOfClass:NSDictionary.class]) {
+                desktop = value[@"desktop"];
+                continue;
+            }
+            if ([value[@"state"] isKindOfClass:NSDictionary.class]) {
+                reply = [value mutableCopy];
+                if (desktop) reply[@"desktop"] = desktop;
+            }
             break;
         }
         @autoreleasepool {
@@ -129,6 +159,7 @@ static int probe(void) {
                 }
             }];
             if (!reply || !frames) { ok = NO; break; }
+            if (!before && engine.cursorBitmaps.count != 6) { ok = NO; break; }
             NSMutableDictionary *record = [reply mutableCopy];
             record[@"frames"] = @(frames - before);
             record[@"openingPixels"] = @(same);
@@ -181,13 +212,18 @@ static BOOL checkViewport(void) {
     NSTextField *_status;
     NSArray<NSButton *> *_buttons;
     NSArray<NSString *> *_orders;
-    BOOL _busy, _finished;
+    BOOL _busy, _finished, _hovering, _overview, _inspecting, _modal, _mapClick;
     NSPoint _pendingPan;
+    NSString *_queuedOrder, *_lastHover, *_normalStatus;
+    NSDictionary<NSString *, NSCursor *> *_cursors;
 }
 - (BOOL)isFlipped { return YES; }
 - (BOOL)acceptsFirstResponder { return YES; }
 - (instancetype)initWithFrame:(NSRect)rect {
     if (!(self = [super initWithFrame:rect])) return nil;
+    [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
+        options:NSTrackingInVisibleRect | NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved |
+                NSTrackingCursorUpdate | NSTrackingActiveInKeyWindow owner:self userInfo:nil]];
     _status = [NSTextField labelWithString:@"Loading Czech campaign…"];
     _status.textColor = NSColor.whiteColor;
     _status.font = [NSFont monospacedDigitSystemFontOfSize:14 weight:NSFontWeightMedium];
@@ -226,7 +262,7 @@ static BOOL checkViewport(void) {
     NSRectFill(NSMakeRect(0, y, NSWidth(self.bounds), Footer));
     NSDictionary *style = @{NSFontAttributeName: [NSFont systemFontOfSize:12],
                             NSForegroundColorAttributeName: [NSColor colorWithWhite:0.84 alpha:1]};
-    [@"Click to move, select or attack    ·    Space toggles ranges    ·    Arrows or scroll to pan    ·    + / − zoom    ·    C center    ·    H heal    ·    Return ends turn"
+    [@"Click to move, select or attack   ·   Right-click to inspect   ·   M map   ·   S settings   ·   Space ranges   ·   Scroll to pan   ·   + / − zoom   ·   Return ends turn"
         drawAtPoint:NSMakePoint(16, y + 37) withAttributes:style];
     [@"Spellcross Reloaded by Luboš Horák; foundations by Stanislav Mašláň.   Copyright (c) 2026 Luboš Horák   ·   https://github.com/luboshorak/spellcross-reloaded"
         drawAtPoint:NSMakePoint(16, y + 63) withAttributes:style];
@@ -242,15 +278,87 @@ static BOOL checkViewport(void) {
     [_frameImage addRepresentation:rep];
     self.needsDisplay = YES;
 }
+- (void)loadCursors {
+    NSMutableDictionary *cursors = [NSMutableDictionary dictionary];
+    NSDictionary *images = self.engine.cursorBitmaps;
+    for (NSString *name in images) {
+        NSBitmapImageRep *rep = images[name];
+        NSImage *image = [[NSImage alloc] initWithSize:NSMakeSize(rep.pixelsWide * 1.5, rep.pixelsHigh * 1.5)];
+        [image addRepresentation:rep];
+        cursors[name] = [[NSCursor alloc] initWithImage:image hotSpot:NSZeroPoint];
+    }
+    cursors[@"button"] = NSCursor.pointingHandCursor;
+    _cursors = cursors;
+}
+- (NSString *)currentHit {
+    if (!self.window.isKeyWindow) return nil;
+    NSPoint point = [self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil];
+    return clickAt(self.bounds.size, point);
+}
+- (void)trackPointer {
+    if (_finished || _modal) return;
+    NSString *hit = [self currentHit];
+    if (!hit) [NSCursor.arrowCursor set];
+    else if (_overview) { [NSCursor.crosshairCursor set]; return; }
+    else if (_busy && !_hovering) { [_cursors[@"wait"] set]; return; }
+    if (_overview) return;
+    NSString *hover = hit ? [@"hover" stringByAppendingString:[hit substringFromIndex:5]] : @"hover -1 -1";
+    if ([hover isEqual:_lastHover]) return;
+    if (_busy) {
+        if (hit && _hovering) [_cursors[_inspecting ? @"info" : @"pointer"] set];
+        return;
+    }
+    [self send:hover];
+}
+- (void)mouseMoved:(NSEvent *)event { [self trackPointer]; }
+- (void)mouseEntered:(NSEvent *)event { [self trackPointer]; }
+- (void)cursorUpdate:(NSEvent *)event { _lastHover = nil; [self trackPointer]; }
+- (void)mouseExited:(NSEvent *)event { [NSCursor.arrowCursor set]; [self trackPointer]; }
+- (void)showHover:(NSDictionary *)ui state:(NSDictionary *)state {
+    if (![self currentHit]) {
+        [NSCursor.arrowCursor set];
+        _status.stringValue = _normalStatus;
+        return;
+    }
+    NSString *cursor = _inspecting ? @"info" : ui[@"cursor"];
+    [(_cursors[cursor] ?: NSCursor.arrowCursor) set];
+    NSDictionary *unit = visibleUnit(state, ui[@"unit"]);
+    NSDictionary *buttons = @{@"map":@"Map (M)", @"layer":@"Switch ground / air priority", @"roster":@"Company list",
+        @"end_turn":@"End turn (Return)", @"bars":@"Toggle unit indicators", @"info":@"Inspect a unit (I)",
+        @"settings":@"Battlefield settings (S)", @"leave":@"Leave mission…", @"heal":@"Heal (H)",
+        @"next":@"Next unit (N)", @"unused":@"Next unit with AP"};
+    if (_inspecting) _status.stringValue = @"Click a unit to inspect it   ·   Esc cancels";
+    else if (unit) _status.stringValue = [NSString stringWithFormat:@"%@   ·   %@ active   ·   %@ wounded   ·   Right-click for info",
+                                         unit[@"name"], unit[@"men"], unit[@"wounded"]];
+    else _status.stringValue = buttons[ui[@"action"]] ?: _normalStatus;
+}
 - (void)settled:(NSDictionary *)reply {
-    _busy = NO;
+    BOOL hover = _hovering;
+    _busy = _hovering = NO;
     NSDictionary *state = reply[@"state"];
     if (![state[@"phase"] isEqual:@"player"]) {
         _finished = YES;
+        [NSCursor.arrowCursor set];
         _status.stringValue = state ? [NSString stringWithFormat:@"Mission: %@   ·   ⌘R to restart", state[@"phase"]]
                                     : @"Engine stopped. Check the bundle or restart with ⌘R.";
         return;
     }
+    if (!_cursors) [self loadCursors];
+    NSDictionary *ui = reply[@"desktop"];
+    if (hover) {
+        NSString *order = _queuedOrder;
+        _queuedOrder = nil;
+        if (order) { [self send:order]; return; }
+        [self flushPan];
+        if (_busy) return;
+        // Sample again instead of replaying motion events from an old viewport.
+        [self trackPointer];
+        if (!_busy) [self showHover:ui state:state];
+        return;
+    }
+    NSString *panel = ui[@"panel"];
+    if ([panel isEqual:@"map"]) _overview = YES;
+    if ([panel isEqual:@"back"]) _overview = NO;
     NSString *detail = @"Select a unit";
     for (NSDictionary *unit in state[@"units"]) {
         if ([unit[@"selected"] boolValue]) {
@@ -258,16 +366,43 @@ static BOOL checkViewport(void) {
             break;
         }
     }
-    _status.stringValue = [NSString stringWithFormat:@"Turn %@   ·   %@%@", state[@"turn"], detail,
-                          [reply[@"ok"] boolValue] ? @"" : @"   ·   Unavailable"];
+    _normalStatus = [NSString stringWithFormat:@"Turn %@   ·   %@%@", state[@"turn"], detail,
+                     [reply[@"ok"] boolValue] ? @"" : @"   ·   Unavailable"];
+    _status.stringValue = _overview ? @"Map   ·   Click to travel   ·   Esc or M to return" : _normalStatus;
     for (NSButton *button in _buttons)
-        button.enabled = button.tag < 4 || [state[@"actions"] containsObject:_orders[button.tag]];
+        button.enabled = !_overview && (button.tag < 4 || [state[@"actions"] containsObject:_orders[button.tag]]);
+    if (_overview) { _pendingPan = NSZeroPoint; [self trackPointer]; return; }
+    NSString *follow = nil;
+    _modal = YES;
+    [NSCursor.arrowCursor set];
+    if ([panel isEqual:@"info"]) _inspecting = !_inspecting;
+    else if ([panel isEqual:@"inspect"]) {
+        _inspecting = NO; // only a confirmed inspection consumes info mode
+        inspectUnit(visibleUnit(state, ui[@"unit"]));
+    }
+    else if ([panel isEqual:@"settings"]) follow = displayOptions(ui);
+    else if ([panel isEqual:@"roster"]) follow = chooseCompany(state);
+    else if ([panel isEqual:@"leave"]) { confirmLeave(self.window); if (!self.window.isVisible) return; }
+    _modal = NO;
+    if (follow) { [self send:follow]; return; }
     [self flushPan];
+    [self trackPointer];
 }
 - (void)send:(NSString *)order {
-    if (_busy || _finished) return;
+    if (_finished || _modal) return;
+    if (_overview && ![order isEqual:@"map"] && ![order isEqual:@"dismiss"] && ![order hasPrefix:@"click "]) return;
+    if (_busy) {
+        // Coalesce pointer motion, but never lose a click behind its own hover.
+        if (_hovering && !_queuedOrder) _queuedOrder = order;
+        return;
+    }
     _busy = YES;
-    for (NSButton *button in _buttons) button.enabled = NO;
+    _hovering = [order hasPrefix:@"hover "];
+    _lastHover = _hovering ? order : nil;
+    if (!_hovering) {
+        for (NSButton *button in _buttons) button.enabled = NO;
+        if ([self currentHit]) [_cursors[@"wait"] set];
+    }
     if ([order isEqual:@"end_turn"]) _status.stringValue = @"Enemy turn…";
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         @autoreleasepool {
@@ -280,9 +415,22 @@ static BOOL checkViewport(void) {
     });
 }
 - (void)mouseDown:(NSEvent *)event {
+    // Do not turn the second half of a map double-click into a battlefield order.
+    if (event.clickCount > 1 && (_mapClick || _overview)) return;
+    _mapClick = _overview;
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     NSString *order = clickAt(self.bounds.size, p);
-    if (order) [self send:order];
+    if (!order) return;
+    if (!_overview && (_inspecting || (event.modifierFlags & (NSEventModifierFlagShift | NSEventModifierFlagControl)))) {
+        order = [@"inspect" stringByAppendingString:[order substringFromIndex:5]];
+    }
+    [self send:order];
+}
+- (void)rightMouseDown:(NSEvent *)event {
+    if (_overview) { [self send:@"dismiss"]; return; }
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    NSString *hit = clickAt(self.bounds.size, p);
+    if (hit) [self send:[@"inspect" stringByAppendingString:[hit substringFromIndex:5]]];
 }
 - (void)flushPan {
     if (_busy || _finished) return;
@@ -292,6 +440,7 @@ static BOOL checkViewport(void) {
     [self send:[NSString stringWithFormat:@"pan %d %d", MAX(-2048, MIN(2048, dx)), MAX(-2048, MIN(2048, dy))]];
 }
 - (void)scrollWheel:(NSEvent *)event {
+    if (_overview) return;
     CGFloat gain = event.hasPreciseScrollingDeltas ? 1 : 32;
     _pendingPan.x -= gain * event.scrollingDeltaX;
     _pendingPan.y -= gain * event.scrollingDeltaY;
@@ -306,6 +455,13 @@ static BOOL checkViewport(void) {
         case NSDownArrowFunctionKey: [self send:@"pan 0 72"]; break;
         case '=': case '+': [self send:@"zoom_in"]; break;
         case '-': [self send:@"zoom_out"]; break;
+        case 27:
+            if (_overview) [self send:@"dismiss"];
+            else { _inspecting = NO; _lastHover = nil; [self trackPointer]; }
+            break;
+        case 'm': if (!event.isARepeat) [self send:@"map"]; break;
+        case 's': if (!event.isARepeat) [self send:@"settings"]; break;
+        case 'i': if (!event.isARepeat) [self send:@"info"]; break;
         case 'c': [self send:@"center"]; break;
         case 'n': [self send:@"next"]; break;
         case ' ': if (!event.isARepeat) [self send:@"range"]; break;
@@ -358,6 +514,7 @@ static BOOL checkViewport(void) {
         backing:NSBackingStoreBuffered defer:NO];
     _window.title = @"Spellcross  —  M01_01A";
     _window.releasedWhenClosed = NO;
+    _window.acceptsMouseMovedEvents = YES;
     _window.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary;
     _window.contentMinSize = NSMakeSize(920, 580);
     [_window center];

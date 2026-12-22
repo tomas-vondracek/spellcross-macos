@@ -6,7 +6,9 @@
 
 Double-click **`local/Spellcross.app`** in Finder. This private Apple Silicon build starts on turn 1 of `M01_01A` from the pinned Czech opening save, seed 197. It contains the game data it needs. It can be moved as a bundle; no Wine, Rosetta, browser, Python or Terminal is needed to play. **Do not distribute it.** It includes personal retail resources and a save. The ad-hoc signature is for local use only.
 
-- Click a friendly unit to select, an enemy's tile to attack or visible ground to move. **Space** cycles movement range, attack range and normal view. **N** selects the next company, **H** heals when available, **Return** ends the turn. Use the native controls below the battlefield; only some original HUD buttons are connected.
+- Hover over a unit to see its original HUD panel. **Right-click** or **Shift-click** to inspect a visible unit without attacking. Alternatively use **I** or the Info button, then click a unit. **Esc** cancels inspection. Left-click selects a friendly unit, attacks a legal target or moves to visible ground.
+- **M** or the Map button opens the battlefield overview. Click inside it to reposition the camera. **M**, **Esc** or right-click returns without moving. **S** or Settings changes gamma, unit shadows and smoothing for the current mission.
+- **Space** cycles movement range, attack range and normal view. **N** selects the next company, **H** heals when available, **Return** ends the turn. The right HUD panel also has ground/air priority, company list and unit indicators. The exit arrow asks before closing the preview; it does not resolve a campaign retreat.
 - Scroll or use the arrow keys to pan, **+ / −** to zoom, **C** to center. Use the green window button for fullscreen. **⌘R** restarts with confirmation. **⌘Q** quits. There is no tactical save yet.
 - This is the silent opening mission only. The original menus, subsequent strategy screens, sound, cinematics and English edition are not in the window yet. The separate campaign harness still exercises strategy.
 

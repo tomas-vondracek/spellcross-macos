@@ -11,14 +11,14 @@ An independent project to bring Spellcross to Apple Silicon. A [native Mac previ
 - The [native opening frame](WORKSPACE.md#native-map-rendering) matched every pixel of the Windows/Wine game canvas, including the HUD. Panning and zooming still picked Alexander’s tile.
 - [Watch the autonomous campaign pilot](WORKSPACE.md#native-spectator) conquer and defend territory 2. It also rebuilt the army after reload. A separate [Czech campaign check](VERIFICATION.md#chapter-progression) with scripted strategic orders won chapter 2 and defended territory 3 twice in chapter 3. Full campaign completion remains unverified.
 - Native tools on Apple Silicon read both retail editions. They share the first map, but their mission scripts differ. A matching map alone cannot prove matching gameplay.
-- All 7,377 [common and terrain cache files](WORKSPACE.md#czech-archive-comparison) matched. Independent gameplay review, full-mission Windows parity and graphical play on macOS remain unverified.
+- All 7,377 [common and terrain cache files](WORKSPACE.md#czech-archive-comparison) matched. The initial native window was playable on Apple Silicon. Independent gameplay review and full-mission Windows parity remain open.
 
 ## Where we're going
 
 | Milestone | What we'll demonstrate |
 | --- | --- |
 | **Gameplay verification** | Review combat outcomes independently and compare more actions, saves and editions. |
-| **Playable mission** | Check the packaged Cocoa window, controls and fullscreen on a Mac. |
+| **Playable mission** | Verify the updated cursors, enemy inspection, HUD controls and fullscreen on a Mac. |
 | **Campaign and release** | Save, resume and progress in both editions, with sound and cinematics in a standalone Mac app. |
 
 [Verification](VERIFICATION.md) uses player-visible state to guide the agent and a separate engine record to check outcomes. [Porting decisions](PORTING.md) cover the native scope and how we adopt upstream changes.

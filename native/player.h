@@ -4,10 +4,12 @@
 std::string jsonString(const std::string& text);
 void replyToPlayer(const std::string& state, bool ok);
 bool readPlayerOrder(std::string& line);
+using CanOrder = std::function<bool(const std::string&)>;
+using TranslateOrder = std::function<std::string(const std::string&, const CanOrder&)>;
 // Return true at a campaign boundary, leaving its one response to the caller.
 bool PlayBattle(SpellMap& map, const ReplayAdvance& advance, bool campaign,
                 const std::function<void()>& retreat = {},
-                const std::function<std::string(const std::string&)>& translate = {});
+                const TranslateOrder& translate = {});
 void PlaySession(SpellMap& map, const ReplayAdvance& advance);
 struct CampaignSave;
 class wxImage;

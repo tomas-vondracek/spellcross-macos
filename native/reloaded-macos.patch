@@ -1,10 +1,12 @@
 diff --git a/docs/legal/CHANGES.md b/docs/legal/CHANGES.md
-index 8df9e48c906868ab4a02cf1e735c29a0e90c603e..63432f13e6673cfcf569fe88cafa520646c30936 100644
+index 8df9e48c906868ab4a02cf1e735c29a0e90c603e..ba5fc14dd8e8eee70df56b155d80ca17fef8ad11 100644
 --- a/docs/legal/CHANGES.md
 +++ b/docs/legal/CHANGES.md
-@@ -1,5 +1,31 @@
+@@ -1,5 +1,33 @@
  # Changes to Covered Code
  
++- 2026-12-22: Independent macOS tactical preview derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Restrict the air/ground HUD switch to live friendly roster members on the opposite layer of the selected square. Keep the current unit selected when a loaded render chain contains a duplicate.
++
 +- 2026-12-22: Independent macOS campaign spectator derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Share the original strategic renderer with a windowless image output, draw original navigation sprites and visible markers on the software surface, and refresh tactical frames at deployment and selection boundaries without advancing simulation.
 +
 +- 2026-12-22: Independent macOS chapter diagnostic derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Share chapter state transfer and deferred events with the windowless session, preserve identity counters and research allocation across chapters, clamp allocation on surrender, and copy UTF-8 company names before releasing the source string. Update chapter and hierarchy source checks for the shared transfer method.
@@ -3497,7 +3499,7 @@ index 3068d5fcd0d6ee668928075a30dd4a05e525cf3e..31f440ff57370bf069db94ecfa703031
  								continue;
  							if ((yref - ymn) == i && (xref - xmn) >= oo && (xref - xmn) < (oo + nn) &&
 diff --git a/spellcross-remaster-main/source/tactical/map_hud.cpp b/spellcross-remaster-main/source/tactical/map_hud.cpp
-index 3bf29f59e3b6160a3c1baa6d9ed057f151178271..df05285fa444a2eb6587fd012b1925dfbe61d3ae 100644
+index 3bf29f59e3b6160a3c1baa6d9ed057f151178271..37db560b7dc2da67dea36c4c860f97aba901c43d 100644
 --- a/spellcross-remaster-main/source/tactical/map_hud.cpp
 +++ b/spellcross-remaster-main/source/tactical/map_hud.cpp
 @@ -112,7 +112,8 @@ int SpellMap::RenderHUD(uint8_t* buf, uint8_t* buf_end, int buf_x_size, MapXY* c
@@ -3528,7 +3530,23 @@ index 3bf29f59e3b6160a3c1baa6d9ed057f151178271..df05285fa444a2eb6587fd012b1925df
  	}
  
  	// store last units for change detection
-@@ -854,16 +855,17 @@ SpellBtnHUD* SpellMap::CreateHUDbutton(SpellGraphicItem* glyph, t_xypos& hud_pos
+@@ -560,9 +561,13 @@ void SpellMap::OnHUDswitchAirLand()
+ 	if (isGameMode() && unit_selection && !unit_selection->is_enemy &&
+ 		unit_selection->coor.IsSelected())
+ 	{
+-		for (auto* candidate = Lunit[ConvXY(unit_selection->coor)]; candidate; candidate = candidate->next)
++		// A loaded render chain can include an event copy outside the live
++		// roster. Only switch to a real friendly on the opposite layer.
++		for (auto* candidate : units)
+ 		{
+-			if (candidate != unit_selection && candidate->unit && !candidate->is_enemy &&
++			if (candidate && candidate->unit && !candidate->is_enemy && !candidate->hide &&
++				candidate->coor == unit_selection->coor && unit_selection->unit &&
++				candidate->unit->isAir() != unit_selection->unit->isAir() &&
+ 				!candidate->isDead() && candidate->panic_turns <= 0 &&
+ 				static_cast<bool>(candidate->unit->isAir()) != static_cast<bool>(unit_sel_land_preference))
+ 			{
+@@ -854,16 +859,17 @@ SpellBtnHUD* SpellMap::CreateHUDbutton(SpellGraphicItem* glyph, t_xypos& hud_pos
  	// for each button state:
  	int x_size;
  	int y_size;
@@ -3549,7 +3567,7 @@ index 3bf29f59e3b6160a3c1baa6d9ed057f151178271..df05285fa444a2eb6587fd012b1925df
  		const int height = static_cast<int>((buf_end - buf) / buf_x_size);
  		const int first_x = (std::max)(0, x_pos);
  		const int last_x = (std::min)(buf_x_size, x_pos + x_size);
-@@ -886,6 +888,21 @@ SpellBtnHUD* SpellMap::CreateHUDbutton(SpellGraphicItem* glyph, t_xypos& hud_pos
+@@ -886,6 +892,21 @@ SpellBtnHUD* SpellMap::CreateHUDbutton(SpellGraphicItem* glyph, t_xypos& hud_pos
  	spellcross_night::Palette night_button_palette;
  	const auto* button_palette = spellcross_night::SelectPalette(terrain->pal, night_button_palette, params.is_night);
  
@@ -3571,7 +3589,7 @@ index 3bf29f59e3b6160a3c1baa6d9ed057f151178271..df05285fa444a2eb6587fd012b1925df
  	// try to find old button with matching position so we can override it
  	SpellBtnHUD* btn = NULL;
  	for (auto& cbtn : hud_buttons)
-@@ -905,10 +922,6 @@ SpellBtnHUD* SpellMap::CreateHUDbutton(SpellGraphicItem* glyph, t_xypos& hud_pos
+@@ -905,10 +926,6 @@ SpellBtnHUD* SpellMap::CreateHUDbutton(SpellGraphicItem* glyph, t_xypos& hud_pos
  	// store enabled/disabled state to block button press
  	btn->is_disabled = disabled_glyph;
  
