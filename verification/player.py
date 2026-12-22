@@ -85,13 +85,23 @@ def check_view(state, mission='M01_01A'):
     friendly_fields = common | {'ap', 'shots', 'selected'}
     if sortie:
         allowed.add('confirm_retreat')
-        friendly_fields.add('retreatLoss')
+        friendly_fields.update(('retreatLoss', 'formation', 'equipment'))
     for unit in state['units']:
         pos = unit['x'], unit['y']
         require(pos in tiles and unit['side'] in ('friendly', 'enemy'), 'unit outside player knowledge')
         friendly = unit['side'] == 'friendly'
         require(set(unit) == (friendly_fields if friendly else common),
                 'unexpected unit information')
+        if sortie and friendly:
+            equipment = unit['equipment']
+            require(set(equipment) == {'move', 'defence', 'attack', 'shots', 'range'} and
+                    all(type(v) is int for v in equipment.values()), 'unexpected equipment modifiers')
+            formation = unit['formation']
+            require(set(formation) == {'level', 'attack', 'defence', 'host'} and
+                    type(formation['host']) is bool and
+                    all(type(formation[k]) is int for k in ('level', 'attack', 'defence')) and
+                    (formation['level'], formation['attack'], formation['defence']) in
+                    ((0, 0, 0), (1, 1, 1), (2, 2, 1), (3, 4, 3)), 'incorrect formation bonus')
         if friendly and unit['selected'] and unit['ap'] > 0 and unit['healthBar'] < 112:
             if unit['wounded'] > 0 or unit['men'] == 1:
                 allowed.add('heal')

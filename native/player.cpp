@@ -160,7 +160,13 @@ Observation observe(SpellMap& map, bool allowRetreat, bool afterAttack = false) 
                 // be lost. Do not disclose any additional terrain or markers.
                 const bool safe = std::any_of(map.start.begin(), map.start.end(),
                     [&](const MapXY& tile) { return tile.x == pos.x && tile.y == pos.y; });
-                out << ",\"retreatLoss\":" << (safe ? "false" : "true");
+                out << ",\"retreatLoss\":" << (safe ? "false" : "true")
+                    << ",\"formation\":{\"level\":" << u->formation_level
+                    << ",\"attack\":" << u->formation_attack_bonus << ",\"defence\":" << u->formation_defence_bonus
+                    << ",\"host\":" << (u->formation_commander_mask ? "true" : "false") << '}'
+                    << ",\"equipment\":{\"move\":" << u->upgrade_move_bonus
+                    << ",\"defence\":" << u->upgrade_defence_bonus << ",\"attack\":" << u->upgrade_attack_bonus
+                    << ",\"shots\":" << u->upgrade_attack_count_bonus << ",\"range\":" << u->upgrade_range_bonus << '}';
             }
             if (map.GetSelectableUnit(pos, air, true) == u)
                 result.actions.push_back({"select " + target, Kind::Select, pos, air});

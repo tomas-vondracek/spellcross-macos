@@ -1,10 +1,12 @@
 diff --git a/docs/legal/CHANGES.md b/docs/legal/CHANGES.md
-index 8df9e48c906868ab4a02cf1e735c29a0e90c603e..3ca108d56996252ecf5935d3695e31e142e3be10 100644
+index 8df9e48c906868ab4a02cf1e735c29a0e90c603e..6b64b256ef13a627736a92a4d5fa7a0c5bfff50e 100644
 --- a/docs/legal/CHANGES.md
 +++ b/docs/legal/CHANGES.md
-@@ -1,5 +1,25 @@
+@@ -1,5 +1,27 @@
  # Changes to Covered Code
  
++- 2026-12-22: Independent macOS formation diagnostic derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Share officer rank and formation activation checks, separate hierarchy updates from optional widget labels support querying availability with a filtered roster and serialize completed research IDs in a stable order.
++
 +- 2026-12-22: Independent macOS continuation diagnostic derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Support strategic loading without windows, restore the campaign clock and random streams, and keep new officer IDs, purchase levels and research limits consistent across loading. No change to the engine save schema.
 +
 +- 2026-12-22: Independent macOS army diagnostic derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Share restored shop purchases, unit operations and defence map selection with the campaign adapter. Permit explicit modal replies and generated DTA battles in windowless play, using the diagnostic random stream.
@@ -521,10 +523,10 @@ index 5eb8fddbb9fdfeeff9bd91557badc395c7446cd5..ac91e6887040a1c3c740d820830a36be
  }
  
 diff --git a/spellcross-remaster-main/source/forms/form_level.h b/spellcross-remaster-main/source/forms/form_level.h
-index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..719f70b1cd634d5374154f2720c5cf153aad6420 100644
+index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..280959da3278fda0960a0fe9b54414bd9a66ec9d 100644
 --- a/spellcross-remaster-main/source/forms/form_level.h
 +++ b/spellcross-remaster-main/source/forms/form_level.h
-@@ -45,6 +45,12 @@ class StrategicLevelFrame : public wxFrame
+@@ -45,6 +45,13 @@ class StrategicLevelFrame : public wxFrame
  {
  public:
      StrategicLevelFrame(MainFrame* parent, const LevelData& level, bool skipAutosave = false);
@@ -533,11 +535,12 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..719f70b1cd634d5374154f2720c5cf15
 +    // No Create(), parent window, timers, autosave lookup or display connection.
 +    StrategicLevelFrame(SpellData& data, const LevelData& level);
 +    friend class CampaignSession;
++    friend class CampaignHierarchy;
 +#endif
  
      void BuildUI();
      void RefreshUI();
-@@ -107,6 +113,7 @@ public:
+@@ -107,6 +114,7 @@ public:
      void RefreshUnitsActionButton();
      void OnUnitsAction(wxCommandEvent& ev);
      void OnUnitsDisband(wxCommandEvent& ev);
@@ -545,7 +548,7 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..719f70b1cd634d5374154f2720c5cf15
      void OnUnitsTabChange(int tab);
      void ApplyUnitsCooldownTick();  // Called at end of turn
      void CompletePendingUnitOperation(size_t unitIndex);
-@@ -235,6 +242,7 @@ public:
+@@ -235,6 +243,7 @@ public:
      wxString GetGeneratedBattleBriefing(int territory_id) const;
      std::wstring ResolveMapDefPathForMissionToken(const std::string& mission_token) const;
      std::wstring ResolveMapDtaPathForMissionToken(const std::string& mission_token) const;
@@ -553,7 +556,7 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..719f70b1cd634d5374154f2720c5cf15
      const LevelMission* FindMissionByNameUpper(const std::string& name_upper) const;
  
      // ============================================================
-@@ -265,6 +273,9 @@ public:
+@@ -265,6 +274,9 @@ public:
          // authoritative identity for hierarchy/commander loss tracking.
          std::vector<size_t> sent_unit_indices;
          std::vector<uint32_t> sent_unit_uids;
@@ -563,7 +566,7 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..719f70b1cd634d5374154f2720c5cf15
      };
      
      // Counter-attack state for owned territories
-@@ -453,6 +464,7 @@ private:
+@@ -453,6 +465,7 @@ private:
      };
  
      std::vector<OriginalBuyRow> BuildOriginalBuyRows();
@@ -571,7 +574,15 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..719f70b1cd634d5374154f2720c5cf15
      void GetOriginalBuyLimits(int& maxUnits, int& maxCommanders);
  
      // stats page helpers (integrated from former form_strategic.*)
-@@ -520,6 +532,10 @@ public:
+@@ -486,6 +499,7 @@ public:
+     void ChooseUnitForHierarchySlot(const std::string& unitSlotId);
+     void ChooseCommanderForHierarchySlot(const std::string& commanderSlotId);
+     void ChooseAssignedUnitForCommanderAssignmentSlot(const std::string& assignmentSlotId);
++    static int HierarchyRequiredRank(const std::string& commanderSlotId);
+     bool AssignCommanderToHierarchySlot(const std::string& commanderSlotId,
+         uint32_t commanderUid,
+         int rank,
+@@ -520,6 +534,10 @@ public:
      wxString FindHodnostiDefPath() const;
      wxString FindStrategicStatsPath() const;
  
@@ -582,7 +593,17 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..719f70b1cd634d5374154f2720c5cf15
      MainFrame* m_main = nullptr;
      SpellData* m_spellData = nullptr;
      LevelData m_level;
-@@ -935,7 +951,9 @@ public:
+@@ -836,7 +854,8 @@ public:
+     std::vector<uint32_t> GetUnitsUnderCommander(uint32_t commander_uid) const;
+     HierarchyBattleMeta GetHierarchyBattleMeta(uint32_t unit_uid,
+         const std::unordered_set<uint32_t>& participating_units) const;
+-    bool IsCommanderFormationActive(uint32_t commander_uid) const;
++    bool IsCommanderFormationActive(uint32_t commander_uid,
++        const std::unordered_set<uint32_t>* available = nullptr) const;
+     std::vector<uint32_t> GetActiveFormationCommanderUids() const;
+     void ToggleCommanderFormationForMission(uint32_t commander_uid);
+     void RemoveCommandersHostedByDeadUnits(const std::unordered_set<uint32_t>& dead_uids);
+@@ -935,7 +954,9 @@ public:
  
      // Native strategic-map interaction/animation state. These values are only
      // used by the reconstructed 640x480 branch and never affect legacy wx UI.
@@ -942,6 +963,166 @@ index 8bbcfd33f8cdf2f76dd4953981949bc3111d2a7b..60e3854696e3566efbe1cba3985a73f3
  
      Destroy();
  }
+diff --git a/spellcross-remaster-main/source/forms/strategic/level_hierarchy.cpp b/spellcross-remaster-main/source/forms/strategic/level_hierarchy.cpp
+index 58b2c5714991406fd4a2d07ab5caa43009933c5c..d437f75f357c595ce1e1c8107180349b275f7b10 100644
+--- a/spellcross-remaster-main/source/forms/strategic/level_hierarchy.cpp
++++ b/spellcross-remaster-main/source/forms/strategic/level_hierarchy.cpp
+@@ -855,8 +855,11 @@ void StrategicLevelFrame::ClearHierarchySlot(const std::string& slotId)
+         const uint32_t oldUid = slot.unit_uid;
+         slot.unit_uid = 0;
+         slot.unit_display.clear();
+-        slot.label->SetLabel(slot.placeholder);
+-        slot.label->GetParent()->Layout();
++        if (slot.label)
++        {
++            slot.label->SetLabel(slot.placeholder);
++            slot.label->GetParent()->Layout();
++        }
+ 
+         // Removing a physical company also invalidates commander hosts at every
+         // level above it. Clearing only a host reference affects that commander.
+@@ -880,7 +883,7 @@ void StrategicLevelFrame::ClearHierarchySlot(const std::string& slotId)
+     }
+ 
+     // Commander slot: clear commander + its assignment.
+-    slot.label->SetLabel(slot.placeholder);
++    if (slot.label) slot.label->SetLabel(slot.placeholder);
+     slot.rank = -1;
+     slot.commander_uid = 0;
+     slot.commander_name.clear();
+@@ -900,7 +903,7 @@ void StrategicLevelFrame::ClearHierarchySlot(const std::string& slotId)
+         if (!assignmentId.empty())
+             ClearHierarchySlot(assignmentId);
+     }
+-    slot.label->GetParent()->Layout();
++    if (slot.label) slot.label->GetParent()->Layout();
+ }
+ 
+ const char* StrategicLevelFrame::GetUnitStatusIconAsset(size_t unitIndex) const
+@@ -927,6 +930,13 @@ void StrategicLevelFrame::ClearOriginalHierarchyPoolSelection()
+     m_originalHierarchySelectedCommanderName.clear();
+ }
+ 
++int StrategicLevelFrame::HierarchyRequiredRank(const std::string& commanderSlotId)
++{
++    if (commanderSlotId.rfind("regiment_", 0) == 0) return 3;
++    if (commanderSlotId.rfind("brigade_", 0) == 0) return 6;
++    return 0;
++}
++
+ bool StrategicLevelFrame::AssignCommanderToHierarchySlot(const std::string& commanderSlotId,
+     uint32_t commanderUid,
+     int rank,
+@@ -940,12 +950,7 @@ bool StrategicLevelFrame::AssignCommanderToHierarchySlot(const std::string& comm
+     if (slot.type != "commander" || commanderUid == 0 || rank < 0 || commanderName.empty())
+         return false;
+ 
+-    int requiredRank = 0;
+-    if (commanderSlotId.rfind("regiment_", 0) == 0)
+-        requiredRank = 3;
+-    else if (commanderSlotId.rfind("brigade_", 0) == 0)
+-        requiredRank = 6;
+-
++    const int requiredRank = HierarchyRequiredRank(commanderSlotId);
+     if (rank < requiredRank)
+     {
+         spellcross_dialog_ui::ShowThemedMessage(
+@@ -1017,9 +1022,9 @@ bool StrategicLevelFrame::AssignUnitToHierarchySlot(const std::string& unitSlotI
+         if (itc == m_hierarchySlotIndex.end())
+             return false;
+         HierarchySlot& cslot = m_hierarchySlots[itc->second];
+-        if (cslot.type != "commander" || !cslot.label)
++        if (cslot.type != "commander")
+             return false;
+-        if (cslot.label->GetLabel() == cslot.placeholder)
++        if (cslot.commander_uid == 0)
+         {
+             spellcross_dialog_ui::ShowThemedMessage(
+                 "Assign a commander first, then choose which of their units they are part of.",
+@@ -1104,8 +1109,11 @@ bool StrategicLevelFrame::AssignUnitToHierarchySlot(const std::string& unitSlotI
+ 
+         slot.unit_uid = unitUid;
+         slot.unit_display = unitDisplay;
+-        slot.label->SetLabel(unitDisplay);
+-        slot.label->GetParent()->Layout();
++        if (slot.label)
++        {
++            slot.label->SetLabel(unitDisplay);
++            slot.label->GetParent()->Layout();
++        }
+ 
+         cslot.assigned_unit_uid = unitUid;
+         cslot.assigned_unit_display = unitDisplay;
+@@ -1141,8 +1149,11 @@ bool StrategicLevelFrame::AssignUnitToHierarchySlot(const std::string& unitSlotI
+         ClearHierarchySlot(unitSlotId);
+     slot.unit_uid = unitUid;
+     slot.unit_display = unitDisplay;
+-    slot.label->SetLabel(unitDisplay);
+-    slot.label->GetParent()->Layout();
++    if (slot.label)
++    {
++        slot.label->SetLabel(unitDisplay);
++        slot.label->GetParent()->Layout();
++    }
+ 
+     if (oldUid != 0 && oldUid != unitUid)
+     {
+@@ -1688,7 +1699,7 @@ void StrategicLevelFrame::TryAssignCommanderToUnitSlot(const std::string& unitSl
+         return;
+ 
+     HierarchySlot& cs = m_hierarchySlots[itc->second];
+-    if (cs.type != "commander" || !cs.label)
++    if (cs.type != "commander")
+         return;
+ 
+     if (cs.commander_uid == 0)
+@@ -1707,7 +1718,7 @@ void StrategicLevelFrame::UpdateCommanderHierarchyLabel(const std::string& comma
+         return;
+ 
+     HierarchySlot& cs = m_hierarchySlots[it->second];
+-    if (cs.type != "commander" || !cs.label)
++    if (cs.type != "commander")
+         return;
+ 
+     const std::string hostSlotId = cs.id.rfind("battalion_", 0) == 0
+@@ -1723,6 +1734,7 @@ void StrategicLevelFrame::UpdateCommanderHierarchyLabel(const std::string& comma
+             host.label->SetLabel(host.unit_uid != 0 ? host.unit_display : host.placeholder);
+     }
+ 
++    if (!cs.label) return;
+     if (cs.commander_name.empty())
+     {
+         // Best effort fallback: try to parse label (may already include rank)
+@@ -2038,7 +2050,8 @@ StrategicLevelFrame::HierarchyBattleMeta StrategicLevelFrame::GetHierarchyBattle
+     return meta;
+ }
+ 
+-bool StrategicLevelFrame::IsCommanderFormationActive(uint32_t commander_uid) const
++bool StrategicLevelFrame::IsCommanderFormationActive(uint32_t commander_uid,
++    const std::unordered_set<uint32_t>* available) const
+ {
+     if (commander_uid == 0)
+         return false;
+@@ -2057,7 +2070,7 @@ bool StrategicLevelFrame::IsCommanderFormationActive(uint32_t commander_uid) con
+ 
+     std::unordered_set<uint32_t> participating;
+     for (uint32_t uid : GetUnitsUnderCommander(commander_uid))
+-        if (uid != 0)
++        if (uid != 0 && (!available || available->count(uid)))
+             participating.insert(uid);
+     if (participating.empty())
+         return false;
+@@ -2124,8 +2137,10 @@ void StrategicLevelFrame::ToggleCommanderFormationForMission(uint32_t commander_
+                 m_selectedUnitsForMission.insert(uid);
+     }
+ 
++#ifndef SPELLCROSS_SILENT_REPLAY
+     UpdateCommanderRosterSelectionVisuals();
+     UpdateRosterSelectionVisuals();
++#endif
+     m_originalStrategicDirty = true;
+     if (m_originalStrategicUi && m_originalStrategicPanel)
+         m_originalStrategicPanel->Refresh(false);
 diff --git a/spellcross-remaster-main/source/forms/strategic/level_original_input.cpp b/spellcross-remaster-main/source/forms/strategic/level_original_input.cpp
 index 2565767029e4e3ae4bfde3df09b54ce54a03a2cc..c283d3ea43e78d666acf5b693ccaf014a8e50b23 100644
 --- a/spellcross-remaster-main/source/forms/strategic/level_original_input.cpp
@@ -1022,10 +1203,27 @@ index 2565767029e4e3ae4bfde3df09b54ce54a03a2cc..c283d3ea43e78d666acf5b693ccaf014
              return;
          }
 diff --git a/spellcross-remaster-main/source/forms/strategic/level_save.cpp b/spellcross-remaster-main/source/forms/strategic/level_save.cpp
-index 477cce9e939ee5e41e3a54adc2e93a14134b1dee..605f3488596780c6aea0bad71a72ddb4653748b7 100644
+index 477cce9e939ee5e41e3a54adc2e93a14134b1dee..c99b585c832724f409c43be00291715411007750 100644
 --- a/spellcross-remaster-main/source/forms/strategic/level_save.cpp
 +++ b/spellcross-remaster-main/source/forms/strategic/level_save.cpp
-@@ -2004,6 +2004,7 @@ bool StrategicLevelFrame::LoadStrategicStateFromPath(const std::filesystem::path
+@@ -1555,10 +1555,14 @@ static bool SaveStrategicStateFile(
+         }
+         f << "},\n";
+ 
+-        // completed array
++        // A load can change unordered_set iteration order. Write the same
++        // completed projects in stable order on every save.
++        const auto& completed = *g_researchPersistSave->completed;
++        std::vector<int> completedIds(completed.begin(), completed.end());
++        std::sort(completedIds.begin(), completedIds.end());
+         f << "    \"completed\": [";
+         bool firstC = true;
+-        for (const auto& id : *g_researchPersistSave->completed)
++        for (const auto id : completedIds)
+         {
+             if (!firstC) f << ", ";
+             firstC = false;
+@@ -2004,6 +2008,7 @@ bool StrategicLevelFrame::LoadStrategicStateFromPath(const std::filesystem::path
  
          // A valid strategic save with zero owned sectors represents a defeat.
          // Never silently restore Start(n) after the Other Side captured it.
@@ -1033,7 +1231,7 @@ index 477cce9e939ee5e41e3a54adc2e93a14134b1dee..605f3488596780c6aea0bad71a72ddb4
          if (spellcross_menu::Model(this))
          {
              auto* item = spellcross_menu::Model(this)->FindItem(ID_MENU_GAME_MODE_TOGGLE);
-@@ -2011,6 +2012,7 @@ bool StrategicLevelFrame::LoadStrategicStateFromPath(const std::filesystem::path
+@@ -2011,6 +2016,7 @@ bool StrategicLevelFrame::LoadStrategicStateFromPath(const std::filesystem::path
          }
          if (m_selectedTerritory >= 0)
              SelectTerritoryById(m_selectedTerritory);

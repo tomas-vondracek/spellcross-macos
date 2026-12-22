@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from . import army, conquest, mission, reference as ref, resume
+from . import army, conquest, equipment, hierarchy, mission, reference as ref, resume
 from .player import check_contacts, check_view
 from .trace import require, snapshots as tactical_snapshots
 
@@ -41,12 +41,23 @@ def check_transition(previous, reply, command, before, after):
 
 def check_strategy(state, save):
     require(set(state) == {'phase', 'chapter', 'turn', 'rank', 'money', 'income', 'allocation', 'lastBattle',
-                           'territories', 'companies', 'messages', 'projects', 'officers', 'commanders', 'shop', 'actions'} and
+                           'territories', 'companies', 'messages', 'projects', 'officers', 'commanders', 'shop',
+                           'formations', 'actions'} and
             state['phase'] == 'strategy' and state['chapter'] == 2, 'unexpected strategic state')
     require(save['level_def'] == 'temp/COMMON/LEVEL_02.DEF' and save['game_mode'] is True and
             (save['turn'], save['money'], save['research'], save['player']['rank']) ==
             (state['turn'], state['money'], state['allocation'], state['rank']), 'status differs from save')
     require(len(state['companies']) == len(save['units']), 'missing company')
+    require(bool(state['formations']) == bool(save['hierarchy']), 'unexpected formation state')
+    for formation in state['formations']:
+        require(set(formation) == {'tier', 'number', 'commander', 'host', 'active', 'ready', 'members'},
+                'unexpected hierarchy fields')
+        if formation['tier'] == 'battalion':
+            base = f"battalion_{formation['number']}_unit_"
+            members = [r['unit_uid'] for r in save['hierarchy'] if r['slot'].startswith(base)]
+            require(all(1 <= i <= len(save['units']) for i in formation['members']) and
+                    [save['units'][i-1]['uid'] for i in formation['members']] == members,
+                    'incorrect battalion roster identities')
     for unit, stored in zip(state['companies'], save['units'], strict=True):
         require(set(unit) == {'name', 'level', 'experience', 'health', 'cooldown', 'temporary', 'selected',
                               'options', 'installed', 'pendingUpgrades'} and
@@ -328,7 +339,11 @@ def verify(exe, opening, out, record, *, patrol=False):
     if patrol:
         resume.verify_loss(exe, args, out, snapshots)
         resume.verify_surrender(exe, args, out, snapshots)
-        record.update(depletion='PASS', surrender='PASS')
+        hierarchy.verify(exe, args, out, snapshots, check_strategy)
+        record.update(depletion='PASS', surrender='PASS', hierarchy='PASS')
+    else:
+        equipment.verify(exe, args, out, snapshots, check_strategy)
+        record.update(equipment='PASS')
     require(ref.digest(exe) == record['executableSHA256'], 'binary changed during resume checks')
     record.update(repeatability='PASS', handoff='PASS', deployment='PASS', saveResume='PASS')
     if patrol:

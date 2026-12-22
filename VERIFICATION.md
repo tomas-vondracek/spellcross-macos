@@ -44,6 +44,9 @@ The conquest check also replays the winning orders in two more fresh processes. 
 
 `verification.resume` interrupts the campaign during research, before launching the first conquest and while defending with two recruitment orders pending. A fresh process must reproduce the uninterrupted public responses, private saves, visibility evidence and exact tactical trace, including absolute tick numbers. Further branches check saving again after losing income, resource exhaustion, surrender and EOF at a decision.
 
+- `verification.hierarchy` deploys a three-company battalion, checks its +1 attack and defence, then leaves its commander behind to check that no bonus or officer experience is granted. A separate retreat loses only the officer’s host and the officer.
+- `verification.equipment` unlocks infantry armour through two research prerequisites, checks cancellation and refunds, resumes two pending installations and requires +1 defence on both equipped infantry companies and no bonus on the Rangers.
+
 These are native regressions. Windows campaign equivalence and independent gameplay approval remain unverified.
 
 Keep Czech and English scenarios separate. Replay fixed actions for comparisons; record exploratory agent decisions for later replay. Preserve a private run report before cleanup: revision, edition, patch, input hashes, settings, seed, tick limit, actions, logs and evidence hashes. Trace unit IDs, positions, action points, health, visibility, turn, phase, attacks, objectives and result.

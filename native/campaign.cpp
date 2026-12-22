@@ -2,6 +2,7 @@
 // owns the map, RNG and private scratch working directory for the whole session.
 #include "player.h"
 #include "campaign_save.h"
+#include "campaign_hierarchy.h"
 #include "tactical_rng.h"
 #include "main.h"
 #include "strategic_unit_timer_rules.h"
@@ -68,10 +69,11 @@ int spellcross_dialog_ui::ReplayDecision(const wxString& title, const wxString& 
 class CampaignSession {
     MainFrame controller;
     Frame frame;
+    CampaignHierarchy hierarchy{frame};
     const ReplayAdvance& advance;
     CampaignSave& slot;
     bool lastWon = true;
-    enum class Kind { Save, EndTurn, Allocate, Research, Company, Launch, Deploy,
+    enum class Kind { Save, Hierarchy, EndTurn, Allocate, Research, Company, Launch, Deploy,
                       Buy, Hire, Recruit, Rearm, Upgrade, Cancel, Disband };
     struct Order { std::string label; Kind kind; int value = 0; int option = -1; };
     std::vector<Order> actions;
@@ -220,6 +222,9 @@ class CampaignSession {
         }
         s << ']';
         shop(s, offers);
+        int choice = 0;
+        for (const auto& entry : hierarchy.observe(s))
+            actions.push_back({entry.label, Kind::Hierarchy, choice++});
         s << ",\"projects\":[";
         int row = 0;
         for (size_t i = 0; i < frame.m_researchDb.size(); ++i) {
@@ -413,6 +418,9 @@ class CampaignSession {
             frame.m_pendingStrategicEventTexts = std::move(previousMessages);
             publish(checkpoint);
             return true;
+        case Kind::Hierarchy:
+            hierarchy.dispatch(order.value);
+            break;
         case Kind::Company: {
             const auto uid = frame.m_unitStates.at(order.value).uid;
             auto& selection = frame.m_selectedUnitsForMission;
