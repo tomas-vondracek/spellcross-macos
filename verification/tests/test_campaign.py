@@ -6,6 +6,7 @@ from verification.army import check_force, FORCE
 from verification.campaign import battle_segments, canonical, check_casualty, check_strategy, check_transition
 from verification.conquest import check_rewards
 from verification.player import check_contacts
+from verification.resume import check_trace
 
 
 class CampaignChecks(unittest.TestCase):
@@ -50,6 +51,15 @@ class CampaignChecks(unittest.TestCase):
         for change in (dict(enemy_units=FORCE[:-1]), dict(counter_mission='m02_02a'), dict(completed=False)):
             with self.assertRaisesRegex(ValueError, 'occupation'):
                 check_force(dict(save, mission_flow=dict(counter_attacks=[dict(attack, **change)])), True)
+
+    def test_resume_preserves_absolute_ticks(self):
+        start = b'format=1\r\nbefore\r\nresult=mission_end ticks=42\r\n'
+        suffix = b'format=1\r\nresume=42\r\nboundary=42\r\ntick=43\r\nresult=mission_end ticks=43\r\n'
+        full = b'format=1\r\nbefore\r\nboundary=42\r\ntick=43\r\nresult=mission_end ticks=43\r\n'
+        check_trace(start, suffix, full)
+        for changed in (suffix.replace(b'resume=42', b'resume=0'), suffix.replace(b'tick=43', b'tick=44')):
+            with self.assertRaisesRegex(ValueError, 'resume'):
+                check_trace(start, changed, full)
 
     def test_only_wall_clock_ignored(self):
         save = dict(timestamp='a', mission_flow=dict(triggered_events=[1]))

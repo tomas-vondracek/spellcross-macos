@@ -1,6 +1,8 @@
 // Player-visible adapter to Reloaded's campaign controller. The tactical runner
 // owns the map, RNG and private scratch working directory for the whole session.
 #include "player.h"
+#include "campaign_save.h"
+#include "tactical_rng.h"
 #include "main.h"
 #include "strategic_unit_timer_rules.h"
 #include "game_dialogs.h"
@@ -8,6 +10,7 @@
 #include "forms/strategic/level_internal.h"
 #include <algorithm>
 #include <filesystem>
+#include <fstream>
 #include <sstream>
 #include <stdexcept>
 
@@ -15,11 +18,11 @@ namespace fs = std::filesystem;
 using Frame = StrategicLevelFrame;
 
 namespace {
-LevelData firstChapter(SpellMap& map) {
+LevelData firstChapter(SpellMap& map, bool resume) {
     // Only the standalone opening has no parent strategic context. Never
     // silently create a fresh campaign from a loaded mid-campaign battle.
     const fs::path common = fs::path("temp") / "COMMON";
-    if (fs::path(map.GetTopPath()).stem() != "M01_01A")
+    if (!resume && fs::path(map.GetTopPath()).stem() != "M01_01A")
         throw std::runtime_error("expected standalone campaign opener");
     auto load = [&](const fs::path& file) {
         LevelData level;
@@ -29,6 +32,7 @@ LevelData firstChapter(SpellMap& map) {
             throw std::runtime_error("cannot load campaign level: " + error);
         return level;
     };
+    if (resume) return load("LEVEL_02.DEF");
     const auto opening = load("LEVEL_01.DEF");
     for (const auto& mission : opening.missions)
         if (spellcross_level_detail::to_upper(mission.name) == "M01_01A")
@@ -65,8 +69,9 @@ class CampaignSession {
     MainFrame controller;
     Frame frame;
     const ReplayAdvance& advance;
+    CampaignSave& slot;
     bool lastWon = true;
-    enum class Kind { EndTurn, Allocate, Research, Company, Launch, Deploy,
+    enum class Kind { Save, EndTurn, Allocate, Research, Company, Launch, Deploy,
                       Buy, Hire, Recruit, Rearm, Upgrade, Cancel, Disband };
     struct Order { std::string label; Kind kind; int value = 0; int option = -1; };
     std::vector<Order> actions;
@@ -156,6 +161,7 @@ class CampaignSession {
 
     std::string observe() {
         actions.clear();
+        actions.push_back({"save", Kind::Save});
         const auto offers = frame.BuildOriginalBuyRows();
         std::ostringstream s;
         s << std::boolalpha << R"({"phase":"strategy","chapter":)"
@@ -365,10 +371,48 @@ class CampaignSession {
         frame.m_selectedUnitsForMission.erase(st.uid);
     }
 
-    bool dispatch(const Order& order) {
+    void publish(const fs::path& checkpoint) {
+        slot.chapter = spellcross_level_detail::StrategicLevelNumberFromPath(frame.m_level.source_path);
+        slot.nextUnit = frame.m_nextRosterUid;
+        slot.nextOfficer = frame.m_nextCommanderUid;
+        slot.lastWon = lastWon;
+        const auto& selected = frame.m_selectedUnitsForMission;
+        slot.selection.assign(selected.begin(), selected.end());
+        std::sort(slot.selection.begin(), slot.selection.end());
+        slot.messages.clear();
+        for (const auto& m : frame.m_pendingStrategicEventTexts) slot.messages.push_back(m.ToStdString(wxConvUTF8));
+        slot.publish(checkpoint);
+    }
+
+    void restore() {
+        // Never follow a path supplied by the save. The slot carries the
+        // engine JSON itself, staged only in this fresh replay directory.
+        std::ofstream out("resume.json", std::ios::binary);
+        out << slot.json;
+        out.close();
+        if (!out || !frame.LoadStrategicStateFromPath("resume.json") || !frame.m_gameModeEnabled ||
+            frame.m_ownedTerritories.empty()) throw std::runtime_error("invalid strategic state");
+        frame.ApplyTerritoryVisibility();
+        frame.m_nextRosterUid = std::max(frame.m_nextRosterUid, slot.nextUnit);
+        frame.m_nextCommanderUid = std::max(frame.m_nextCommanderUid, slot.nextOfficer);
+        for (auto uid : slot.selection) {
+            if (frame.FindUnitIndexByUid(uid) < 0 || frame.IsRosterUidOnCooldown(uid) ||
+                !frame.m_selectedUnitsForMission.insert(uid).second)
+                throw std::runtime_error("invalid saved selection");
+        }
+        for (const auto& m : slot.messages) frame.m_pendingStrategicEventTexts.push_back(wxString::FromUTF8(m));
+        lastWon = slot.lastWon;
+        spellcross_tactical::rng::RestoreStreams(slot.streams);
+    }
+
+    bool dispatch(const Order& order, const fs::path& checkpoint) {
         auto previousMessages = std::move(frame.m_pendingStrategicEventTexts);
         frame.m_pendingStrategicEventTexts.clear();
         switch (order.kind) {
+        case Kind::Save:
+            frame.m_pendingStrategicEventTexts = std::move(previousMessages);
+            publish(checkpoint);
+            return true;
         case Kind::Company: {
             const auto uid = frame.m_unitStates.at(order.value).uid;
             auto& selection = frame.m_selectedUnitsForMission;
@@ -409,18 +453,22 @@ class CampaignSession {
     }
 
 public:
-    CampaignSession(SpellMap& map, const ReplayAdvance& step)
-        : controller(&map, map.spelldata), frame(*map.spelldata, firstChapter(map)), advance(step) {
+    CampaignSession(SpellMap& map, const ReplayAdvance& step, CampaignSave& save)
+        : controller(&map, map.spelldata), frame(*map.spelldata, firstChapter(map, save.progress.resume)),
+          advance(step), slot(save) {
         frame.m_main = &controller;
         controller.m_strategicLevel = &frame;
-        const auto losses = map.GetMissionLossStats();
-        frame.StartFreshGameMode(Frame::EarnedCompanies(map));
-        frame.RecordStandaloneMissionStatistics(
-            {losses.alliance_light, losses.alliance_heavy, losses.alliance_air, losses.alliance_commanders},
-            {losses.enemy_light, losses.enemy_heavy, losses.enemy_air, losses.enemy_commanders}, true);
+        if (!slot.progress.resume) {
+            const auto losses = map.GetMissionLossStats();
+            frame.StartFreshGameMode(Frame::EarnedCompanies(map));
+            frame.RecordStandaloneMissionStatistics(
+                {losses.alliance_light, losses.alliance_heavy, losses.alliance_air, losses.alliance_commanders},
+                {losses.enemy_light, losses.enemy_heavy, losses.enemy_air, losses.enemy_commanders}, true);
+        }
         frame.EnsureResearchLoaded();
         if (!frame.EnsureUnitCostsLoaded() || !frame.EnsureUpgradeDefsLoaded())
             throw std::runtime_error("missing army prices or upgrade definitions");
+        if (slot.progress.resume) restore();
     }
 
     void run() {
@@ -430,9 +478,13 @@ public:
         for (;;) {
             // Fixed private destinations. The player cannot select a save path,
             // read a checkpoint or use it to roll back a decision.
-            if (!frame.SaveStrategicGameToPath(fs::path("strategy") / (std::to_string(decision++) + ".json"), false))
+            const auto checkpoint = fs::path("strategy") / (std::to_string(decision) + ".json");
+            if (!frame.SaveStrategicGameToPath(checkpoint, false))
                 throw std::runtime_error("cannot write strategic checkpoint");
-            replyToPlayer(state, ok);
+            // A fresh campaign owes a reply to the winning tactical order.
+            // A resumed session waits for its first command (usually observe).
+            if (decision != 0 || !slot.progress.resume) replyToPlayer(state, ok);
+            ++decision;
             std::string line;
             if (!readPlayerOrder(line)) return;
             ok = line == "observe";
@@ -440,7 +492,7 @@ public:
             const auto it = std::find_if(actions.begin(), actions.end(),
                 [&](const Order& order) { return order.label == line; });
             if (it == actions.end()) continue;
-            if (!dispatch(*it)) return;
+            if (!dispatch(*it, checkpoint)) return;
             if (frame.m_ownedTerritories.empty()) {
                 replyToPlayer(R"({"phase":"defeat","actions":[]})", true);
                 return;
@@ -451,16 +503,18 @@ public:
     }
 };
 
-void PlayCampaign(SpellMap& map, const ReplayAdvance& advance) {
-    if (!PlayBattle(map, advance, true)) return;
-    SpellMap::MissionEndRequest end;
-    if (!map.ConsumeMissionEndRequest(end)) throw std::runtime_error("missing mission result");
-    if (!end.success || end.campaign_defeat) {
-        replyToPlayer(R"({"phase":"defeat","actions":[]})", true);
-        return;
+void PlayCampaign(SpellMap& map, const ReplayAdvance& advance, CampaignSave& slot) {
+    if (!slot.progress.resume) {
+        if (!PlayBattle(map, advance, true)) return;
+        SpellMap::MissionEndRequest end;
+        if (!map.ConsumeMissionEndRequest(end)) throw std::runtime_error("missing mission result");
+        if (!end.success || end.campaign_defeat) {
+            replyToPlayer(R"({"phase":"defeat","actions":[]})", true);
+            return;
+        }
     }
     try {
-        CampaignSession(map, advance).run();
+        CampaignSession(map, advance, slot).run();
     } catch (const DecisionEof&) {
         // No answer: close the disposable session without choosing a side.
     }

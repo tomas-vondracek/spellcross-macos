@@ -8,4 +8,5 @@ bool readPlayerOrder(std::string& line);
 bool PlayBattle(SpellMap& map, const ReplayAdvance& advance, bool campaign,
                 const std::function<void()>& retreat = {});
 void PlaySession(SpellMap& map, const ReplayAdvance& advance);
-void PlayCampaign(SpellMap& map, const ReplayAdvance& advance);
+struct CampaignSave;
+void PlayCampaign(SpellMap& map, const ReplayAdvance& advance, CampaignSave& slot);

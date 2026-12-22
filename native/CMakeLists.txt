@@ -99,7 +99,7 @@ if(SPELLCROSS_REPLAY)
     target_link_options(tactical_replay PRIVATE LINKER:-dead_strip)
     target_compile_options(tactical_replay PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-include;${CMAKE_CURRENT_SOURCE_DIR}/replay_port.h>")
     find_package(PNG 1.6 REQUIRED)
-    target_sources(tactical_replay PRIVATE replay_frames.cpp player.cpp campaign.cpp)
+    target_sources(tactical_replay PRIVATE replay_frames.cpp player.cpp campaign.cpp campaign_save.cpp)
     target_link_libraries(tactical_replay PRIVATE wxWidgets::wxWidgets Iconv::Iconv Threads::Threads PNG::PNG)
 
     reloaded_target(replay_rng replay_rng.cpp tactical_rng.cpp)

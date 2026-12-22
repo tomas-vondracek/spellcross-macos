@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from . import army, conquest, mission, reference as ref
+from . import army, conquest, mission, reference as ref, resume
 from .player import check_contacts, check_view
 from .trace import require, snapshots as tactical_snapshots
 
@@ -248,16 +248,9 @@ def inputs(opening):
 
 
 def run(exe, args, folder, opening, orders):
-    folder.mkdir()
     commands = (opening / 'commands.txt').read_bytes() + ('\n'.join(orders) + '\n').encode()
-    (folder / 'commands.txt').write_bytes(commands)
-    output = folder / 'responses.jsonl'
-    with output.open('wb') as stdout, (folder / 'engine.log').open('wb') as stderr:
-        result = subprocess.run([exe, '--campaign', *args, 'scratch', '197', '100000', 'original'],
-                                cwd=folder, input=commands, stdout=stdout, stderr=stderr, timeout=ref.TIMEOUT)
-    require(result.returncode == 0, f'campaign exited {result.returncode}: {folder}')
-    prior = (opening / 'responses.jsonl').read_bytes().splitlines()
-    replies = output.read_bytes().splitlines()
+    replies = resume.run(exe, args, folder, commands)
+    prior = (opening / 'responses.jsonl').read_bytes().splitlines(keepends=True)
     require(len(replies) == len(prior) + len(orders) and replies[:len(prior)-1] == prior[:-1],
             'opening player responses differ or missing strategic response')
     return [json.loads(row) for row in replies[len(prior)-1:]]
@@ -329,7 +322,15 @@ def verify(exe, opening, out, record, *, patrol=False):
         ref.compare(out / 'a' / name, out / 'b' / name, out / (name + '.diff'))
     require(record['runs']['a'] == record['runs']['b'] and ref.digest(exe) == record['executableSHA256'],
             'campaign repeat or binary mismatch')
-    record.update(repeatability='PASS', handoff='PASS', deployment='PASS')
+    cuts = [('attack', 'a', 9), ('army', 'army-a', 22)] if patrol else [('research', 'a', 7)]
+    record['resume'] = {name: resume.verify(exe, args, out / label, out / ('resume-' + name), name, index, snapshots)
+                        for name, label, index in cuts}
+    if patrol:
+        resume.verify_loss(exe, args, out, snapshots)
+        resume.verify_surrender(exe, args, out, snapshots)
+        record.update(depletion='PASS', surrender='PASS')
+    require(ref.digest(exe) == record['executableSHA256'], 'binary changed during resume checks')
+    record.update(repeatability='PASS', handoff='PASS', deployment='PASS', saveResume='PASS')
     if patrol:
         record.update(conquest='PASS', recovery='PASS', rewards='PASS', army='PASS', counterattack='PASS')
     else:
