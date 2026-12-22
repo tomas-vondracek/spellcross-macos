@@ -10,7 +10,7 @@ from .trace import fields, require, snapshots
 # Same input for both processes in each pair. The first pair must still
 # reproduce the pinned, unmodified Windows end-turn trace byte for byte.
 REJECT = ['select 4 33 land', 'attack 3 29 land', 'attack 4 33 air', 'attack 5 39 land',
-          'move 4 33', 'move 94 15', 'move -1 39', 'move 5 37 extra', 'show_map', '']
+          'move 4 33', 'move 94 15', 'move -1 39', 'move 5 37 extra', 'heal', 'heal 5 39', 'show_map', '']
 BASELINE = ['observe', 'select 5 39 land', *REJECT, 'observe', 'end_turn']
 ORDERS = ['observe', 'select 5 39 land', 'attack 4 33 land', 'move 5 37',
           'select 5 39 land', 'move 5 37', 'observe', 'end_turn']
@@ -62,10 +62,12 @@ def run(exe, cwd, folder, command, scenario):
 
 
 def check_view(state):
-    require(set(state) == {'phase', 'turn', 'mission', 'objectives', 'tiles', 'units', 'actions'} and
+    require(set(state) == {'phase', 'turn', 'mission', 'objectives', 'markers', 'tiles', 'units', 'actions'} and
             state['phase'] == 'player' and state['mission'] == 'M01_01A', 'wrong player state')
     objective = state['objectives']
     require(objective == {'done': 0, 'total': 1, 'next': 'Probojovat se na základnu'}, 'wrong public objectives')
+    for x, y in state['markers']:
+        require(0 <= x < 100 and 0 <= y < 84, 'invalid minimap marker')
     tiles = {}
     for x, y, sight, elevation, terrain in state['tiles']:
         require(sight in (1, 2) and (x, y) not in tiles and 0 <= x < 100 and 0 <= y < 84 and
@@ -79,6 +81,9 @@ def check_view(state):
         friendly = unit['side'] == 'friendly'
         require(set(unit) == (common | {'ap', 'shots', 'selected'} if friendly else common),
                 'unexpected unit information')
+        if friendly and unit['selected'] and unit['ap'] > 0 and unit['healthBar'] < 112:
+            if unit['wounded'] > 0 or unit['men'] == 1:
+                allowed.add('heal')
         allowed.add(('select' if friendly else 'attack') + f" {pos[0]} {pos[1]} {unit['layer']}")
     allowed.update(f'move {x} {y}' for (x, y), sight in tiles.items() if sight == 2)
     actions = state['actions']

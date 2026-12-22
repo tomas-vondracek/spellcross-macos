@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Spellcross Reloaded · Native spectator</title>
+<style>
+  :root { color-scheme: dark; font: 15px system-ui, sans-serif; background: #101311; color: #e2e8df }
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center }
+  main { width: min(96vw, 130vh, 1320px); margin: 16px auto }
+  header, footer { display: flex; align-items: center; gap: 12px; flex-wrap: wrap }
+  h1 { margin: 0 auto 0 0; font-size: 19px; font-weight: 600 }
+  #phase { color: #a7db85; text-transform: uppercase; letter-spacing: 1.5px; font: bold 13px monospace }
+  #order { font: 16px monospace; color: #efcf97 }
+  #map { display: block; width: 100%; aspect-ratio: 1090/652; margin: 14px 0; background: black; outline: 1px solid #384039 }
+  #objective { margin-right: auto }
+  footer, p { color: #a2b0a5 }
+  button { font: inherit; background: #b6e297; color: #132010; border: 0; padding: 8px 18px; border-radius: 6px; cursor: pointer }
+  button:disabled { opacity: .6 }
+  p { font-size: 12px }
+  a { color: inherit }
+</style>
+<main>
+  <header><h1>Spellcross Reloaded</h1><span id="turn"></span><span id="phase">Connecting</span><button hidden id="start">Start mission</button></header>
+  <img id="map" alt="Native tactical map with player fog of war">
+  <footer><span id="objective"></span><span id="order"></span><span id="known"></span></footer>
+  <p>Native ARM64 spectator · <a href="https://github.com/luboshorak/spellcross-reloaded" rel="noreferrer">Spellcross Reloaded by Luboš Horák</a>; foundations by Stanislav Mašláň. Copyright (c) 2026 Luboš Horák.</p>
+</main>
+<script>
+  const el = id => document.getElementById(id);
+  let frame = '';
+  el('start').onclick = async () => {
+    el('start').disabled = true;
+    try {
+      const r = await fetch('start', {method: 'POST'});
+      if (!r.ok) throw Error();
+    } catch { el('start').disabled = false; }
+  };
+  async function refresh() {
+    let delay = 100;
+    try {
+      const s = await (await fetch('state', {cache: 'no-store'})).json();
+      if (s.frame && s.frame !== frame) {
+        const image = new Image();
+        // Browsers can reuse the decoded image already displayed at a URL.
+        image.src = `frame.png?v=${s.frame}`;
+        await image.decode();
+        image.id = 'map'; image.alt = el('map').alt;
+        el('map').replaceWith(image);
+        frame = s.frame;
+      }
+      el('start').hidden = s.phase !== 'ready';
+      el('phase').textContent = s.phase;
+      el('turn').textContent = s.turn ? `${s.mission} · Turn ${s.turn}` : '';
+      el('objective').textContent = s.objective || '';
+      el('known').textContent = s.known ? `${s.known} tiles explored` : '';
+      el('order').textContent = s.order.replace('end_turn', 'End turn');
+      if (['defeat', 'victory', 'action limit'].includes(s.phase)) return;
+      if (s.phase !== 'live') delay = 400;
+    } catch { el('phase').textContent = 'Disconnected'; delay = 1500; }
+    setTimeout(refresh, delay);
+  }
+  refresh();
+</script>
+</html>

@@ -1,0 +1,15 @@
+;; macOS diagnostic only. The scout uses its inherited pipes and Python runtime.
+(version 1)
+(deny default)
+(import "dyld-support.sb")
+(allow process-exec (literal (param "PYTHON")))
+(allow sysctl-read)
+(allow file-read* file-map-executable
+    (literal (param "PYTHON"))
+    (subpath (param "LIBDIR"))
+    (subpath "/opt/homebrew/opt/gettext")
+    (subpath "/opt/homebrew/Cellar/gettext")
+    (literal "/dev/null")
+    (subpath "/System/Library")
+    (subpath "/usr/lib")
+    (literal "/dev/urandom"))

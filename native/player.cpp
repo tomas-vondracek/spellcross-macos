@@ -28,7 +28,7 @@ std::string jsonString(const std::string& text) {
     return result + '"';
 }
 
-enum class Kind { Select, Move, Attack, EndTurn };
+enum class Kind { Select, Move, Attack, Heal, EndTurn };
 struct Order {
     std::string text;
     Kind kind;
@@ -69,7 +69,7 @@ const char* terrain(const MapSprite& tile) {
     return tile.flags == 0 ? "ground" : "other";
 }
 
-Observation observe(SpellMap& map) {
+Observation observe(SpellMap& map, bool afterAttack = false) {
     if (!map.isGameMode() || map.IsShowMapCheatEnabled() || map.IsDeploymentMode() ||
         map.IsGroupMode() || !map.unit_view || !map.unit_range)
         throw std::runtime_error("unsupported player session");
@@ -86,6 +86,10 @@ Observation observe(SpellMap& map) {
     if (selected && (!selected->unit || selected->is_enemy || selected->isDead() || selected->hide))
         throw std::runtime_error("invalid player selection");
     if (selected) {
+        // A preview started when AP was spent can still include the target
+        // as a blocker after impact. Its cache key only covers unit/AP/position.
+        // Queue a fresh range on the settled board before advertising moves.
+        if (afterAttack) map.unit_range->FindRange(selected);
         if (!map.RefreshSelectedMovePreview())
             throw std::runtime_error("movement preview unavailable");
         map.unit_view->CalcAttackRange(selected, true);
@@ -103,8 +107,15 @@ Observation observe(SpellMap& map) {
         << jsonString(std::filesystem::path(map.GetTopPath()).stem().string())
         << ",\"turn\":" << std::abs(map.GetTacticalRound()) << ',';
     objectives(out, map);
-    out << ",\"units\":[";
+    out << ",\"markers\":[";
     bool first = true;
+    for (auto marker : map.GetPlayerGoalMarkers()) {
+        if (!first) out << ',';
+        first = false;
+        out << '[' << marker.x << ',' << marker.y << ']';
+    }
+    out << "],\"units\":[";
+    first = true;
     for (auto* u : map.units) {
         if (!u || !u->unit || u->hide || u->isDead()) continue;
         auto pos = u->coor;
@@ -146,6 +157,8 @@ Observation observe(SpellMap& map) {
         if (sight[index] >= 2 && selected && pos != selected->coor && map.CanUnitMove(pos))
             result.actions.push_back({"move " + std::to_string(x) + ' ' + std::to_string(y), Kind::Move, pos});
     }
+    if (selected && selected->isActive() && selected->CanHeal())
+        result.actions.push_back({"heal", Kind::Heal, {}});
     result.actions.push_back({"end_turn", Kind::EndTurn, {}});
     out << "],\"actions\":[";
     for (size_t i = 0; i < result.actions.size(); ++i) {
@@ -169,6 +182,13 @@ bool dispatch(SpellMap& map, const Order& order, const ReplayAdvance& advance) {
     case Kind::Attack:
         if (map.Attack(order.tile, order.air ? 1 : 0)) return false;
         break;
+    case Kind::Heal: {
+        auto* unit = map.GetSelectedUnit();
+        if (!unit || unit->is_enemy || !unit->isActive() || !unit->CanHeal()) return false;
+        map.OnHUDhealUnit();
+        if (!unit->healing || unit->GetAP() != 0) return false;
+        break;
+    }
     case Kind::EndTurn:
         advance(ReplayAction::EndTurn);
         return true;
@@ -190,7 +210,7 @@ void PlaySession(SpellMap& map, const ReplayAdvance& advance) {
             const auto it = std::find_if(state.actions.begin(), state.actions.end(),
                 [&](const Order& order) { return order.text == line; });
             ok = it != state.actions.end() && dispatch(map, *it, advance);
-            if (ok) state = observe(map);
+            if (ok) state = observe(map, it->kind == Kind::Attack);
         }
         std::cout << (ok ? R"({"ok":true,"state":)" : R"({"ok":false,"error":"illegal_action","state":)")
                   << state.json << '}' << std::endl;

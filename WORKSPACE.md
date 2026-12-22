@@ -227,8 +227,8 @@ move 5 37
 end_turn
 ```
 
-- Coordinates are zero-based map tiles. `select` and `attack` specify `land` or `air`. `move` uses the selected unit. The engine rechecks cursor choices on dispatch. Movement candidates are limited to currently visible destinations. There is no group mode, object targeting, deployment or dialogue input in this version.
-- `state` gives mission, turn, phase, objective progress and next label, units, sparse tiles and orders. A tile is `[x,y,sight,elevation,terrain]`: 1 means explored, 2 in sight. Omitted tiles are unknown. Contact visibility follows the game’s retained-contact rule. `healthBar` uses the HUD’s 112-pixel scale. Only friendly units expose `ap`, `shots` and `selected`.
+- Coordinates are zero-based map tiles. `select` and `attack` specify `land` or `air`. `move` and `heal` use the selected unit. The engine advertises `heal` only when the HUD permits it. Treatment spends the full AP pool and increases vulnerability until AP refill. Infantry restore wounded troops; a single-member unit can recover up to 30% of its maximum health per treatment. The engine rechecks cursor choices on dispatch. Movement candidates are limited to currently visible destinations. There is no group mode, object targeting, deployment or dialogue input in this version.
+- `state` gives mission, turn, phase, objective progress and next label, units, sparse tiles and orders. A tile is `[x,y,sight,elevation,terrain]`: 1 means explored, 2 in sight. Omitted tiles are unknown. `markers` contains `[x,y]` for the red goal crosses shown on the tactical map and minimap even in unexplored areas. They disclose no terrain, units or trigger data and do not authorize a move. Contact visibility follows the game’s retained-contact rule. `healthBar` uses the HUD’s 112-pixel scale. Only friendly units expose `ap`, `shots` and `selected`.
 - Commands run until control returns or the mission ends. `observe` and invalid lines consume no ticks. Rejections return `ok:false`, `error:"illegal_action"` and the previous view. A pending result gives phase `victory` or `defeat` and no orders. EOF (Ctrl-D) closes the session; the tick limit is cumulative. A timeout, unsupported interactive prompt or fatal engine failure is a failed session, not a rejected order.
 - Give the player only stdin/stdout pipes. The supervising process owns stderr and `$run/scratch/replay.txt`, which contains **all** units. The API filters observations; it does not sandbox a client with filesystem access. Do not mix player output and verifier evidence.
 
@@ -242,6 +242,44 @@ python3 -B -m verification.native local/replay-release/tactical_replay "$WINE_RU
 `verification/player.py` sends invalid orders before ending the turn and requires the original 473-tick Wine trace. A second script attacks, moves, rejects stale choices and ends the turn. Two fresh ARM64 runs must agree on every response and trace byte. It checks the public view against private engine snapshots. Logs, command histories, responses and manifests stay under `local/reference/runs/`.
 
 Optional `player-wine/` inside the private fixture contains `attack.scsave`, `move.scsave`, `attack.txt`, `attack-repeat.txt`, `move.txt` and `move-repeat.txt`. The pinned Windows executable ran offline in Docker/Wine. From a new Czech game, attack `(4,33)`, save when idle, move to `(5,37)` and save again. For each save, run the standard seeded Windows end-turn replay twice into fresh scratch directories. The verifier pins these particular captures by hash; a new unseeded UI run can yield different damage. Missing directory means `wineCheckpoints: NOT RUN`; partial or changed evidence cannot pass. From the attack checkpoint the native move must reproduce all recorded post-move state fields. Both seeded end turns must match their Windows traces exactly (371 and 305 ticks respectively). The original attack roll has no seeded Windows reference.
+
+### Native spectator
+
+From the project root, with the native replay build and Czech opening fixture above:
+
+```sh
+python3 -B -m mission.play             # open the printed loopback URL and click Start mission
+python3 -B -m mission.play --headless  # separate fast attempt, no server or frames
+```
+
+The viewer waits up to one hour for Start. Closing the tab does not stop the game. It serves the final frame for ten minutes; Ctrl-C in the launching terminal stops it early. The browser receives the latest 1090×652 frame and a short public status, with no arbitrary commands or file browsing. `--spectate` uses the `--player` protocol, sampling the native renderer every fourth tick and at decision points. It follows a friendly unit and atomically replaces `scratch/live.png`.
+
+`mission/play.py` owns the native process. The fixed Czech scout runs in a separate Python process with stdin/stdout pipes, an empty environment and a macOS `sandbox-exec` profile. The profile requires a compatible Python installation and system `dyld-support.sb`; there is no unrestricted fallback. This diagnostic uses a deprecated system tool, separate from the planned app. The scout scores only advertised orders. It prioritizes wounded and nearby enemies, moves infantry ahead of Alexander and budgets AP for reaction fire. It heals when no shot is available and no visible opponent is within six grid-distance units. Both Alexander and escorts favor higher ground and forest cover. Elevation extends sight and ranged reach against lower targets; trees can block sight in either direction. The scout asks escorts to move farther ahead if they block a crossing. Its Czech-specific route uses lanes learned from earlier player-visible attempts, the southern river crossing and the public goal markers. It is not a general campaign policy. `--limit N` caps orders (default 450). Only the engine’s `victory` phase means success.
+
+Each attempt creates `local/mission-*/` with `commands.txt`, `responses.jsonl`, `engine.log` and the private `scratch/replay.txt`. Keep these out of version control. Reproduce the orders by redirecting `commands.txt` into the native player command above with fresh scratch space. Compare responses and traces exactly; a matching loss is still a loss.
+
+For a claimed victory, check the public action history against the private terminal state. Supply multiple fresh run folders to also require byte-identical commands, replies and traces:
+
+```sh
+python3 -B -m verification.mission local/mission-<run-a> local/mission-<run-b>
+```
+
+### Blind play with NemoChonk
+
+Use the same build and Czech fixture. Requires Pi on `PATH` with the `sushi` provider configured for `nemochonk-flash-422b-a24b`. If present, `~/.pi/agent/extensions/local-openai-discovery.ts` is explicitly loaded; it must be trusted. Check the provider points to your intended model server before sending game observations. Pi's `--offline` disables automatic updates, not model requests.
+
+```sh
+python3 -B -m mission.play --nemo             # viewer with Start button
+python3 -B -m mission.play --nemo --headless  # separate attempt without viewer
+```
+
+`mission/commander.py` gives a fresh tool-free Pi invocation the [general skill](.agents/skills/spellcross-player/SKILL.md) and a briefing derived from this run's public states: objective, goal crosses, contacts, friendly units, legal reach by compass sector, recent progress and previous plan. No project context, saved session, tools or MCP. Pi and the provider run as trusted software outside the Python sandbox. Model decisions may take a minute; the game waits. A missing provider, timeout or malformed plan stops play.
+
+NemoChonk chooses heading, pace, target priority and permission to heal every four turns or earlier after two stationary turns. The sandbox receives `mission/tactics.py` plus `mission/blind.py` instead of `mission/pilot.py`. It chooses individual orders, checked against the engine's current action list. No route or earlier run is supplied. The skill is general; the mission launcher and commander selection still target the Czech opening.
+
+Review `plans.jsonl` alongside `commands.txt` and `responses.jsonl` in the private run folder. Distinguish plan choices from controller behavior and combat outcomes. Record transferable lessons in `SKILL.md` after review; keep map coordinates, routes and run-specific notes out of it. Replay the recorded orders to check engine repeatability. New model decisions need not be identical.
+
+Replace the two example paths with the printed session folders. The check is specific to the Czech opening, seed 197, original rules. It requires attacks from Alexander and infantry, an engine-confirmed mission win, the objective completed and Alexander alive on a public goal. For each `heal`, it checks AP expenditure, recovery, conservation of surviving personnel and agreement with the engine’s healing status. Arrival may interrupt movement before the requested destination.
 
 ## Alternatives considered
 

@@ -14,7 +14,7 @@ def opening():
     enemy = dict(side='enemy', x=4, y=33, name='orc', layer='land', men=100,
                  wounded=0, healthBar=112)
     tiles = [[x, 39, 2, 0, 'ground'] for x in range(86)] + [[4, 33, 2, 0, 'forest']]
-    return dict(phase='player', mission='M01_01A', turn=1, units=[friendly, enemy],
+    return dict(phase='player', mission='M01_01A', turn=1, units=[friendly, enemy], markers=[],
                 objectives=dict(done=0, total=1, next='Probojovat se na základnu'), tiles=tiles,
                 actions=['select 5 39 land', 'move 6 39', 'attack 4 33 land', 'end_turn'])
 

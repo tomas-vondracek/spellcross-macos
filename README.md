@@ -2,22 +2,22 @@
 
 An independent project to bring Spellcross to Apple Silicon. Tactical orders, replay and offscreen map rendering run natively on ARM64. Graphical play still uses Wine. **Bring your own Czech or English retail data.** No original game media or saves are included.
 
-**Today:** [Play through Wine](WORKSPACE.md#play-reloaded-under-wine-default-prototype) · [Watch an agent play](WORKSPACE.md#watch-an-agent-play-live) · [Setup and research notes](WORKSPACE.md)
+**Today:** [Play through Wine](WORKSPACE.md#play-reloaded-under-wine-default-prototype) · [Watch the native scout](WORKSPACE.md#native-spectator) · [Blind play with NemoChonk](WORKSPACE.md#blind-play-with-nemochonk) · [Watch Wine](WORKSPACE.md#watch-an-agent-play-live) · [Setup and research notes](WORKSPACE.md)
 
 ## What we know
 
 - The [native replay](WORKSPACE.md#native-tactical-replay) loaded a Windows save and played the Czech opening enemy turn. Its complete 473-tick trace matched the [Windows build under Wine](WORKSPACE.md#replay-the-czech-opening-turn) byte-for-byte across two fresh runs on each platform.
-- The [player API](WORKSPACE.md#native-player-api) exposes visible contacts, known terrain and available orders. It attacked the orcs, moved Alexander and returned control on turn 2.
+- The [native scout](WORKSPACE.md#native-spectator) won the Czech opening mission on turn 57 using the [player API](WORKSPACE.md#native-player-api). Alexander arrived at full health with two surviving infantry companies. Three seed-197 attempts matched across 353 orders, all player responses and 6,982 simulation ticks.
 - The [native opening frame](WORKSPACE.md#native-map-rendering) matched every pixel of the Windows/Wine game canvas, including the HUD. Panning and zooming still picked Alexander’s tile.
 - Native tools on Apple Silicon read both retail editions. They share the first map, but their mission scripts differ. A matching map alone cannot prove matching gameplay.
-- All 7,377 [common and terrain cache files](WORKSPACE.md#czech-archive-comparison) matched. Independent gameplay review, mission completion and graphical play on macOS remain unverified.
+- All 7,377 [common and terrain cache files](WORKSPACE.md#czech-archive-comparison) matched. Independent gameplay review, full-mission Windows parity and graphical play on macOS remain unverified.
 
 ## Where we're going
 
 | Milestone | What we'll demonstrate |
 | --- | --- |
 | **Gameplay verification** | Review combat outcomes independently and compare more actions, saves and editions. |
-| **Playable mission** | An agent moves Alexander to the base through normal game actions while a person watches. |
+| **Playable mission** | Play the mission directly in a native Mac window, with mouse and keyboard. |
 | **Campaign and release** | Save, resume and progress in both editions, with sound and cinematics in a standalone Mac app. |
 
 [Verification](VERIFICATION.md) uses player-visible state to guide the agent and a separate engine record to check outcomes. [Porting decisions](PORTING.md) cover the native scope and how we adopt upstream changes.
