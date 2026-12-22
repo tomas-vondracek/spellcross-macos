@@ -1,12 +1,13 @@
 # Spellcross on Apple Silicon
 
-An independent project to bring Spellcross to Apple Silicon. Tactical replay and offscreen map rendering run natively on ARM64. Interactive play still uses Wine. **Bring your own Czech or English retail data.** No original game media or saves are included.
+An independent project to bring Spellcross to Apple Silicon. Tactical orders, replay and offscreen map rendering run natively on ARM64. Graphical play still uses Wine. **Bring your own Czech or English retail data.** No original game media or saves are included.
 
 **Today:** [Play through Wine](WORKSPACE.md#play-reloaded-under-wine-default-prototype) · [Watch an agent play](WORKSPACE.md#watch-an-agent-play-live) · [Setup and research notes](WORKSPACE.md)
 
 ## What we know
 
 - The [native replay](WORKSPACE.md#native-tactical-replay) loaded a Windows save and played the Czech opening enemy turn. Its complete 473-tick trace matched the [Windows build under Wine](WORKSPACE.md#replay-the-czech-opening-turn) byte-for-byte across two fresh runs on each platform.
+- The [player API](WORKSPACE.md#native-player-api) exposes visible contacts, known terrain and available orders. It attacked the orcs, moved Alexander and returned control on turn 2.
 - The [native opening frame](WORKSPACE.md#native-map-rendering) matched every pixel of the Windows/Wine game canvas, including the HUD. Panning and zooming still picked Alexander’s tile.
 - Native tools on Apple Silicon read both retail editions. They share the first map, but their mission scripts differ. A matching map alone cannot prove matching gameplay.
 - All 7,377 [common and terrain cache files](WORKSPACE.md#czech-archive-comparison) matched. Independent gameplay review, mission completion and graphical play on macOS remain unverified.
@@ -16,11 +17,10 @@ An independent project to bring Spellcross to Apple Silicon. Tactical replay and
 | Milestone | What we'll demonstrate |
 | --- | --- |
 | **Gameplay verification** | Review combat outcomes independently and compare more actions, saves and editions. |
-| **Interactive map** | Select units and issue legal orders through player-visible state. |
 | **Playable mission** | An agent moves Alexander to the base through normal game actions while a person watches. |
 | **Campaign and release** | Save, resume and progress in both editions, with sound and cinematics in a standalone Mac app. |
 
-[Verification](VERIFICATION.md) will use player-visible state to guide the agent and a separate engine record to check outcomes. [Porting decisions](PORTING.md) cover the native scope and how we adopt upstream changes.
+[Verification](VERIFICATION.md) uses player-visible state to guide the agent and a separate engine record to check outcomes. [Porting decisions](PORTING.md) cover the native scope and how we adopt upstream changes.
 
 ## Credits
 

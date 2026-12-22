@@ -1,0 +1,200 @@
+// Player channel for a trusted local tactical fixture. Only the replay driver
+// writes diagnostic snapshots. Nothing on stdin names a file or an engine ID.
+#include "tactical_replay.h"
+#include "map.h"
+#include "other.h"
+#include "tactical_navigation_rules.h"
+#include "unit_health_display.h"
+#include <algorithm>
+#include <filesystem>
+#include <iostream>
+#include <sstream>
+#include <stdexcept>
+
+namespace {
+std::string jsonString(const std::string& text) {
+    std::string result = "\"";
+    constexpr char hex[] = "0123456789abcdef";
+    for (unsigned char c : text) {
+        if (c < 32) {
+            result += "\\u00";
+            result += hex[c >> 4];
+            result += hex[c & 15];
+        } else {
+            if (c == '"' || c == '\\') result += '\\';
+            result += c;
+        }
+    }
+    return result + '"';
+}
+
+enum class Kind { Select, Move, Attack, EndTurn };
+struct Order {
+    std::string text;
+    Kind kind;
+    MapXY tile;
+    bool air = false;
+};
+struct Observation {
+    std::string json;
+    std::vector<Order> actions;
+};
+
+// Report the same counts and next label as the tactical report, never event
+// positions, trigger IDs, scripted actions or the rest of the mission script.
+void objectives(std::ostream& out, SpellMap& map) {
+    int count = 0, done = 0;
+    SpellMapEventRec* next = nullptr;
+    if (map.events) for (auto* event : map.events->GetEvents()) {
+        if (!event || !event->is_objective) continue;
+        ++count;
+        // isDone() may complete an event; observation must not do that.
+        if (event->is_done && !event->HasPendingActions()) ++done;
+        else if (!next) next = event;
+    }
+    out << "\"objectives\":{\"done\":" << done << ",\"total\":" << count << ",\"next\":"
+        << (next ? jsonString(wstring2string(next->label)) : "null") << '}';
+}
+
+const char* terrain(const MapSprite& tile) {
+    const auto flags = tile.L1->GetFlags();
+    if (tile.flags == 0x90) return "forest";
+    if (tile.flags == 0x70 || (flags & (Sprite::IS_BRIDGE | Sprite::IS_WOOD_BRIDGE))) return "bridge";
+    if (tile.L2) return "object";
+    if (flags & Sprite::IS_DIRT_ROAD) return "dirt_road";
+    if (flags & Sprite::IS_ROAD) return "road";
+    if (flags & Sprite::IS_WATER) return "water";
+    if (flags & Sprite::IS_CLIFF) return "cliff";
+    if (flags & (Sprite::IS_GRASS | Sprite::IS_DGRASS)) return "grass";
+    return tile.flags == 0 ? "ground" : "other";
+}
+
+Observation observe(SpellMap& map) {
+    if (!map.isGameMode() || map.IsShowMapCheatEnabled() || map.IsDeploymentMode() ||
+        map.IsGroupMode() || !map.unit_view || !map.unit_range)
+        throw std::runtime_error("unsupported player session");
+    const auto& end = map.m_mission_end_req;
+    if (end.pending)
+        return {end.success ? R"({"phase":"victory","actions":[]})" :
+                              R"({"phase":"defeat","actions":[]})", {}};
+    if (!map.CanSavePausedBattle() || map.IsQuickGroupActionRunning())
+        throw std::runtime_error("player does not own the input phase");
+
+    // Only the simulation thread queues work. Drain both workers before
+    // inspecting the published view, without holding map or result locks.
+    auto* selected = map.GetSelectedUnit();
+    if (selected && (!selected->unit || selected->is_enemy || selected->isDead() || selected->hide))
+        throw std::runtime_error("invalid player selection");
+    if (selected) {
+        if (!map.RefreshSelectedMovePreview())
+            throw std::runtime_error("movement preview unavailable");
+        map.unit_view->CalcAttackRange(selected, true);
+    }
+    map.unit_range->WaitIdle();
+    if (map.unit_view->WaitIdle() || (selected && !map.unit_range->HasCachedMoveRange(selected)))
+        throw std::runtime_error("player range workers unavailable");
+    const auto& sight = map.unit_view->view;
+    if (sight.size() != map.tiles.size() || sight.size() != size_t(map.x_size) * map.y_size)
+        throw std::runtime_error("incomplete player view");
+
+    Observation result;
+    std::ostringstream out;
+    out << "{\"phase\":\"player\",\"mission\":"
+        << jsonString(std::filesystem::path(map.GetTopPath()).stem().string())
+        << ",\"turn\":" << std::abs(map.GetTacticalRound()) << ',';
+    objectives(out, map);
+    out << ",\"units\":[";
+    bool first = true;
+    for (auto* u : map.units) {
+        if (!u || !u->unit || u->hide || u->isDead()) continue;
+        auto pos = u->coor;
+        if (pos.x < 0 || pos.x >= map.x_size || pos.y < 0 || pos.y >= map.y_size) continue;
+        if (u->is_enemy && !spellcross_tactical::CanTargetVisibleOpponent(
+                false, u->hide, u->is_visible, sight[map.ConvXY(pos)])) continue;
+        const bool air = u->unit->isAir();
+        const std::string target = std::to_string(pos.x) + ' ' + std::to_string(pos.y) + (air ? " air" : " land");
+        if (!first) out << ',';
+        first = false;
+        const auto name = char2wstringCP895(u->name.empty() ? u->unit->name : u->name.c_str());
+        const auto bars = spellcross_health::GetBars(u->unit->cnt, u->man, u->wounded, u->damage_remainder, 112);
+        out << "{\"name\":" << jsonString(wstring2string(name)) << ",\"x\":" << pos.x << ",\"y\":" << pos.y
+            << ",\"layer\":" << (air ? "\"air\"" : "\"land\"") << ",\"healthBar\":" << bars.active
+            << ",\"men\":" << u->man << ",\"wounded\":" << u->wounded;
+        if (u->is_enemy) {
+            out << ",\"side\":\"enemy\"";
+            if (selected && (air ? map.CanUnitAttackAir(pos) : map.CanUnitAttackLand(pos)) == u)
+                result.actions.push_back({"attack " + target, Kind::Attack, pos, air});
+        } else {
+            out << ",\"side\":\"friendly\",\"selected\":" << (u == selected ? "true" : "false")
+                << ",\"ap\":" << u->GetAP() << ",\"shots\":" << u->GetFireCount();
+            if (map.GetSelectableUnit(pos, air, true) == u)
+                result.actions.push_back({"select " + target, Kind::Select, pos, air});
+        }
+        out << '}';
+    }
+    out << "],\"tiles\":[";
+    first = true;
+    for (int y = 0; y < map.y_size; ++y) for (int x = 0; x < map.x_size; ++x) {
+        const int index = map.ConvXY(x, y);
+        if (sight[index] < 1) continue;
+        const auto& tile = map.tiles[index];
+        if (!first) out << ',';
+        first = false;
+        out << '[' << x << ',' << y << ',' << (sight[index] >= 2 ? 2 : 1) << ','
+            << tile.elev << ",\"" << terrain(tile) << "\"]";
+        MapXY pos(x, y);
+        if (sight[index] >= 2 && selected && pos != selected->coor && map.CanUnitMove(pos))
+            result.actions.push_back({"move " + std::to_string(x) + ' ' + std::to_string(y), Kind::Move, pos});
+    }
+    result.actions.push_back({"end_turn", Kind::EndTurn, {}});
+    out << "],\"actions\":[";
+    for (size_t i = 0; i < result.actions.size(); ++i) {
+        if (i) out << ',';
+        out << jsonString(result.actions[i].text);
+    }
+    out << "]}";
+    result.json = out.str();
+    return result;
+}
+
+bool dispatch(SpellMap& map, const Order& order, const ReplayAdvance& advance) {
+    switch (order.kind) {
+    case Kind::Select: {
+        auto* unit = map.GetSelectableUnit(order.tile, order.air, true);
+        return unit && map.SelectUnit(unit) == unit;
+    }
+    case Kind::Move:
+        if (map.MoveUnit(order.tile)) return false;
+        break;
+    case Kind::Attack:
+        if (map.Attack(order.tile, order.air ? 1 : 0)) return false;
+        break;
+    case Kind::EndTurn:
+        advance(ReplayAction::EndTurn);
+        return true;
+    }
+    advance(ReplayAction::Unit);
+    return true;
+}
+} // namespace
+
+void PlaySession(SpellMap& map, const ReplayAdvance& advance) {
+    auto state = observe(map);
+    std::string line;
+    while (std::getline(std::cin, line)) {
+        if (line.ends_with('\r')) line.pop_back();
+        bool ok = line == "observe";
+        if (!ok) {
+            // Exact membership prevents malformed coordinates, hidden target
+            // probes and arbitrary commands from reaching the engine.
+            const auto it = std::find_if(state.actions.begin(), state.actions.end(),
+                [&](const Order& order) { return order.text == line; });
+            ok = it != state.actions.end() && dispatch(map, *it, advance);
+            if (ok) state = observe(map);
+        }
+        std::cout << (ok ? R"({"ok":true,"state":)" : R"({"ok":false,"error":"illegal_action","state":)")
+                  << state.json << '}' << std::endl;
+        if (!std::cout) throw std::runtime_error("player channel closed");
+    }
+    if (!std::cin.eof()) throw std::runtime_error("player channel read failed");
+}

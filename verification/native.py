@@ -10,7 +10,7 @@ import subprocess
 import tarfile
 import tempfile
 
-from . import frames, reference as ref
+from . import frames, player, reference as ref
 from .trace import check_turn, require
 
 SOURCE = 'e97755288d40e976cbfd3beb3eef41ae4a576e25'
@@ -60,7 +60,7 @@ def negative(exe, root):
                 'pre-existing scratch directory reused')
 
 
-def compare_native(exe, fixture, wine, out, record, render=False):
+def compare_native(exe, fixture, wine, out, record, render=False, interactive=False):
     require(fixture.resolve().is_relative_to(ref.PRIVATE.resolve()), 'expected private fixture directory')
     with tempfile.TemporaryFile(dir=out) as bundle:
         inputs = ref.stage(fixture, bundle)
@@ -68,11 +68,14 @@ def compare_native(exe, fixture, wine, out, record, render=False):
         command = ref.COMMAND[2:]
         if render:
             command[0] = '--render-replay'
+        if interactive:
+            command[0] = '--player'
         record.update(inputsSHA256=fingerprint, source=SOURCE, wine=str(wine),
                       wineManifestSHA256=ref.digest(wine / 'manifest.json'), wineTraceSHA256=ref.digest(expected),
                       command=command, timeoutSeconds=ref.TIMEOUT)
         record.update(repeatability='FAIL', equivalence='FAIL')
-        for label in ('a', 'b'):
+        cases = player.scenarios(fixture, record) if interactive else {'a': None, 'b': None}
+        for label, scenario in cases.items():
             folder = out / label
             folder.mkdir()
             with tempfile.TemporaryDirectory(prefix='Česká mise-', dir=folder) as tmp:
@@ -88,7 +91,10 @@ def compare_native(exe, fixture, wine, out, record, render=False):
                             target.parent.mkdir(parents=True, exist_ok=True)
                             with archive.extractfile(entry) as src, target.open('xb') as dst:
                                 shutil.copyfileobj(src, dst)
-                rc = run(exe, cwd, folder, command)
+                if interactive:
+                    rc = player.run(exe, cwd, folder, command, scenario)
+                else:
+                    rc = run(exe, cwd, folder, command)
                 record['runs'][label] = result = {'exit': rc}
                 require(rc == 0, f'native replay {label} exited {rc}')
                 if render:
@@ -111,6 +117,8 @@ def compare_native(exe, fixture, wine, out, record, render=False):
         record['equivalence'] = 'PASS'
         if render:
             frames.verify(out, record)
+        if interactive:
+            player.verify(out, record)
 
 
 def main():
@@ -118,10 +126,12 @@ def main():
     parser.add_argument('executable', type=Path)
     parser.add_argument('wine_run', type=Path, nargs='?', help='private Wine run; omit for negative checks only')
     parser.add_argument('--fixture', type=Path, default=ref.PRIVATE / '50894730597')
-    parser.add_argument('--render', action='store_true', help='also verify the Czech opening canvas and tile picks')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--render', action='store_true', help='also verify the Czech opening canvas and tile picks')
+    mode.add_argument('--player', action='store_true', help='issue player orders and check visibility and rejections')
     args = parser.parse_args()
-    if args.render and not args.wine_run:
-        parser.error('--render requires a Wine capture directory')
+    if (args.render or args.player) and not args.wine_run:
+        parser.error('render and player checks require a Wine capture directory')
     exe = args.executable.resolve()
     root = ref.PRIVATE / 'runs'
     root.mkdir(parents=True, exist_ok=True)
@@ -140,7 +150,7 @@ def main():
         record['negative'] = 'FAIL'
         negative(exe, root)
         record['negative'] = 'PASS'
-        compare_native(exe, args.fixture, args.wine_run, out, record, args.render)
+        compare_native(exe, args.fixture, args.wine_run, out, record, args.render, args.player)
     except (ref.Blocked, FileNotFoundError) as error:
         status = 2
         record.update(status='BLOCKED', error=str(error))
@@ -152,7 +162,9 @@ def main():
     finally:
         record['evidenceSHA256'] = {str(f.relative_to(out)): ref.digest(f) for f in out.rglob('*') if f.is_file()}
         (out / 'manifest.json').write_text(json.dumps(record, indent=2) + '\n')
-    success = 'two native traces and caches match Wine'
+    success = 'two native opening end-turn traces and caches match Wine'
+    if args.player:
+        success += f"; player actions repeated on ARM64; Wine checkpoints {record.get('wineCheckpoints')}; seeded Windows attack NOT RUN"
     if args.render:
         success += '; five views repeat and the opening canvas matches Wine'
     print(f"{record['status']}: {record.get('error', success)}; {out / 'manifest.json'}")

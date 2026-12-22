@@ -1,10 +1,12 @@
 diff --git a/docs/legal/CHANGES.md b/docs/legal/CHANGES.md
-index 8df9e48c906868ab4a02cf1e735c29a0e90c603e..fdebb89a619465051b0541b6e5431430f0aaf519 100644
+index 8df9e48c906868ab4a02cf1e735c29a0e90c603e..f94c7181c27c4937abe2915e21ba372be9a11bed 100644
 --- a/docs/legal/CHANGES.md
 +++ b/docs/legal/CHANGES.md
-@@ -1,5 +1,11 @@
+@@ -1,5 +1,13 @@
  # Changes to Covered Code
  
++- 2026-12-22: Independent macOS player diagnostic derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Allow an optional session controller to submit unit actions and end turns through the existing tactical replay driver, retaining the shared tick budget, full private trace and normal game rules.
++
 +- 2026-12-22: Independent macOS rendering diagnostic derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Add optional replay frame callbacks, packed offscreen output from the tactical renderer, separately scaled idle HUD buttons, visibility guards and alignment-safe tile picking. No change to save data or game rules.
 +
 +- 2026-12-22: Independent macOS replay port derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Adapt paths, errors and packed tactical map reads for ARM64, resolve Windows save references in a fresh cache, select silent output, separate legacy CRT draws from reaction initiative, and write portable format-1 trace bytes. No change to the save schema. The cxxmidi output adapter retains MIT terms.
@@ -2327,7 +2329,7 @@ index 55c01dd59082310c8f6b9abfd4bb3394f03e483e..1644aeef6e9e608db8395fb403297974
  		"Tactical load stage: reloading base map");
  	if (Load(map_path_w, spelldata))
 diff --git a/spellcross-remaster-main/source/tactical_replay.cpp b/spellcross-remaster-main/source/tactical_replay.cpp
-index 20329add80abd64a98eb57e50b225f38b3e78f81..42673bed0a7416bbb1c9199f05f0fd0197febbe5 100644
+index 20329add80abd64a98eb57e50b225f38b3e78f81..13ea587342a685094d0f763e18c3c070011dfb79 100644
 --- a/spellcross-remaster-main/source/tactical_replay.cpp
 +++ b/spellcross-remaster-main/source/tactical_replay.cpp
 @@ -34,6 +34,9 @@
@@ -2381,7 +2383,7 @@ index 20329add80abd64a98eb57e50b225f38b3e78f81..42673bed0a7416bbb1c9199f05f0fd01
  }
  
 -int RunTacticalReplay(const std::vector<std::wstring>& args)
-+int RunTacticalReplay(const std::vector<std::wstring>& args, ReplayFrame frame)
++int RunTacticalReplay(const std::vector<std::wstring>& args, ReplayFrame frame, ReplaySession session)
  {
      // SAVE DATA CD AUX NEW_SCRATCH SEED MAX_TICKS original|enhanced
      if (args.size() != 8) return 2;
@@ -2407,7 +2409,7 @@ index 20329add80abd64a98eb57e50b225f38b3e78f81..42673bed0a7416bbb1c9199f05f0fd01
          spellcross_tactical::rng::ScopedSeed scopedSeed(seed);
          spellcross_tactical::movement::Set(false, spellcross_tactical::movement::Mode::Jump);
          spellcross_tactical::movement::Set(true, spellcross_tactical::movement::Mode::Jump);
-@@ -208,7 +211,13 @@ int RunTacticalReplay(const std::vector<std::wstring>& args)
+@@ -208,42 +211,66 @@ int RunTacticalReplay(const std::vector<std::wstring>& args)
              throw std::runtime_error("fixture is not an idle live tactical battle");
  
          auto previous = TacticalReplayAccess::Snapshot(map, messages);
@@ -2420,34 +2422,78 @@ index 20329add80abd64a98eb57e50b225f38b3e78f81..42673bed0a7416bbb1c9199f05f0fd01
 +        }
 +        report << "before" << ReplayEol << previous;
          report.flush();
-         const int initialRound = map.GetTacticalRound();
-         map.OnHUDswitchEndTurn();
-@@ -223,7 +232,7 @@ int RunTacticalReplay(const std::vector<std::wstring>& args)
-             auto current = TacticalReplayAccess::Snapshot(map, messages);
-             if (current != previous)
+-        const int initialRound = map.GetTacticalRound();
+-        map.OnHUDswitchEndTurn();
+-        if (!map.IsEnemyTurnRunning())
+-            throw std::runtime_error("end-turn command was not accepted");
+-
+-        for (unsigned tick = 1; tick <= maxTicks; ++tick)
++        unsigned tick = 0;
++        const char* result = "idle";
++        const auto advance = [&](ReplayAction action)
+         {
+-            map.Tick();
+-            if (unexpectedInteraction)
+-                throw std::runtime_error("unexpected interactive tactical message");
+-            auto current = TacticalReplayAccess::Snapshot(map, messages);
+-            if (current != previous)
++            const bool endTurn = action == ReplayAction::EndTurn;
++            const int initialRound = map.GetTacticalRound();
++            if (endTurn)
              {
 -                report << "tick=" << tick << '\n' << current;
-+                report << "tick=" << tick << ReplayEol << current;
-                 report.flush();
-                 previous = std::move(current);
+-                report.flush();
+-                previous = std::move(current);
++                map.OnHUDswitchEndTurn();
++                if (!map.IsEnemyTurnRunning())
++                    throw std::runtime_error("end-turn command was not accepted");
              }
-@@ -232,8 +241,14 @@ int RunTacticalReplay(const std::vector<std::wstring>& args)
-                 (!map.IsEnemyTurnRunning() && map.CanSavePausedBattle() &&
-                  map.GetTacticalRound() != initialRound))
+-            if (!report) throw std::runtime_error("cannot write replay report");
+-            if (map.m_mission_end_req.pending ||
+-                (!map.IsEnemyTurnRunning() && map.CanSavePausedBattle() &&
+-                 map.GetTacticalRound() != initialRound))
++            while (tick < maxTicks)
              {
-+                if (frame)
-+                {
-+                    frame(map, tick);
-+                    if (previous != TacticalReplayAccess::Snapshot(map, messages))
-+                        throw std::runtime_error("render changed final tactical state");
-+                }
-                 report << "result=" << (map.m_mission_end_req.pending ? "mission_end" : "round_complete")
+-                report << "result=" << (map.m_mission_end_req.pending ? "mission_end" : "round_complete")
 -                    << " ticks=" << tick << '\n';
-+                    << " ticks=" << tick << ReplayEol;
-                 report.flush();
-                 spellcross_diag::CleanExit();
-                 return report ? 0 : 1;
-@@ -243,7 +258,7 @@ int RunTacticalReplay(const std::vector<std::wstring>& args)
+-                report.flush();
+-                spellcross_diag::CleanExit();
+-                return report ? 0 : 1;
++                ++tick;
++                map.Tick();
++                if (unexpectedInteraction)
++                    throw std::runtime_error("unexpected interactive tactical message");
++                auto current = TacticalReplayAccess::Snapshot(map, messages);
++                if (current != previous)
++                {
++                    report << "tick=" << tick << ReplayEol << current;
++                    report.flush();
++                    previous = std::move(current);
++                }
++                if (!report) throw std::runtime_error("cannot write replay report");
++                if (map.m_mission_end_req.pending ||
++                    (map.CanSavePausedBattle() && (!endTurn || map.GetTacticalRound() != initialRound)))
++                {
++                    result = map.m_mission_end_req.pending ? "mission_end" :
++                        endTurn ? "round_complete" : "action_complete";
++                    return;
++                }
+             }
++            throw std::runtime_error("tick budget exhausted before round or mission completion");
++        };
++        if (session) session(map, advance);
++        else advance(ReplayAction::EndTurn);
++        if (frame)
++        {
++            frame(map, tick);
++            if (previous != TacticalReplayAccess::Snapshot(map, messages))
++                throw std::runtime_error("render changed final tactical state");
+         }
+-        throw std::runtime_error("tick budget exhausted before round or mission completion");
++        report << "result=" << result << " ticks=" << tick << ReplayEol;
++        report.flush();
++        spellcross_diag::CleanExit();
++        return report ? 0 : 1;
      }
      catch (const std::exception& error)
      {
@@ -2457,10 +2503,10 @@ index 20329add80abd64a98eb57e50b225f38b3e78f81..42673bed0a7416bbb1c9199f05f0fd01
      }
  }
 diff --git a/spellcross-remaster-main/source/tactical_replay.h b/spellcross-remaster-main/source/tactical_replay.h
-index 4981cbdce05bc41ea619be8704f8537b7044bc3a..33b7bfbb92bdd1b2525981e73058db1086bce651 100644
+index 4981cbdce05bc41ea619be8704f8537b7044bc3a..33a0920d428868545f4cd6a9d8d1c5bbf537e954 100644
 --- a/spellcross-remaster-main/source/tactical_replay.h
 +++ b/spellcross-remaster-main/source/tactical_replay.h
-@@ -15,8 +15,11 @@
+@@ -15,8 +15,16 @@
   */
  
  #pragma once
@@ -2472,7 +2518,12 @@ index 4981cbdce05bc41ea619be8704f8537b7044bc3a..33b7bfbb92bdd1b2525981e73058db10
 -int RunTacticalReplay(const std::vector<std::wstring>& args);
 +class SpellMap;
 +using ReplayFrame = std::function<void(SpellMap&, unsigned tick)>;
-+int RunTacticalReplay(const std::vector<std::wstring>& args, ReplayFrame frame = {});
++// Optional controller for the same disposable fixture. Only the replay driver
++// advances simulation and writes the private, full-state diagnostic trace.
++enum class ReplayAction { Unit, EndTurn };
++using ReplayAdvance = std::function<void(ReplayAction)>;
++using ReplaySession = std::function<void(SpellMap&, const ReplayAdvance&)>;
++int RunTacticalReplay(const std::vector<std::wstring>& args, ReplayFrame frame = {}, ReplaySession session = {});
 diff --git a/spellcross-remaster-main/source/tactical_rng.cpp b/spellcross-remaster-main/source/tactical_rng.cpp
 index 08fc74c8c6007a07e69636b4bf3cebf2ae1f22bc..b452dc6322fd92fb4a19cdc81194ec8ab8d0226d 100644
 --- a/spellcross-remaster-main/source/tactical_rng.cpp

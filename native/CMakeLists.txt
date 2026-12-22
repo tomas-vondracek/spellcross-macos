@@ -87,7 +87,7 @@ if(SPELLCROSS_REPLAY)
     target_compile_definitions(tactical_replay PRIVATE SPELLCROSS_SILENT_REPLAY)
     target_compile_options(tactical_replay PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-include;${CMAKE_CURRENT_SOURCE_DIR}/replay_port.h>")
     find_package(PNG 1.6 REQUIRED)
-    target_sources(tactical_replay PRIVATE replay_frames.cpp)
+    target_sources(tactical_replay PRIVATE replay_frames.cpp player.cpp)
     target_link_libraries(tactical_replay PRIVATE wxWidgets::wxWidgets Iconv::Iconv Threads::Threads PNG::PNG)
 
     reloaded_target(replay_rng replay_rng.cpp tactical_rng.cpp)
@@ -102,7 +102,10 @@ if(SPELLCROSS_REPLAY)
     if(SPELLCROSS_WINE_RUN)
         add_test(NAME replay_cz COMMAND ${replay_check} "${SPELLCROSS_WINE_RUN}"
                  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/..")
+        add_test(NAME player_cz COMMAND ${replay_check} "${SPELLCROSS_WINE_RUN}" --player
+                 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/..")
         set_tests_properties(replay_cz PROPERTIES TIMEOUT 300)
+        set_tests_properties(player_cz PROPERTIES TIMEOUT 500)
         option(SPELLCROSS_RENDER_CHECK "Compare offscreen Czech frames (requires Pillow)" OFF)
         if(SPELLCROSS_RENDER_CHECK)
             add_test(NAME render_cz COMMAND ${replay_check} "${SPELLCROSS_WINE_RUN}" --render

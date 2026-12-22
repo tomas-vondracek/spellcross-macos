@@ -174,7 +174,7 @@ Without retail files this includes the Windows CRT sequence test and missing-sav
 ```sh
 WINE_RUN="$PWD/local/reference/runs/cz-turn-001-REPLACE_ME"
 python3 -B -m verification.native local/replay-release/tactical_replay "$WINE_RUN"
-# Or include both private checks in CTest (13 tests total):
+# Include the archive, replay and player checks (14 tests, 15 with rendering):
 cmake -S native -B local/replay-release -DSPELLCROSS_CZ="$PWD/local/reloaded/game_data/cz" \
   -DSPELLCROSS_WINE_RUN="$WINE_RUN"
 ctest --test-dir local/replay-release --output-on-failure
@@ -204,6 +204,44 @@ Open `a/before.png` beside the resulting private manifest for the centered map. 
 - `pan.png` reproduces the pinned Wine opening camera `(400,1100)`. Compare the SHA-256 of all decoded RGB pixels against the Windows/Wine reference in `verification/frames.py`. The reference is `turn1.png` from the virtual 1280×800 desktop, cropped to `(95,95,1185,747)` with exclusive right/bottom edges: 1090×652, 125% smooth display scaling, 100% tactical zoom, gamma 1.3. Only window chrome is excluded. No resize or tolerance.
 - `before.png`, `zoom.png` (150%), `no-shadows.png` and `after.png` (tick 473) are native repeatability checks. Suppressing original shadows must change the battlefield and leave the bottom HUD strip unchanged. These views have no independent Windows pixel expectation.
 - Both processes must still match the full Wine trace and cache. The manifest separates frame repeatability, opening canvas agreement and gameplay approval. A failing renderer or tile pick fails the run even if an image was produced.
+
+### Native player API
+
+Use the native replay build with the trusted Czech opening fixture. This starts one persistent ARM64 process, paused until you send a line. No GUI or Wine process is needed. The scratch path must **not exist**; use a new directory per session.
+
+```sh
+run=$(mktemp -d "$PWD/local/player-XXXXXX")
+cz="$PWD/local/reloaded/game_data/cz"
+local/replay-release/tactical_replay --player \
+  local/reference/50894730597/czturn001.scsave "$cz" "$cz" \
+  local/spellcross-reloaded/spellcross-remaster-main/data "$run/scratch" 197 100000 original
+```
+
+Send `observe` first. Each command returns one flushed UTF-8 JSON line with `ok` and `state`. Copy exact strings from `state.actions`; these examples apply to the pinned opening:
+
+```text
+observe
+select 5 39 land
+attack 4 33 land
+move 5 37
+end_turn
+```
+
+- Coordinates are zero-based map tiles. `select` and `attack` specify `land` or `air`. `move` uses the selected unit. The engine rechecks cursor choices on dispatch. Movement candidates are limited to currently visible destinations. There is no group mode, object targeting, deployment or dialogue input in this version.
+- `state` gives mission, turn, phase, objective progress and next label, units, sparse tiles and orders. A tile is `[x,y,sight,elevation,terrain]`: 1 means explored, 2 in sight. Omitted tiles are unknown. Contact visibility follows the game’s retained-contact rule. `healthBar` uses the HUD’s 112-pixel scale. Only friendly units expose `ap`, `shots` and `selected`.
+- Commands run until control returns or the mission ends. `observe` and invalid lines consume no ticks. Rejections return `ok:false`, `error:"illegal_action"` and the previous view. A pending result gives phase `victory` or `defeat` and no orders. EOF (Ctrl-D) closes the session; the tick limit is cumulative. A timeout, unsupported interactive prompt or fatal engine failure is a failed session, not a rejected order.
+- Give the player only stdin/stdout pipes. The supervising process owns stderr and `$run/scratch/replay.txt`, which contains **all** units. The API filters observations; it does not sandbox a client with filesystem access. Do not mix player output and verifier evidence.
+
+Run the regression from the project root:
+
+```sh
+python3 -B -m verification.native local/replay-release/tactical_replay "$WINE_RUN" --player
+# Or: ctest --test-dir local/replay-release -R player_cz --output-on-failure
+```
+
+`verification/player.py` sends invalid orders before ending the turn and requires the original 473-tick Wine trace. A second script attacks, moves, rejects stale choices and ends the turn. Two fresh ARM64 runs must agree on every response and trace byte. It checks the public view against private engine snapshots. Logs, command histories, responses and manifests stay under `local/reference/runs/`.
+
+Optional `player-wine/` inside the private fixture contains `attack.scsave`, `move.scsave`, `attack.txt`, `attack-repeat.txt`, `move.txt` and `move-repeat.txt`. The pinned Windows executable ran offline in Docker/Wine. From a new Czech game, attack `(4,33)`, save when idle, move to `(5,37)` and save again. For each save, run the standard seeded Windows end-turn replay twice into fresh scratch directories. The verifier pins these particular captures by hash; a new unseeded UI run can yield different damage. Missing directory means `wineCheckpoints: NOT RUN`; partial or changed evidence cannot pass. From the attack checkpoint the native move must reproduce all recorded post-move state fields. Both seeded end turns must match their Windows traces exactly (371 and 305 ticks respectively). The original attack roll has no seeded Windows reference.
 
 ## Alternatives considered
 

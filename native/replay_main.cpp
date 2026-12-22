@@ -4,17 +4,19 @@
 #include <iostream>
 
 void RenderReplayFrames(SpellMap&, unsigned tick);
+void PlaySession(SpellMap&, const ReplayAdvance&);
 
 int main(int argc, char** argv) try {
-    const bool render = argc == 10 && std::string_view(argv[1]) == "--render-replay";
-    if (!render && (argc != 10 || std::string_view(argv[1]) != "--tactical-replay")) {
-        std::cerr << "usage: tactical_replay --tactical-replay|--render-replay SAVE DATA CD AUX NEW_SCRATCH SEED MAX_TICKS original|enhanced\n";
+    const std::string_view mode = argc == 10 ? argv[1] : "";
+    if (mode != "--player" && mode != "--render-replay" && mode != "--tactical-replay") {
+        std::cerr << "usage: tactical_replay --player|--tactical-replay|--render-replay SAVE DATA CD AUX NEW_SCRATCH SEED MAX_TICKS original|enhanced\n";
         return 2;
     }
     std::vector<std::wstring> args;
     for (int i = 2; i < argc; ++i)
         args.push_back(std::filesystem::path(argv[i]).wstring());
-    return RunTacticalReplay(args, render ? RenderReplayFrames : nullptr);
+    if (mode == "--player") return RunTacticalReplay(args, {}, PlaySession);
+    return RunTacticalReplay(args, mode == "--render-replay" ? RenderReplayFrames : nullptr);
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 1;
