@@ -96,7 +96,8 @@ if(SPELLCROSS_REPLAY)
     target_include_directories(tactical_replay PRIVATE "${game}/source")
     target_compile_definitions(tactical_replay PRIVATE SPELLCROSS_SILENT_REPLAY)
     # Drop unused GUI-only methods from the mixed upstream controller files.
-    target_link_options(tactical_replay PRIVATE LINKER:-dead_strip)
+    target_link_options(tactical_replay PRIVATE LINKER:-dead_strip LINKER:-headerpad_max_install_names)
+    target_sources(tactical_replay PRIVATE mac/desktop.cpp)
     target_compile_options(tactical_replay PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-include;${CMAKE_CURRENT_SOURCE_DIR}/replay_port.h>")
     find_package(PNG 1.6 REQUIRED)
     target_sources(tactical_replay PRIVATE replay_frames.cpp player.cpp campaign.cpp

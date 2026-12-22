@@ -25,6 +25,12 @@ Matching runs on one build show repeatability; matching runs across platforms sh
 
 [Offscreen rendering](WORKSPACE.md#native-map-rendering) checks one exact Windows/Wine canvas and compares five native views across fresh processes. Rendering must preserve the tactical trace. Pixel agreement covers presentation only. The [native spectator](WORKSPACE.md#native-spectator) also compares tactical snapshots before and after each frame. The opening attack, move and enemy turn produced identical traces with and without live frames. Actual Mac game-window input remains unverified.
 
+## Mac bundle checks
+
+The [native preview](WORKSPACE.md#native-mac-preview) checks the ad-hoc signature, thin arm64 executables and bundled library paths. `check_input.py` runs the packaged launcher in `--probe` mode from an unrelated directory. It uses the real engine pipe and AppKit bitmap representation, checks letterbox coordinates, rejects an off-canvas click, verifies that camera and range controls change pixels without changing public state, then attacks, moves and ends the turn through canvas coordinates. Expect Alexander’s AP to go 71 → 54 → 44 → 71 and the targeted orcs to drop from 100 to 74 active soldiers after the attack.
+
+The probe does not open a window. In Finder, check first launch, orientation, resize, fullscreen, physical clicks and keyboard shortcuts, then restart and quit during animation. Check the same clicks at Retina scale. These graphical checks require a user session.
+
 ## First checks
 
 1. **End a turn.** From an idle Czech save, verify the round advances and control returns to the player. A timeout fails. Check remaining randomness, clocks and worker ordering before claiming determinism.

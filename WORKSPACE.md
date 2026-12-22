@@ -2,6 +2,26 @@
 
 [Project direction](README.md) · [Porting decisions](PORTING.md) · [Verification plan](VERIFICATION.md) · [Agent controls](AGENTS.md)
 
+## Native Mac preview
+
+Double-click **`local/Spellcross.app`** in Finder. This private Apple Silicon build starts on turn 1 of `M01_01A` from the pinned Czech opening save, seed 197. It contains the game data it needs. It can be moved as a bundle; no Wine, Rosetta, browser, Python or Terminal is needed to play. **Do not distribute it.** It includes personal retail resources and a save. The ad-hoc signature is for local use only.
+
+- Click a friendly unit to select, an enemy's tile to attack or visible ground to move. **Space** cycles movement range, attack range and normal view. **N** selects the next company, **H** heals when available, **Return** ends the turn. Use the native controls below the battlefield; only some original HUD buttons are connected.
+- Scroll or use the arrow keys to pan, **+ / −** to zoom, **C** to center. Use the green window button for fullscreen. **⌘R** restarts with confirmation. **⌘Q** quits. There is no tactical save yet.
+- This is the silent opening mission only. The original menus, subsequent strategy screens, sound, cinematics and English edition are not in the window yet. The separate campaign harness still exercises strategy.
+
+To rebuild on this Mac, first configure the [native replay](#native-tactical-replay) in `local/replay-release`. You'll need the patched checkout in `local/spellcross-reloaded`, Xcode Command Line Tools, Python 3.11+, the seven Czech game archives under `local/reloaded/game_data/cz` and the [opening fixture](#replay-the-czech-opening-turn) `local/reference/50894730597/czturn001.scsave`.
+
+```sh
+cmake --build local/replay-release --target tactical_replay -j 6
+python3 -B native/mac/package.py
+# Repeat just the checks on an existing private bundle:
+bash native/mac/check_bundle.sh local/Spellcross.app
+python3 -B native/mac/check_input.py local/Spellcross.app
+```
+
+Packaging stages a fresh bundle, copies and relinks its dependencies, signs it and runs both checks before replacing the previous build. Prior bundles stay under `local/previous-app-*`. The Cocoa process starts a fresh `SpellEngine` at each restart. Only the child changes directories, decodes the archives and advances the game. Temporary session files are removed on normal exit. The `--probe` check runs without a window. Verify visible rendering and input separately in a graphical login session.
+
 ## Play Reloaded under Wine (default prototype)
 
 Run the fresh setup below first, then double-click **`Play Spellcross.command`** in Finder or run `sh play.sh` in Terminal from this folder. Bring your own retail image. The test installation used 12 Czech retail archives in `local/reloaded/game_data/cz/`. No DOS installer, patch or mounted disc is needed. The game starts windowed with CPU rendering and update checks off. Wine runs the Windows x64 build via Rosetta on Apple Silicon. [Native tactical replay](#native-tactical-replay) runs separately without a window or Rosetta.

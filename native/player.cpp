@@ -258,7 +258,8 @@ bool dispatch(SpellMap& map, const Order& order, const ReplayAdvance& advance,
 } // namespace
 
 bool PlayBattle(SpellMap& map, const ReplayAdvance& advance, bool campaign,
-                const std::function<void()>& retreat) {
+                const std::function<void()>& retreat,
+                const std::function<std::string(const std::string&)>& translate) {
     auto state = observe(map, bool(retreat));
     if (retreat) {
         // The launch itself receives the first tactical observation.
@@ -268,6 +269,7 @@ bool PlayBattle(SpellMap& map, const ReplayAdvance& advance, bool campaign,
     }
     std::string line;
     while (readPlayerOrder(line)) {
+        if (translate) line = translate(line);
         bool ok = line == "observe";
         if (!ok) {
             // Exact membership prevents malformed coordinates, hidden target
@@ -279,7 +281,8 @@ bool PlayBattle(SpellMap& map, const ReplayAdvance& advance, bool campaign,
             if (ok) {
                 const auto kind = it->kind;
                 state = observe(map, bool(retreat), kind == Kind::Attack);
-                if (kind == Kind::Select) advance(ReplayAction::Refresh);
+                if (kind == Kind::Select || (translate && kind == Kind::Attack))
+                    advance(ReplayAction::Refresh); // include the newly settled move range
             }
         }
         if (retreat) recordContacts(map);
