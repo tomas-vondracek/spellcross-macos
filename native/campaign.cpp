@@ -29,7 +29,7 @@ LevelData firstChapter(SpellMap& map, bool resume) {
         LevelData level;
         std::string error;
         if (file != file.filename() || file.extension() != ".DEF" ||
-            !LevelLoader().LoadLevelDef(common / file, level, &error))
+            !LevelLoader().LoadLevelDef((common / file).generic_string(), level, &error))
             throw std::runtime_error("cannot load campaign level: " + error);
         return level;
     };
