@@ -264,6 +264,20 @@ For a claimed victory, check the public action history against the private termi
 python3 -B -m verification.mission local/mission-<run-a> local/mission-<run-b>
 ```
 
+### Native campaign checks
+
+Use the Czech opening save, native replay build and a completed default terrain scout run from `mission.play --headless`. Do not substitute a blind attempt: the opening order digest pins the input. All evidence stays in `local/`.
+
+```sh
+opening="$PWD/local/mission-<run>"
+python3 -B -m verification.campaign local/replay-release/tactical_replay "$opening"
+# Optional persistent integration test in the configured native build:
+cmake -S native -B local/replay-release -DSPELLCROSS_OPENING_RUN="$opening"
+ctest --test-dir local/replay-release -R campaign_cz --output-on-failure
+```
+
+Use `--campaign` instead of `--player` with the same arguments. The victory order returns the first `strategy` state directly. Query `observe` or submit a listed action, one per line. `research N` uses a one-based row of the current available projects; `allocate N` sets desired research points per turn at three strategic points each. `end_turn` is withheld when it would discard allocated research without an active project. The process uses the supplied auxiliary files `C_NAMES.DEF` and `units.json`. Strategic saves under `scratch/strategy/` are private verification snapshots, never player input. Interactive decisions without a handler stop the run.
+
 ### Blind play with NemoChonk
 
 Use the same build and Czech fixture. Requires Pi on `PATH` with the `sushi` provider configured for `nemochonk-flash-422b-a24b`. If present, `~/.pi/agent/extensions/local-openai-discovery.ts` is explicitly loaded; it must be trusted. Check the provider points to your intended model server before sending game observations. Pi's `--offline` disables automatic updates, not model requests.

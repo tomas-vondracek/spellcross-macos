@@ -33,6 +33,10 @@ Matching runs on one build show repeatability; matching runs across platforms sh
 
 The first [blind attempt](WORKSPACE.md#blind-play-with-nemochonk) used eight NemoChonk plans and a route-free Python controller. It ended in defeat during turn 25. Reconstructing the briefings from public responses and supplying the recorded plans reproduced all 119 orders. Replaying those orders in a fresh native process reproduced the responses and 4,861-tick trace exactly. This checks execution of the recorded decisions; it does not establish repeatability of model inference.
 
+## Strategic checks
+
+[Campaign verification](WORKSPACE.md#native-campaign-checks) starts from verified orders in two fresh ARM64 processes. Require the exact opening tactical trace and pre-victory public responses, then check the first chapter handoff, casualties, permanent roster identities, fog, events, resource conversion, research completion and rejection without mutation. Compare every public response and every field of the engine’s private JSON saves except wall-clock `timestamp`. Checkpoint keys are decision numbers, not elapsed time. The verifier retains the original saves and a manifest. A passing native regression does not imply Windows campaign equivalence or independent gameplay approval.
+
 Keep Czech and English scenarios separate. Replay fixed actions for comparisons; record exploratory agent decisions for later replay. Preserve a private run report before cleanup: revision, edition, patch, input hashes, settings, seed, tick limit, actions, logs and evidence hashes. Trace unit IDs, positions, action points, health, visibility, turn, phase, attacks, objectives and result.
 
 **PASS** — reviewed expectations met. **FAIL** — mismatch or timeout. **BLOCKED** — missing prerequisite or expectation. **NOT RUN** — no attempt.

@@ -1,0 +1,184 @@
+"""Exercise the real opening handoff and strategic orders in fresh ARM64 processes."""
+
+import argparse
+import json
+from pathlib import Path
+import subprocess
+import tempfile
+
+from . import mission, reference as ref
+from .trace import require
+
+# A regression input, not a golden result. Keep the actual tactical route private.
+ROUTE = '1761a3e48f426944ad2be5ed42f7ecb448c09de892762eed7a0daa4597e62b79'
+SAVE = '23b1a12518a533b26f4c411ee41b417a3a9660ae5a16a121dc58d80f4924f291'
+ECONOMY = ('observe', 'allocate 4', 'research 0', 'allocate 3', 'end_turn', 'research 1',
+           'end_turn', 'end_turn', 'end_turn', 'end_turn', 'allocate 0', 'end_turn')
+
+
+def canonical(save):
+    # Compare every persisted gameplay field, including private mission/event data.
+    result = dict(save)
+    require(isinstance(result.pop('timestamp'), str), 'absent save timestamp')
+    return result
+
+
+def check_transition(previous, reply, command, before, after):
+    allowed = command == 'observe' or command in previous['actions']
+    require(reply['ok'] is allowed, f'unexpected acceptance: {command}')
+    if not allowed or command == 'observe':
+        expected = dict(ok=allowed, state=previous)
+        if not allowed:
+            expected['error'] = 'illegal_action'
+        require(reply == expected and before == after, f'non-mutating order changed campaign: {command}')
+
+
+def check_strategy(state, save):
+    require(set(state) == {'phase', 'chapter', 'turn', 'rank', 'money', 'income', 'allocation',
+                           'territories', 'companies', 'messages', 'projects', 'officers', 'actions'} and
+            state['phase'] == 'strategy' and state['chapter'] == 2, 'unexpected strategic state')
+    require(save['level_def'] == 'temp/COMMON/LEVEL_02.DEF' and save['game_mode'] is True and
+            (save['turn'], save['money'], save['research'], save['player']['rank']) ==
+            (state['turn'], state['money'], state['allocation'], state['rank']), 'status differs from save')
+    require(len(state['companies']) == len(save['units']), 'missing company')
+    for unit, stored in zip(state['companies'], save['units'], strict=True):
+        require(set(unit) == {'name', 'level', 'health', 'cooldown', 'temporary'} and
+                all(unit[k] == stored[k] for k in ('health', 'level', 'cooldown', 'temporary')),
+                'company differs from save or disclosed internal fields')
+    require(len({u['uid'] for u in save['units']}) == len(save['units']), 'duplicate roster identity')
+    require(state['officers'] == [dict(name=o['name'], rank=o['rank']) for o in save['available_commanders']],
+            'commander offers differ from save')
+    for item in state['projects']:
+        require(set(item) == {'name', 'cost', 'progress', 'active'}, 'unexpected research fields')
+    require(len(set(state['actions'])) == len(state['actions']), 'duplicate strategic order')
+
+
+def check_economy(rows, saves):
+    require(len(rows) == len(saves) == 1 + len(ECONOMY) and rows[0]['ok'] is True, 'missing handoff')
+    initial = rows[0]['state']
+    require((initial['turn'], initial['money'], initial['rank'], initial['allocation']) == (1, 0, 2, 0)
+            and len(initial['messages']) == 1 and initial['messages'][0], 'incorrect chapter introduction')
+    stats = saves[0]['statistics']
+    require(stats['missions_completed'] == 1 and stats['missions_failed'] == 0 and
+            stats['all_alliance'] == stats['level_alliance'] == dict(light=1, heavy=0, air=0, commanders=0)
+            and stats['all_enemy'] == stats['level_enemy'] == dict(light=15, heavy=0, air=1, commanders=0),
+            'opening loss ledger did not transfer')
+    require([(u['unit_id'], u['level'], u['health']) for u in saves[0]['units']] ==
+            [(0, 1, 100), (0, 1, 100), (2, 1, 100), (3, 2, 100), (29, 1, 100)],
+            'wrong starting army or mission-only escort transferred')
+    require(len(initial['projects']) == 7 and initial['projects'][0]['cost'] == 12, 'wrong research choices')
+    for i, (row, save) in enumerate(zip(rows, saves, strict=True)):
+        state = row['state']
+        check_strategy(state, save)
+        if i:
+            check_transition(rows[i - 1]['state'], row, ECONOMY[i - 1], saves[i - 1], save)
+        turns = max(0, min(4, i - 6)) + int(i == 12)
+        allocation = 3 if 4 <= i < 11 else 0
+        require((state['turn'], state['income'], state['money'], state['allocation']) ==
+                (1 + turns, 10, turns + 9 * int(turns == 5), allocation), 'incorrect strategic income')
+        require(save['statistics']['turns_total'] == turns and save['owned_territories'] == [1],
+                'wrong turn or territory ownership')
+        # Independently decoded LEVEL_02.SSD mask for home sector: 0x1c.
+        remaining = 100 - 10 * turns
+        require(state['territories'] == [dict(number=1, owned=True, attackable=False, remaining=remaining),
+                *(dict(number=n, owned=False, attackable=True) for n in (2, 3, 4))] and
+                next(t for t in save['resources'] if t['id'] == 1)['remaining'] == remaining,
+                'incorrect pool, adjacency or fog')
+        research = save['research_state']
+        require(research['progress'].get('104', 0) == min(turns * 3, 12) and
+                (104 in research['completed']) == (turns >= 4), 'research progress or completion mismatch')
+        if i >= 6 and turns < 4:
+            require(state['projects'][0]['active'] and state['projects'][0]['progress'] == 3 * turns,
+                    'incorrect public research progress')
+        available = {p['name'] for p in state['projects']}
+        require(all(p['name'] in available for p in initial['projects'][1:]), 'lost unrelated project')
+        if turns >= 4:
+            require(initial['projects'][0]['name'] not in available, 'completed research still offered')
+    require([i for i, r in enumerate(rows) if not r['ok']] == [2, 3, 5], 'invalid orders not rejected')
+
+
+def inputs(opening):
+    checked = mission.verify(opening)
+    require(checked['hashes']['commands.txt'] == ROUTE, 'expected verified terrain scout orders')
+    fixture = ref.PRIVATE / '50894730597'
+    save = fixture / 'czturn001.scsave'
+    require(ref.digest(save) == SAVE, 'opening fixture changed')
+    data = ref.ROOT / 'local/reloaded/game_data/cz'
+    retail = ref.sums(fixture / 'retail.sha256')
+    hashes = {'save': SAVE, **checked['hashes']}
+    for name in (*ref.RETAIL, 'RESEARCH.FS'):
+        hashes[name] = ref.digest(data / name)
+        require(hashes[name] == retail['game_data/cz/' + name], f'changed archive: {name}')
+    for path, digest in ref.sums(fixture / 'aux.sha256').items():
+        require(path.startswith('data/') and '..' not in Path(path).parts and
+                ref.digest(ref.ENGINE / path) == digest, f'changed auxiliary data: {path}')
+        hashes[path] = digest
+    return [save, data, data, ref.ENGINE / 'data'], hashes
+
+
+def run(exe, args, folder, opening, orders):
+    folder.mkdir()
+    commands = (opening / 'commands.txt').read_bytes() + ('\n'.join(orders) + '\n').encode()
+    (folder / 'commands.txt').write_bytes(commands)
+    output = folder / 'responses.jsonl'
+    with output.open('wb') as stdout, (folder / 'engine.log').open('wb') as stderr:
+        result = subprocess.run([exe, '--campaign', *args, 'scratch', '197', '100000', 'original'],
+                                cwd=folder, input=commands, stdout=stdout, stderr=stderr, timeout=ref.TIMEOUT)
+    require(result.returncode == 0, f'campaign exited {result.returncode}: {folder}')
+    prior = (opening / 'responses.jsonl').read_bytes().splitlines()
+    replies = output.read_bytes().splitlines()
+    require(len(replies) == len(prior) + len(orders) and replies[:len(prior)-1] == prior[:-1],
+            'opening player responses differ or missing strategic response')
+    return [json.loads(row) for row in replies[len(prior)-1:]]
+
+
+def snapshots(folder):
+    files = folder / 'scratch/strategy'
+    return [canonical(json.loads((files / f'{i}.json').read_bytes())) for i in range(len(list(files.glob('*.json'))))]
+
+
+def verify(exe, opening, out, record):
+    require(subprocess.check_output(['lipo', '-archs', exe], text=True, timeout=10).strip() == 'arm64',
+            'expected native ARM64 executable')
+    args, hashes = inputs(opening)
+    record.update(inputs=hashes, executableSHA256=ref.digest(exe), runs={})
+    for label in ('a', 'b'):
+        folder = out / label
+        rows = run(exe, args, folder, opening, ECONOMY)
+        saves = snapshots(folder)
+        check_economy(rows, saves)
+        ref.compare(opening / 'scratch/replay.txt', folder / 'scratch/replay.txt', folder / 'tactical.diff')
+        canonical_saves = folder / 'strategy.jsonl'
+        canonical_saves.write_text(''.join(json.dumps(s, sort_keys=True) + '\n' for s in saves))
+        record['runs'][label] = {p.name: ref.digest(p) for p in (canonical_saves, folder / 'commands.txt',
+                                 folder / 'responses.jsonl', folder / 'scratch/replay.txt')}
+    for name in ('strategy.jsonl', 'responses.jsonl'):
+        ref.compare(out / 'a' / name, out / 'b' / name, out / (name + '.diff'))
+    require(record['runs']['a'] == record['runs']['b'] and ref.digest(exe) == record['executableSHA256'],
+            'campaign repeat or binary mismatch')
+    record.update(repeatability='PASS', handoff='PASS', economy='PASS')
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('executable', type=Path)
+    parser.add_argument('opening', type=Path)
+    args = parser.parse_args()
+    out = Path(tempfile.mkdtemp(prefix='campaign-', dir=ref.ROOT / 'local'))
+    print(out, flush=True)
+    record = dict(status='FAIL', windowsEquivalence='NOT RUN', gameplayApproval='NOT RUN')
+    try:
+        verify(args.executable.resolve(), args.opening.resolve(), out, record)
+        record['status'] = 'PASS'
+    except FileNotFoundError as e:
+        record.update(status='BLOCKED', error=str(e))
+    except (OSError, ValueError, KeyError, TypeError, IndexError, StopIteration, subprocess.SubprocessError) as e:
+        record['error'] = str(e)
+    finally:
+        (out / 'manifest.json').write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')
+    print(record['status'], record.get('error', 'native handoff and economy'))
+    return {'PASS': 0, 'FAIL': 1, 'BLOCKED': 2}[record['status']]
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

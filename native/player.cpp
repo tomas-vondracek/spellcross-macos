@@ -1,6 +1,6 @@
 // Player channel for a trusted local tactical fixture. Only the replay driver
 // writes diagnostic snapshots. Nothing on stdin names a file or an engine ID.
-#include "tactical_replay.h"
+#include "player.h"
 #include "map.h"
 #include "other.h"
 #include "tactical_navigation_rules.h"
@@ -11,7 +11,6 @@
 #include <sstream>
 #include <stdexcept>
 
-namespace {
 std::string jsonString(const std::string& text) {
     std::string result = "\"";
     constexpr char hex[] = "0123456789abcdef";
@@ -28,6 +27,7 @@ std::string jsonString(const std::string& text) {
     return result + '"';
 }
 
+namespace {
 enum class Kind { Select, Move, Attack, Heal, EndTurn };
 struct Order {
     std::string text;
@@ -198,7 +198,7 @@ bool dispatch(SpellMap& map, const Order& order, const ReplayAdvance& advance) {
 }
 } // namespace
 
-void PlaySession(SpellMap& map, const ReplayAdvance& advance) {
+bool PlayBattle(SpellMap& map, const ReplayAdvance& advance, bool campaign) {
     auto state = observe(map);
     std::string line;
     while (std::getline(std::cin, line)) {
@@ -210,6 +210,7 @@ void PlaySession(SpellMap& map, const ReplayAdvance& advance) {
             const auto it = std::find_if(state.actions.begin(), state.actions.end(),
                 [&](const Order& order) { return order.text == line; });
             ok = it != state.actions.end() && dispatch(map, *it, advance);
+            if (ok && campaign && map.m_mission_end_req.pending) return true;
             if (ok) state = observe(map, it->kind == Kind::Attack);
         }
         std::cout << (ok ? R"({"ok":true,"state":)" : R"({"ok":false,"error":"illegal_action","state":)")
@@ -217,4 +218,9 @@ void PlaySession(SpellMap& map, const ReplayAdvance& advance) {
         if (!std::cout) throw std::runtime_error("player channel closed");
     }
     if (!std::cin.eof()) throw std::runtime_error("player channel read failed");
+    return false;
+}
+
+void PlaySession(SpellMap& map, const ReplayAdvance& advance) {
+    PlayBattle(map, advance, false);
 }

@@ -1,16 +1,15 @@
 // Command-line entry point only. RunTacticalReplay owns loading, simulation and reporting.
-#include "tactical_replay.h"
+#include "player.h"
 #include <filesystem>
 #include <iostream>
 
 void RenderReplayFrames(SpellMap&, unsigned tick);
 void RenderLiveFrame(SpellMap&, unsigned tick);
-void PlaySession(SpellMap&, const ReplayAdvance&);
 
 int main(int argc, char** argv) try {
     const std::string_view mode = argc == 10 ? argv[1] : "";
-    if (mode != "--player" && mode != "--spectate" && mode != "--render-replay" && mode != "--tactical-replay") {
-        std::cerr << "usage: tactical_replay --player|--spectate|--tactical-replay|--render-replay SAVE DATA CD AUX NEW_SCRATCH SEED MAX_TICKS original|enhanced\n";
+    if (mode != "--player" && mode != "--campaign" && mode != "--spectate" && mode != "--render-replay" && mode != "--tactical-replay") {
+        std::cerr << "usage: tactical_replay --player|--campaign|--spectate|--tactical-replay|--render-replay SAVE DATA CD AUX NEW_SCRATCH SEED MAX_TICKS original|enhanced\n";
         return 2;
     }
     std::vector<std::wstring> args;
@@ -18,6 +17,17 @@ int main(int argc, char** argv) try {
         args.push_back(std::filesystem::path(argv[i]).wstring());
     if (mode == "--spectate") return RunTacticalReplay(args, RenderLiveFrame, PlaySession);
     if (mode == "--player") return RunTacticalReplay(args, {}, PlaySession);
+    if (mode == "--campaign") {
+        namespace fs = std::filesystem;
+        const auto aux = fs::absolute(args[3]);
+        return RunTacticalReplay(args, {}, [&](SpellMap& map, const ReplayAdvance& advance) {
+            // Legacy strategy readers expect a data directory beside the game.
+            fs::create_directory("data");
+            for (const auto* name : {"C_NAMES.DEF", "units.json"})
+                fs::copy_file(aux / name, fs::path("data") / name);
+            PlayCampaign(map, advance);
+        });
+    }
     return RunTacticalReplay(args, mode == "--render-replay" ? RenderReplayFrames : nullptr);
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

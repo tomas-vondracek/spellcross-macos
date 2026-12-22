@@ -1,10 +1,12 @@
 diff --git a/docs/legal/CHANGES.md b/docs/legal/CHANGES.md
-index 8df9e48c906868ab4a02cf1e735c29a0e90c603e..2def1041cee7a106e5b29713b1bc437adf689d13 100644
+index 8df9e48c906868ab4a02cf1e735c29a0e90c603e..0b6abc40aede201e15fae8ffb04a2d1ce2b96d63 100644
 --- a/docs/legal/CHANGES.md
 +++ b/docs/legal/CHANGES.md
-@@ -1,5 +1,15 @@
+@@ -1,5 +1,17 @@
  # Changes to Covered Code
  
++- 2026-12-22: Independent macOS campaign diagnostic derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Share opening rewards and strategic initialization with the application, run strategic controllers without native windows, load the retail visibility and border masks, use the existing replay random stream and reject empty officer name lists. Original attribution and license terms retained.
++
 +- 2026-12-22: Independent macOS spectator diagnostic derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Publish the existing minimap goal crosses, sample live frames during tactical orders and suppress hidden units and enemy selections on headless surfaces. Retain normal fog, turn handling and mission outcomes.
 +
 +- 2026-12-22: Independent macOS player diagnostic derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Allow an optional session controller to submit unit actions and end turns through the existing tactical replay driver, retaining the shared tick budget, full private trace and normal game rules.
@@ -160,6 +162,43 @@ index 40c1129d3fba4e5abd152d0940b769c003b309c9..8021e311760abd2bbe259c599605dbb3
  		std::memcpy(&buffer[output_size], cwrd->data, cwrd->len);
  		output_size += cwrd->len;
  
+diff --git a/spellcross-remaster-main/source/application/main_mission_flow.cpp b/spellcross-remaster-main/source/application/main_mission_flow.cpp
+index fc46d657eef91bd696f513d24ebdb4f10f031417..fe8ef2f24a6abaeefdebe655b112bc40d3ff8b97 100644
+--- a/spellcross-remaster-main/source/application/main_mission_flow.cpp
++++ b/spellcross-remaster-main/source/application/main_mission_flow.cpp
+@@ -943,31 +943,7 @@ void MainFrame::OnTimer(wxTimerEvent& event)
+             // rescued Commando exposed to background AI ticks.
+             m_mission_earned_units.clear();
+             if (m_mission_end_req.success)
+-            {
+-                for (auto* u : spell_map->units)
+-                {
+-                    if (!u || !u->unit || u->is_enemy || u->isDead())
+-                        continue;
+-                    if (u->strategic_uid != 0 || u->spec_type != MapUnitType::ArmyUnit)
+-                        continue;
+-
+-                    LevelData::PlayerUnitAdd earned;
+-                    earned.unit_id = u->unit->type_id;
+-                    earned.count = 1;
+-                    // Apply exactly the same post-victory healing as
+-                    // ordinary strategic battles. The standalone opening
+-                    // mission has no strategic frame yet; without this fix
+-                    // wounded rescued ArmyUnit members were still lost (#155).
+-                    earned.health = spellcross_strategy::RecoveredStrategicHealth(
+-                        u->man, u->wounded, u->unit->cnt, u->damage_remainder,
+-                        u->unit->isSingleMan(), true);
+-                    earned.extra = u->name.empty() ? "-" : u->name;
+-                    earned.experience = std::max(0, u->experience);
+-                    earned.experience_level = std::clamp(u->experience_level > 0
+-                        ? u->experience_level : u->experience_init, 1, 12);
+-                    m_mission_earned_units.push_back(std::move(earned));
+-                }
+-            }
++                m_mission_earned_units = StrategicLevelFrame::EarnedCompanies(*spell_map);
+ 
+             // A strategic frame is usable only when it actually launched this
+             // tactical mission.  Direct mission loads and New Game can otherwise
 diff --git a/spellcross-remaster-main/source/cxxmidi/file.hpp b/spellcross-remaster-main/source/cxxmidi/file.hpp
 index da0118150e898e4cacfc542adc0706cd3d7b296c..a9fd876dd2d98188240ed20c93b812aae4898b6c 100644
 --- a/spellcross-remaster-main/source/cxxmidi/file.hpp
@@ -224,6 +263,344 @@ index 4d257e20ee31774f9dc80d88b9cf641db55f5d19..76cbee35e44f7f2c02c8dbeadeb5ad6f
  #elif __APPLE__  // Mac OS X
  #error "CxxMidi: OSX Midi output not yet implemented"
  #elif __unix  // Linux, *BSD, Mac OS X
+diff --git a/spellcross-remaster-main/source/forms/form_level.cpp b/spellcross-remaster-main/source/forms/form_level.cpp
+index 5eb8fddbb9fdfeeff9bd91557badc395c7446cd5..ac91e6887040a1c3c740d820830a36be0da0f6e8 100644
+--- a/spellcross-remaster-main/source/forms/form_level.cpp
++++ b/spellcross-remaster-main/source/forms/form_level.cpp
+@@ -178,6 +178,9 @@ std::filesystem::path spellcross_level_detail::BundledDataDir()
+     namespace fs = std::filesystem;
+     std::error_code ec;
+ 
++#ifdef SPELLCROSS_SILENT_REPLAY
++    return fs::current_path() / "data"; // staged from the supplied AUX root
++#endif
+     const wxString executable = wxStandardPaths::Get().GetExecutablePath();
+     if (!executable.empty())
+     {
+@@ -1084,6 +1087,16 @@ std::vector<int> spellcross_level_detail::ChooseStartTerritories_NoBriefing(cons
+ }
+ 
+ 
++#ifdef SPELLCROSS_SILENT_REPLAY
++StrategicLevelFrame::StrategicLevelFrame(SpellData& data, const LevelData& level)
++    : m_spellData(&data), m_level(level)
++{
++    InitializeLevelState();
++    TryLoadBackground();
++    NormalizeStrategicUnitInstances();
++    CheckTimeouts();
++}
++#else
+ StrategicLevelFrame::StrategicLevelFrame(MainFrame* parent, const LevelData& level, bool skipAutosave)
+     : wxFrame(nullptr, wxID_ANY, "Strategic Level v" SPELLCROSS_VERSION_STRING, wxDefaultPosition, wxSize(1390, 1050),
+         wxDEFAULT_FRAME_STYLE),
+@@ -1101,7 +1114,13 @@ StrategicLevelFrame::StrategicLevelFrame(MainFrame* parent, const LevelData& lev
+     m_originalStrategicAnimTimer.SetOwner(this);
+     Bind(wxEVT_TIMER, &StrategicLevelFrame::OnOriginalStrategicAnimTimer, this);
+     m_originalStrategicAnimTimer.Start(60);
++    InitializeLevelState();
++    InitializeLevelWindow(skipAutosave);
++}
++#endif
+ 
++void StrategicLevelFrame::InitializeLevelState()
++{
+     m_money = 0;
+     m_research = 0;
+     m_playerUnits = m_level.start_units;
+@@ -1131,6 +1150,11 @@ StrategicLevelFrame::StrategicLevelFrame(MainFrame* parent, const LevelData& lev
+         m_levelResearchFlags = GetCumulativeResearchFlags(defPath);
+     }
+ 
++}
++
++#ifndef SPELLCROSS_SILENT_REPLAY
++void StrategicLevelFrame::InitializeLevelWindow(bool skipAutosave)
++{
+     BuildMenu();
+ 
+     BuildUI();
+@@ -1213,6 +1237,8 @@ StrategicLevelFrame::StrategicLevelFrame(MainFrame* parent, const LevelData& lev
+ 
+ }
+ 
++#endif
++
+ void StrategicLevelFrame::OnConsoleKeyDown(wxKeyEvent& ev)
+ {
+     const int key = ev.GetKeyCode();
+@@ -1279,11 +1305,13 @@ void StrategicLevelFrame::StartFreshGameMode(const std::vector<LevelData::Player
+     m_pendingStrategicEventTexts.clear();
+     // Enable game mode
+     m_gameModeEnabled = true;
++#ifndef SPELLCROSS_SILENT_REPLAY
+     if (spellcross_menu::Model(this))
+     {
+         auto* item = spellcross_menu::Model(this)->FindItem(ID_MENU_GAME_MODE_TOGGLE);
+         if (item) item->Check(m_gameModeEnabled);
+     }
++#endif
+ 
+     // Set start territories as owned
+     m_ownedTerritories = ChooseStartTerritories_NoBriefing(m_level, m_spellData);
+@@ -2481,6 +2509,9 @@ bool StrategicLevelFrame::IsRosterUidOnCooldown(uint32_t uid) const
+ 
+ void StrategicLevelFrame::RefreshUI()
+ {
++#ifdef SPELLCROSS_SILENT_REPLAY
++    return;
++#endif
+     if (m_lblMoneyValue)
+         m_lblMoneyValue->SetLabel(wxString::Format("%d", m_money));
+     if (m_lblResearchValue)
+@@ -2989,6 +3020,8 @@ void StrategicLevelFrame::PlayVideo(const std::string& video_file)
+ 
+     // Delegate to MainFrame for video playback
+     // MainFrame handles FormVideoBox creation and synchronization
++#ifndef SPELLCROSS_SILENT_REPLAY
+     m_main->PlayCutsceneFromStrategic(entry_name);
++#endif
+ }
+ 
+diff --git a/spellcross-remaster-main/source/forms/form_level.h b/spellcross-remaster-main/source/forms/form_level.h
+index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..d7268d127a68a0473da795d539b6a2cfd900a882 100644
+--- a/spellcross-remaster-main/source/forms/form_level.h
++++ b/spellcross-remaster-main/source/forms/form_level.h
+@@ -45,6 +45,12 @@ class StrategicLevelFrame : public wxFrame
+ {
+ public:
+     StrategicLevelFrame(MainFrame* parent, const LevelData& level, bool skipAutosave = false);
++    static std::vector<LevelData::PlayerUnitAdd> EarnedCompanies(SpellMap& map);
++#ifdef SPELLCROSS_SILENT_REPLAY
++    // No Create(), parent window, timers, autosave lookup or display connection.
++    StrategicLevelFrame(SpellData& data, const LevelData& level);
++    friend class CampaignSession;
++#endif
+ 
+     void BuildUI();
+     void RefreshUI();
+@@ -520,6 +526,10 @@ public:
+     wxString FindHodnostiDefPath() const;
+     wxString FindStrategicStatsPath() const;
+ 
++    void InitializeLevelState();
++#ifndef SPELLCROSS_SILENT_REPLAY
++    void InitializeLevelWindow(bool skipAutosave);
++#endif
+     MainFrame* m_main = nullptr;
+     SpellData* m_spellData = nullptr;
+     LevelData m_level;
+@@ -935,7 +945,9 @@ public:
+ 
+     // Native strategic-map interaction/animation state. These values are only
+     // used by the reconstructed 640x480 branch and never affect legacy wx UI.
++#ifndef SPELLCROSS_SILENT_REPLAY
+     wxTimer m_originalStrategicAnimTimer;
++#endif
+     int m_originalStrategicAnimPhase = 0;
+     int m_originalStrategicAnimSubTick = 0;
+     int m_originalToolbarHoverSlot = -1;
+diff --git a/spellcross-remaster-main/source/forms/strategic/level_background.cpp b/spellcross-remaster-main/source/forms/strategic/level_background.cpp
+index d2b6420193505bca180dd88bc46a734da5c0f025..bf9776725355df325fe11fa89d8d1c6c3825c41f 100644
+--- a/spellcross-remaster-main/source/forms/strategic/level_background.cpp
++++ b/spellcross-remaster-main/source/forms/strategic/level_background.cpp
+@@ -689,6 +689,23 @@ static bool BuildLegacyLZBackgroundFromDef(const std::filesystem::path& defPath,
+ 
+ void StrategicLevelFrame::TryLoadBackground()
+ {
++#ifdef SPELLCROSS_SILENT_REPLAY
++    // Adjacency drives game rules even when no native bitmap is needed.
++    int maximum = 0;
++    for (const auto& t : m_level.territories) maximum = std::max(maximum, t.id);
++    const auto folder = std::filesystem::path(m_level.source_path).parent_path();
++    if (maximum < 1 || maximum >= 32 || !LoadSSDAdjacency(folder,
++        spellcross_level_detail::StrategicLevelNumberFromPath(m_level.source_path), maximum, m_territoryAdjMask))
++        throw std::runtime_error("missing strategic adjacency");
++    // Counterattack front lines depend on the retail click mask as well as SSD.
++    auto clk = std::filesystem::path(m_level.source_path).replace_extension(".CLK");
++    std::vector<unsigned char> bytes;
++    if (!LoadFileBytes(clk, bytes) || !DecodeCLK(bytes, m_clkW, m_clkH, m_clkValues))
++        throw std::runtime_error("missing strategic click mask");
++    m_hasClk = true;
++    ApplyTerritoryVisibility();
++    return;
++#endif
+     g_bakeStrategicBorders = !m_gameModeEnabled;
+ 
+     m_hasBg = false;
+diff --git a/spellcross-remaster-main/source/forms/strategic/level_battle.cpp b/spellcross-remaster-main/source/forms/strategic/level_battle.cpp
+index eeb67c07a01b6db1bbba6f683b21d2257191cea9..2ac99dfa7c7c1f4d5aef4c32598c0962ada1e1d3 100644
+--- a/spellcross-remaster-main/source/forms/strategic/level_battle.cpp
++++ b/spellcross-remaster-main/source/forms/strategic/level_battle.cpp
+@@ -370,8 +370,35 @@ std::wstring StrategicLevelFrame::ResolveMapDtaPathForMissionToken(const std::st
+     return L"";
+ }
+ 
++std::vector<LevelData::PlayerUnitAdd> StrategicLevelFrame::EarnedCompanies(SpellMap& map)
++{
++    std::vector<LevelData::PlayerUnitAdd> companies;
++    for (auto* u : map.units)
++    {
++        if (!u || !u->unit || u->is_enemy || u->isDead() ||
++            u->strategic_uid != 0 || u->spec_type != MapUnitType::ArmyUnit)
++            continue;
++        LevelData::PlayerUnitAdd earned;
++        earned.unit_id = u->unit->type_id;
++        earned.count = 1;
++        // Recover wounded survivors at the mission boundary (#155).
++        earned.health = spellcross_strategy::RecoveredStrategicHealth(
++            u->man, u->wounded, u->unit->cnt, u->damage_remainder,
++            u->unit->isSingleMan(), true);
++        earned.extra = u->name.empty() ? "-" : u->name;
++        earned.experience = std::max(0, u->experience);
++        earned.experience_level = std::clamp(u->experience_level > 0
++            ? u->experience_level : u->experience_init, 1, 12);
++        companies.push_back(std::move(earned));
++    }
++    return companies;
++}
++
+ void StrategicLevelFrame::OnLaunch(wxCommandEvent&)
+ {
++#ifdef SPELLCROSS_SILENT_REPLAY
++    throw std::runtime_error("unsupported strategic launch");
++#endif
+     if (m_selectedTerritory < 0 || !m_main || m_main->HasPendingStrategicCutscenes() ||
+         !CanLaunchTerritoryBattle(m_selectedTerritory))
+         return;
+@@ -942,7 +969,9 @@ void StrategicLevelFrame::HandleMissionResult(int territory_id, bool success, co
+     {
+         SaveMissionStats();
+         SaveStrategicState();
++#ifndef SPELLCROSS_SILENT_REPLAY
+         m_main->FailCampaignAfterCutscenes();
++#endif
+         return;
+     }
+     CheckTimeouts();
+diff --git a/spellcross-remaster-main/source/forms/strategic/level_buy.cpp b/spellcross-remaster-main/source/forms/strategic/level_buy.cpp
+index db15e42aaf2f926a4e8c6ef2bb73dec91c1222bf..185da42b71c737ff9e3be0ff12ffb80559aa7d3b 100644
+--- a/spellcross-remaster-main/source/forms/strategic/level_buy.cpp
++++ b/spellcross-remaster-main/source/forms/strategic/level_buy.cpp
+@@ -16,6 +16,7 @@
+ 
+ 
+ #include "../form_level.h"
++#include "../../tactical_rng.h"
+ #include "level_internal.h"
+ #include "../../spellcross.h"
+ #include "../../main.h"
+@@ -1043,7 +1044,7 @@ static std::filesystem::path FindCommanderNamesDefPath()
+ bool StrategicLevelFrame::EnsureCommanderNamesLoaded()
+ {
+     if (m_commanderNamesLoaded)
+-        return true;
++        return !m_commanderNames.empty();
+ 
+     m_commanderNames.clear();
+     const auto p = FindCommanderNamesDefPath();
+@@ -1096,7 +1097,7 @@ void StrategicLevelFrame::MaybeGenerateCommanderOffer()
+ 
+     // Chance: tweak here if you want different pacing.
+     const int chancePercent = 20; // 20% per turn => many "rolls" but capped to 2 per 25 turns.
+-    if ((std::rand() % 100) >= chancePercent)
++    if ((spellcross_tactical::rng::LegacyDraw() % 100) >= chancePercent)
+         return;
+ 
+     // Pick random unique name (avoid duplicates among owned + current offer).
+@@ -1110,7 +1111,7 @@ void StrategicLevelFrame::MaybeGenerateCommanderOffer()
+     std::string name;
+     for (int tries = 0; tries < 32; ++tries)
+     {
+-        const std::string& cand = m_commanderNames[(size_t)(std::rand() % (int)m_commanderNames.size())];
++        const std::string& cand = m_commanderNames[(size_t)(spellcross_tactical::rng::LegacyDraw() % (int)m_commanderNames.size())];
+         if (!cand.empty() && !nameTaken(cand))
+         {
+             name = cand;
+@@ -1118,7 +1119,7 @@ void StrategicLevelFrame::MaybeGenerateCommanderOffer()
+         }
+     }
+     if (name.empty())
+-        name = m_commanderNames[(size_t)(std::rand() % (int)m_commanderNames.size())];
++        name = m_commanderNames[(size_t)(spellcross_tactical::rng::LegacyDraw() % (int)m_commanderNames.size())];
+ 
+     // A retail recruit is already a First Lieutenant (rank 1) and carries
+     // that rank's starting battle count: 6 with unmodified HODNOSTI.DEF.
+diff --git a/spellcross-remaster-main/source/forms/strategic/level_campaign.cpp b/spellcross-remaster-main/source/forms/strategic/level_campaign.cpp
+index 8bbcfd33f8cdf2f76dd4953981949bc3111d2a7b..60e3854696e3566efbe1cba3985a73f39e3465c1 100644
+--- a/spellcross-remaster-main/source/forms/strategic/level_campaign.cpp
++++ b/spellcross-remaster-main/source/forms/strategic/level_campaign.cpp
+@@ -15,6 +15,7 @@
+  */
+ 
+ #include "../form_level.h"
++#include "../../tactical_rng.h"
+ #include "level_internal.h"
+ #include "../../game_menu_bar.h"
+ #include "../../game_controls.h"
+@@ -516,7 +517,9 @@ void StrategicLevelFrame::SurrenderCounterAttack(CounterAttackState& attack)
+     {
+         SaveMissionStats();
+         SaveStrategicState();
++#ifndef SPELLCROSS_SILENT_REPLAY
+         m_main->FailCampaignAfterCutscenes();
++#endif
+     }
+ }
+ 
+@@ -595,13 +598,13 @@ void StrategicLevelFrame::ProcessRandomCounterAttack()
+         m_level.attack_flags.size() < 4)
+         return;
+ 
+-    const int roll = std::rand() % 100;
++    const int roll = spellcross_tactical::rng::LegacyDraw() % 100;
+     if (!spellcross_strategy::RandomCounterAttackRoll(
+             m_turn, m_lastEnemyAttackTurn, attackRate, minimumGap, roll))
+         return;
+ 
+     auto randomBelow = [](int exclusiveMaximum) {
+-        return exclusiveMaximum > 1 ? std::rand() % exclusiveMaximum : 0;
++        return exclusiveMaximum > 1 ? spellcross_tactical::rng::LegacyDraw() % exclusiveMaximum : 0;
+     };
+     std::vector<int> enemyForce = spellcross_strategy::BuildRandomCounterAttackForce(
+         m_level.attack_units, m_level.attack_special_units,
+@@ -889,7 +892,7 @@ void StrategicLevelFrame::ProcessLevelEvents()
+                 wxLogDebug("[STRATEGY] Army event %d deferred: no eligible sector.", eid);
+                 continue;
+             }
+-            armyTargetId = eligible[static_cast<size_t>(std::rand()) % eligible.size()];
++            armyTargetId = eligible[static_cast<size_t>(spellcross_tactical::rng::LegacyDraw()) % eligible.size()];
+         }
+ 
+         m_triggeredLevelEvents.insert(eid);
+@@ -1104,6 +1107,9 @@ int StrategicLevelFrame::GetTerritoryTimeoutRemaining(int territory_id) const
+ 
+ void StrategicLevelFrame::ShowPendingStrategicEventMessages()
+ {
++#ifdef SPELLCROSS_SILENT_REPLAY
++    return; // delivered by the player channel, never a modal dialog
++#endif
+     // Event actions still run exactly once when due. Only their presentation
+     // waits for the strategic frame: mission results and StartFreshGameMode()
+     // can process EventText while the tactical window is still on screen.
+@@ -1150,6 +1156,9 @@ void StrategicLevelFrame::RunDeferredChapterIntroEvents()
+ 
+ void StrategicLevelFrame::AdvanceToNextLevel()
+ {
++#ifdef SPELLCROSS_SILENT_REPLAY
++    throw std::runtime_error("chapter transition outside replay");
++#else
+     std::string nextDef;
+     
+     if (!m_level.next_level_def.empty() && m_level.next_level_def != "none")
+@@ -1378,6 +1387,7 @@ void StrategicLevelFrame::AdvanceToNextLevel()
+     // their own intro events now, but never against the old chapter frame.
+     if (!m_main || !m_main->HasPendingStrategicCutscenes())
+         newWin->RunDeferredChapterIntroEvents();
++#endif
+ 
+     Destroy();
+ }
 diff --git a/spellcross-remaster-main/source/fs_archive.cpp b/spellcross-remaster-main/source/fs_archive.cpp
 index 3a27e517a4a6f837bab11d369d9c8df277187e5c..5a620fe26edd59bd67a9e854d09c9b36b019c1ea 100644
 --- a/spellcross-remaster-main/source/fs_archive.cpp
@@ -970,6 +1347,38 @@ index de60093c3d54d45eeff0b635bb493797159ddc94..90970255b8e3a318b6305a8111b16bd2
  
  		std::wstring aux_data_path;
  
+diff --git a/spellcross-remaster-main/source/game_dialogs.h b/spellcross-remaster-main/source/game_dialogs.h
+index 268174d58a4085f6686d14a0255eba47ec9224fc..95db755d27d691f45f5cf5ac770a74b6790a94e9 100644
+--- a/spellcross-remaster-main/source/game_dialogs.h
++++ b/spellcross-remaster-main/source/game_dialogs.h
+@@ -68,6 +68,11 @@ namespace spellcross_dialog_ui
+     inline int ShowThemedMessage(const wxString& message, const wxString& title,
+         long style, wxWindow* parent)
+     {
++#ifdef SPELLCROSS_SILENT_REPLAY
++        if (style & (wxYES_NO | wxCANCEL))
++            throw std::runtime_error("unexpected strategic decision");
++        return wxOK;
++#endif
+         wxDialog dialog(parent, wxID_ANY, title, wxDefaultPosition,
+             wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
+         auto* layout = new wxBoxSizer(wxVERTICAL);
+diff --git a/spellcross-remaster-main/source/main.h b/spellcross-remaster-main/source/main.h
+index 0bac7126f578bdbb6184857d8b3e2c05856fe49d..d11c7522382f2c0c1cd0566bf409a6f6c5514eee 100644
+--- a/spellcross-remaster-main/source/main.h
++++ b/spellcross-remaster-main/source/main.h
+@@ -28,7 +28,10 @@
+ #ifndef MAIN_H
+ #define MAIN_H
+ 
+-#include "simpleini.h"
++#ifdef SPELLCROSS_SILENT_REPLAY
++#define SI_NO_CONVERSION // Only CSimpleIniA is used by the controller declarations.
++#endif
++#include "SimpleIni.h"
+ #include "spellcross.h"
+ #include "map.h"
+ #include "tactical_zoom.h"
 diff --git a/spellcross-remaster-main/source/map.cpp b/spellcross-remaster-main/source/map.cpp
 index 09bc5c6da04e8b5b68a8c58c8c038b04bcd67b5e..f061db57e5707b1799557623c606ccdb74a21344 100644
 --- a/spellcross-remaster-main/source/map.cpp
