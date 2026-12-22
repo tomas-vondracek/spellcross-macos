@@ -1,12 +1,14 @@
 """Synthetic negative controls for strategic evidence, no retail input required."""
 
 import unittest
+from mission.guard import Guard
 from mission.play import player_state
 from verification.army import check_force, FORCE
 from verification.campaign import battle_segments, canonical, check_casualty, check_strategy, check_transition
 from verification.conquest import check_rewards
 from verification.hierarchy import check_casualty as check_officer_loss
 from verification.player import check_contacts
+from verification.counterattack import check_ownership
 from verification.resume import check_trace
 
 
@@ -62,6 +64,31 @@ class CampaignChecks(unittest.TestCase):
         for change in (dict(enemy_units=FORCE[:-1]), dict(counter_mission='m02_02a'), dict(completed=False)):
             with self.assertRaisesRegex(ValueError, 'occupation'):
                 check_force(dict(save, mission_flow=dict(counter_attacks=[dict(attack, **change)])), True)
+
+    def test_guard_waits_for_a_shot(self):
+        guard = Guard()
+        unit = dict(name='Infantry', x=2, y=4, layer='land', side='friendly', ap=56, shots=2, selected=True)
+        state = dict(phase='player', units=[unit], markers=[], turn=1, actions=['move 3 4', 'end_turn'])
+        self.assertEqual(guard.choose(state), 'end_turn')
+        state['turn'] = 2
+        state['units'].append(dict(side='enemy', x=4, y=4, layer='land', healthBar=60))
+        state['actions'].append('attack 4 4 land')
+        self.assertEqual(guard.choose(state), 'attack 4 4 land')
+
+    def test_recapture_reconciles_both_resource_pools_and_occupation(self):
+        home = dict(number=1, owned=True, attackable=False, remaining=30)
+        sector = dict(home, number=2, remaining=180)
+        frontier = [dict(number=i, owned=False, attackable=True) for i in (3, 4, 6)]
+        state = dict(income=30, territories=[home, sector, *frontier])
+        save = dict(owned_territories=[1, 2], mission_flow=dict(counter_attacks=[]),
+                    resources=[dict(id=1, remaining=30), dict(id=2, remaining=180)])
+        check_ownership(state, save, (30, 180))
+        for change in (dict(owned_territories=[1]), dict(mission_flow=dict(counter_attacks=[dict(completed=False)])),
+                       dict(resources=save['resources'][:1])):
+            with self.assertRaisesRegex(ValueError, 'ownership|occupation'):
+                check_ownership(state, dict(save, **change), (30, 180))
+        with self.assertRaisesRegex(ValueError, 'ownership'):
+            check_ownership(dict(state, territories=[home, dict(sector, attackable=True), *frontier]), save, (30, 180))
 
     def test_resume_preserves_absolute_ticks(self):
         start = b'format=1\r\nbefore\r\nresult=mission_end ticks=42\r\n'

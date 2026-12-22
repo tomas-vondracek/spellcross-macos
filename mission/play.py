@@ -15,14 +15,14 @@ ROOT = Path(__file__).resolve().parents[1]
 LOCAL = ROOT / 'local'
 
 
-def start_pilot(*, blind=False, patrol=False):
+def start_pilot(policy='scout'):
     # Load the trusted policy before sandboxing, so the child needs no read
     # access to the project, game files, history or private engine output.
     python = Path(sys.executable).resolve()
     library = Path(sysconfig.get_path('stdlib')).resolve().parent
+    filename = {'scout': 'pilot.py', 'blind': 'blind.py', 'patrol': 'patrol.py', 'guard': 'guard.py'}[policy]
     common = Path(__file__).with_name('tactics.py').read_text()
-    policy = Path(__file__).with_name('patrol.py' if patrol else 'blind.py' if blind else 'pilot.py')
-    script = common + '\n' + policy.read_text()
+    script = common + '\n' + Path(__file__).with_name(filename).read_text()
     profile = Path(__file__).with_name('pilot.sb').resolve()
     return subprocess.Popen(['/usr/bin/sandbox-exec', '-D', f'PYTHON={python}', '-D', f'LIBDIR={library}',
                              '-f', profile, python, '-I', '-B', '-S', '-c', script],
@@ -37,13 +37,21 @@ def player_state(reply, order):
     return reply['state']
 
 
-def session(folder, live, limit, commander=None, campaign=False, *, executable=None):
+def session(folder, live, limit, commander=None, campaign=False, *, executable=None,
+            resume_slot=None, setup=(), battle_policy='patrol'):
     cz = LOCAL / 'reloaded/game_data/cz'
     mode = '--spectate' if live else '--player'
-    if campaign:
+    resumed = resume_slot is not None
+    if resumed:
+        if not campaign or commander is not None or not setup or battle_policy not in ('patrol', 'guard'):
+            raise ValueError('expected a campaign fixture and an isolated battle pilot')
+        mode = '--spectate-resume' if live else '--resume-campaign'
+    elif setup or battle_policy != 'patrol':
+        raise ValueError('fixture orders require a campaign slot')
+    elif campaign:
         mode = '--spectate-campaign' if live else '--campaign'
     command = [executable or LOCAL / 'replay-release/tactical_replay', mode,
-               LOCAL / 'reference/50894730597/czturn001.scsave', cz, cz,
+               resume_slot if resumed else LOCAL / 'reference/50894730597/czturn001.scsave', cz, cz,
                LOCAL / 'spellcross-reloaded/spellcross-remaster-main/data', 'scratch', '197', '100000', 'original']
     with (ExitStack() as agents,
           (folder / 'commands.txt').open('w') as history,
@@ -51,9 +59,10 @@ def session(folder, live, limit, commander=None, campaign=False, *, executable=N
           (folder / 'engine.log').open('wb') as log,
           subprocess.Popen(command, cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log) as game):
         pilot = None
-        in_chapter = in_battle = False
+        in_chapter, in_battle = resumed, False
         try:
-            pilot = agents.enter_context(start_pilot(blind=commander is not None))
+            policy = battle_policy if resumed else 'blind' if commander is not None else 'scout'
+            pilot = agents.enter_context(start_pilot(policy))
             order = 'observe'
             for step in range(limit + 1):
                 if live and step:
@@ -74,6 +83,16 @@ def session(folder, live, limit, commander=None, campaign=False, *, executable=N
                     live.update(state)
                     if step == 0:
                         live.wait_for_start()
+                if resumed and not in_battle:
+                    # Fixtures can supply strategic and placement orders only.
+                    # The sandbox receives the first tactical view and plays from there.
+                    if step < len(setup):
+                        order = setup[step]
+                        if state['phase'] not in ('strategy', 'decision', 'deployment') or order not in state['actions']:
+                            raise RuntimeError(f'unavailable fixture order: {order}')
+                        continue
+                    if state['phase'] != 'player':
+                        raise RuntimeError('fixture did not reach a battle')
                 if campaign and state['phase'] == 'strategy':
                     print(step, 'strategy', state['turn'], order, 'money', state['money'], flush=True)
                     if in_battle:
@@ -81,7 +100,7 @@ def session(folder, live, limit, commander=None, campaign=False, *, executable=N
                     if not in_chapter:
                         pilot.stdin.close()
                         pilot.wait(timeout=5)
-                        pilot = agents.enter_context(start_pilot(patrol=True))
+                        pilot = agents.enter_context(start_pilot('patrol'))
                         in_chapter = True
                 elif state['phase'] == 'player':
                     in_battle = in_chapter

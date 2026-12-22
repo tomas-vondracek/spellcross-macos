@@ -97,7 +97,7 @@ class BlindTests(unittest.TestCase):
             return read(path, *args, **kwargs)
 
         packet = dict(state=crossroads(), plan=dict(PLAN, heading='W'))
-        with patch.object(Path, 'read_text', no_route), start_pilot(blind=True) as pilot:
+        with patch.object(Path, 'read_text', no_route), start_pilot('blind') as pilot:
             result, _ = pilot.communicate(json.dumps(packet).encode() + b'\n', timeout=5)
             self.assertEqual(pilot.returncode, 0)
             self.assertEqual(result, b'move 4 39\n')

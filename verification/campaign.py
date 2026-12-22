@@ -1,12 +1,14 @@
 """Exercise the real opening handoff and strategic orders in fresh ARM64 processes."""
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import subprocess
 import tempfile
 
-from . import army, campaign_frames, chapters, conquest, equipment, hierarchy, mission, reference as ref, resume
+from . import army, campaign_frames, chapters, conquest, counterattack, equipment, generated, hierarchy, mission, resume
+from . import reference as ref
 from .player import check_contacts, check_view
 from .trace import require, snapshots as tactical_snapshots
 
@@ -15,8 +17,20 @@ ROUTE = '1761a3e48f426944ad2be5ed42f7ecb448c09de892762eed7a0daa4597e62b79'
 SAVE = '23b1a12518a533b26f4c411ee41b417a3a9660ae5a16a121dc58d80f4924f291'
 ECONOMY = ('observe', 'allocate 4', 'research 0', 'allocate 3', 'end_turn', 'research 1',
            'end_turn', 'end_turn', 'end_turn', 'end_turn', 'allocate 0', 'end_turn')
-PLACEMENT = ('deploy 2', 'observe', 'finish', 'place 0 0', 'end_turn', 'pick 2', 'place 7 15',
-             'place 7 15', 'finish', 'swap 7 15', 'place 7 14', 'place 12 15', 'place 7 14', 'swap 7 15')
+
+
+def placement_orders(a, b, spare, invalid):
+    return ('deploy 2', 'observe', 'finish', f'place {invalid}', 'end_turn', 'pick 2', f'place {a}',
+            f'place {a}', 'finish', f'swap {a}', f'place {b}', f'place {spare}', f'place {b}', f'swap {a}')
+
+
+PLACEMENT = placement_orders('7 15', '7 14', '12 15', '0 0')
+GENERATED_PLACEMENT = placement_orders('10 19', '10 18', '14 12', '7 15')
+# Both M02_02B and the generated DTA offer 50 land squares, but not the same ones.
+START_DIGESTS = {
+    PLACEMENT: '35017a484507e4f08996bba4383faf44dec5138a0fc19aaa2448d8ef00df28db',
+    GENERATED_PLACEMENT: '4160277a0d3bd0e600abee4511611b399d02e2664df0417c8f524b5f949a36e0',
+}
 SORTIES = ('launch 2', 'company 2', 'company 4', 'launch 5', 'launch 2', 'observe',
            'confirm_retreat', 'company 2', 'company 1', 'launch 2', 'end_turn', 'confirm_retreat', 'end_turn',
            'company 1', 'company 2', *PLACEMENT, 'finish', 'select 7 14 land', 'move 4 8', 'confirm_retreat')
@@ -126,15 +140,20 @@ def check_economy(rows, saves):
     require([i for i, r in enumerate(rows) if not r['ok']] == [2, 3, 5], 'invalid orders not rejected')
 
 
-def check_placement(rows):
-    require([i for i, row in enumerate(rows) if not row['ok']] == [2, 3, 4, 7, 8, 9], 'wrong placement rejections')
+def check_placement(rows, orders=PLACEMENT):
+    require(len(rows) == len(orders) and [i for i, row in enumerate(rows) if not row['ok']] == [2, 3, 4, 7, 8, 9],
+            'wrong placement rejections')
     squares = {a for a in rows[0]['state']['actions'] if a.startswith('place ')}
-    require(len(squares) == 50, 'wrong START choices')
+    digest = hashlib.sha256('\n'.join(sorted(squares)).encode()).hexdigest()
+    require(len(squares) == 50 and digest == START_DIGESTS[orders], 'wrong START choices')
+    a, b, spare = ([int(n) for n in orders[i].split()[1:]] for i in (6, 10, 11))
     for i, row in enumerate(rows):
         state = row['state']
         selected = 2 if i == 5 else 1
-        first = None if i < 10 else [[7, 14], [12, 15], [7, 14], [7, 15]][i-10]
-        second = None if i < 6 else [7, 15] if i < 13 else [7, 14]
+        if i:
+            check_transition(rows[i-1]['state'], row, orders[i], None, None)
+        first = None if i < 10 else [b, spare, b, a][i-10]
+        second = None if i < 6 else a if i < 13 else b
         expected = [dict(row=1, selected=selected == 1, tile=first), dict(row=2, selected=selected == 2, tile=second)]
         require(set(state) == {'phase', 'companies', 'actions'} and state['phase'] == 'deployment' and
                 state['companies'] == expected, 'wrong placement, selection or information leak')
@@ -339,6 +358,9 @@ def verify(exe, opening, out, record, *, patrol=False, render=False):
     if patrol:
         resume.verify_loss(exe, args, out, snapshots)
         resume.verify_surrender(exe, args, out, snapshots)
+        generated.verify(exe, args, out, snapshots, check_strategy, GENERATED_PLACEMENT, check_placement)
+        record['counterattackEvidence'] = counterattack.verify(exe, args, out, snapshots, check_strategy, evidence)
+        record.update(generatedPlacement='PASS', recapture='PASS', defenceVictory='PASS')
         hierarchy.verify(exe, args, out, snapshots, check_strategy)
         record.update(depletion='PASS', surrender='PASS', hierarchy='PASS')
         record['chapterSlotHashes'] = chapters.verify(exe, args, out, snapshots, canonical, check_strategy)

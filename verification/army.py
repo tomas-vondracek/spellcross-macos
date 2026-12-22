@@ -24,6 +24,12 @@ def check_force(save, lost):
             save['statistics']['territories_lost'] == int(lost), 'incorrect defence ownership')
 
 
+def check_prompt(prompt, phrase):
+    require(set(prompt) == {'phase', 'title', 'message', 'actions'} and prompt['phase'] == 'decision' and
+            prompt['title'] and phrase in prompt['message'] and prompt['actions'] == ['yes', 'no'],
+            'missing counter-attack decision')
+
+
 def check(rows, checkpoints, segments, contacts):
     # Index by command including modal responses. No save during a partial turn.
     require(len(rows) == len(ORDERS) + 1 and [i for i, r in enumerate(rows) if not r['ok']] == [2, 3, 5, 8, 20],
@@ -31,10 +37,7 @@ def check(rows, checkpoints, segments, contacts):
     states = [r['state'] for r in rows]
     require(set(checkpoints) == set(range(len(rows))) - {6, 7, 8, 10, 17, 27}, 'unexpected strategic decisions')
     for i, phrase in ((6, 'území 2'), (10, 'bez obrany')):
-        prompt = states[i]
-        require(set(prompt) == {'phase', 'title', 'message', 'actions'} and prompt['phase'] == 'decision' and
-                prompt['title'] and phrase in prompt['message'] and prompt['actions'] == ['yes', 'no'],
-                'missing counter-attack decision')
+        check_prompt(states[i], phrase)
     require(checkpoints[9] == checkpoints[11] and states[9] == states[11], 'declined end turn mutated game')
     require([item['cost'] for item in states[0]['shop']] == [56, 54, 70, 64, 52, 44, 98], 'wrong shop or prices')
     require(states[0]['officers'] == states[1]['commanders'] == [dict(name='Kalinin', rank=1)] and
