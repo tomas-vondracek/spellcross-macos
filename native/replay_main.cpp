@@ -1,5 +1,6 @@
 // Command-line entry point only. RunTacticalReplay owns loading, simulation and reporting.
 #include "player.h"
+#include <clocale>
 #include <filesystem>
 #include <iostream>
 
@@ -19,6 +20,9 @@ int main(int argc, char** argv) try {
     if (mode == "--player") return RunTacticalReplay(args, {}, PlaySession);
     if (mode == "--campaign") {
         namespace fs = std::filesystem;
+        // wxString::Format uses the C character locale for wide Czech prompts.
+        // Leave numeric parsing and the replay's decimal format unchanged.
+        if (!std::setlocale(LC_CTYPE, "en_US.UTF-8")) throw std::runtime_error("UTF-8 character locale unavailable");
         const auto aux = fs::absolute(args[3]);
         return RunTacticalReplay(args, {}, [&](SpellMap& map, const ReplayAdvance& advance) {
             // Legacy strategy readers expect a data directory beside the game.

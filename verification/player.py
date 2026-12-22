@@ -62,7 +62,7 @@ def run(exe, cwd, folder, command, scenario):
 
 
 def check_view(state, mission='M01_01A'):
-    sortie = mission in ('M02_02A', 'M02_02B')
+    sortie = mission in ('M02_02A', 'M02_02B', 'M02_02')
     keys = {'phase', 'turn', 'mission', 'objectives', 'markers', 'tiles', 'units', 'actions'}
     width, height = (45, 65) if sortie else (100, 84)
     if sortie:
@@ -70,6 +70,8 @@ def check_view(state, mission='M01_01A'):
         require(state.get('size') == [width, height], 'wrong battlefield dimensions')
     require(set(state) == keys and state['phase'] == 'player' and state['mission'] == mission, 'wrong player state')
     label = 'Zničení všech jednotek' if sortie else 'Probojovat se na základnu'
+    if mission == 'M02_02':
+        label = 'Destroy all enemies'
     require(state['objectives'] == {'done': 0, 'total': 1, 'next': label}, 'wrong public objectives')
     for x, y in state['markers']:
         require(0 <= x < width and 0 <= y < height, 'invalid minimap marker')

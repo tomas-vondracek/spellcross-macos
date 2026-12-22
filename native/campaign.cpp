@@ -2,6 +2,8 @@
 // owns the map, RNG and private scratch working directory for the whole session.
 #include "player.h"
 #include "main.h"
+#include "strategic_unit_timer_rules.h"
+#include "game_dialogs.h"
 #include "forms/form_level.h"
 #include "forms/strategic/level_internal.h"
 #include <algorithm>
@@ -40,17 +42,121 @@ std::string text(const wxString& value) {
 }
 }
 
+namespace { struct DecisionEof {}; }
+
+int spellcross_dialog_ui::ReplayDecision(const wxString& title, const wxString& message) {
+    // Suspend the production handler at its modal decision. No other orders
+    // or checkpoints are allowed while the strategic turn is half applied.
+    if (message.empty()) throw std::runtime_error("empty strategic decision");
+    const auto state = R"({"phase":"decision","title":)" + text(title) + ",\"message\":" + text(message) +
+                       R"(,"actions":["yes","no"]})";
+    bool ok = true;
+    for (;;) {
+        replyToPlayer(state, ok);
+        std::string line;
+        if (!readPlayerOrder(line)) throw DecisionEof{};
+        if (line == "yes") return wxYES;
+        if (line == "no") return wxNO;
+        ok = line == "observe";
+    }
+}
+
 class CampaignSession {
     MainFrame controller;
     Frame frame;
     const ReplayAdvance& advance;
     bool lastWon = true;
-    enum class Kind { EndTurn, Allocate, Research, Company, Launch, Deploy };
-    struct Order { std::string label; Kind kind; int value = 0; };
+    enum class Kind { EndTurn, Allocate, Research, Company, Launch, Deploy,
+                      Buy, Hire, Recruit, Rearm, Upgrade, Cancel, Disband };
+    struct Order { std::string label; Kind kind; int value = 0; int option = -1; };
     std::vector<Order> actions;
+
+    void shop(std::ostream& s, const std::vector<Frame::OriginalBuyRow>& rows) {
+        s << ",\"commanders\":[";
+        for (size_t i = 0; i < frame.m_playerCommanders.size(); ++i) {
+            if (i) s << ',';
+            const auto& c = frame.m_playerCommanders[i];
+            s << "{\"name\":" << jsonString(c.name) << ",\"rank\":" << c.rank << '}';
+        }
+        s << "],\"shop\":[";
+        int row = 0;
+        for (const auto& item : rows) {
+            if (item.kind == Frame::OriginalBuyRowKind::Unit) {
+                if (row++) s << ',';
+                s << "{\"name\":" << text(item.label) << ",\"cost\":" << frame.GetUnitBuyCost(item.id) << '}';
+                if (item.enabled) actions.push_back({"buy " + std::to_string(row), Kind::Buy, item.id});
+            } else if (item.kind == Frame::OriginalBuyRowKind::Commander && item.enabled) {
+                actions.push_back({"hire " + std::to_string(item.id + 1), Kind::Hire, item.id});
+            }
+        }
+        s << ']';
+    }
+
+    void unitOptions(std::ostream& s, int index) {
+        const auto& u = frame.m_playerUnits.at(index);
+        const auto& st = frame.m_unitStates.at(index);
+        const auto row = std::to_string(index + 1);
+        bool cancel = st.pending_kind && st.pending_cancelable;
+        for (int k = 0; k < 3; ++k)
+            cancel |= st.pending_upgrade_id[k] >= 0 && st.pending_upgrade_cancelable[k];
+        if (cancel) actions.push_back({"cancel " + row, Kind::Cancel, index});
+        auto modules = [&](const auto& ids) {
+            bool comma = false;
+            s << '[';
+            for (int id : ids) {
+                if (id < 0) continue;
+                if (comma) s << ',';
+                comma = true;
+                s << text(frame.m_upgradeDefs.at(id).title);
+            }
+            s << ']';
+        };
+        s << ",\"installed\":";
+        modules(st.upgrades);
+        s << ",\"pendingUpgrades\":";
+        modules(st.pending_upgrade_id);
+        bool comma = false;
+        auto quote = [&](const std::string& label, Kind kind, int option, const wxString& target, int cost, int turns) {
+            if (comma) s << ',';
+            comma = true;
+            s << "{\"order\":" << jsonString(label) << ",\"target\":" << text(target)
+              << ",\"cost\":" << cost << ",\"turns\":" << turns;
+            if (kind == Kind::Rearm)
+                s << ",\"clearsUpgrades\":true,\"experienceLoss\":" << st.experience / 5;
+            s << '}';
+            if (cost <= frame.m_money) actions.push_back({label, kind, index, option});
+        };
+        s << ",\"options\":[";
+        if (spellcross_strategy::CanStartExclusiveUnitOperation(st.cooldown_turns, st.pending_kind, st.pending_upgrade_id)) {
+            quote("confirm_disband " + row, Kind::Disband, -1, "", -std::max(0, frame.GetUnitBuyCost(u.unit_id)) / 2, 0);
+            if (u.health < 100) {
+                for (int q = 0; q < Frame::RECRUIT_QUALITY_COUNT; ++q)
+                    quote("recruit " + row + ' ' + std::to_string(q + 1), Kind::Recruit, q,
+                          Frame::RECRUIT_QUALITY_NAMES[q], frame.GetRecruitCost(index, q), frame.GetRecruitTime(q));
+            }
+            int n = 0;
+            for (int id : frame.GetAvailableUnitTypesForUpgrade(u.unit_id)) {
+                if (id <= 0) continue; // OnUnitsAction requires a positive re-arm target
+                quote("confirm_rearm " + row + ' ' + std::to_string(++n), Kind::Rearm, id,
+                      frame.GetUnitDisplayName(id), frame.GetUpgradeCost(u.unit_id, id), frame.GetUpgradeTime(id));
+            }
+        }
+        int n = 0;
+        for (int id : frame.GetAvailableUpgradesForUnit(u.unit_id)) {
+            const auto& def = frame.m_upgradeDefs.at(id);
+            if (!spellcross_strategy::CanQueueTechUpgrade(st.cooldown_turns, st.pending_kind,
+                    st.pending_upgrade_id, int(def.kind) - 1) ||
+                std::find(st.upgrades.begin(), st.upgrades.end(), id) != st.upgrades.end()) continue;
+            quote("upgrade " + row + ' ' + std::to_string(++n), Kind::Upgrade, id,
+                  def.title, frame.GetTechUpgradeCost(id),
+                  spellcross_strategy::ExtendUnitCooldown(st.cooldown_turns, frame.GetTechUpgradeTime(id)));
+        }
+        s << ']';
+    }
 
     std::string observe() {
         actions.clear();
+        const auto offers = frame.BuildOriginalBuyRows();
         std::ostringstream s;
         s << std::boolalpha << R"({"phase":"strategy","chapter":)"
           << spellcross_level_detail::StrategicLevelNumberFromPath(frame.m_level.source_path)
@@ -72,7 +178,8 @@ class CampaignSession {
             s << '}';
             if (!frame.m_selectedUnitsForMission.empty() && attackable) {
                 const auto token = frame.ResolveMissionTokenForTerritory(t.id);
-                if (!frame.ResolveMapDefPathForMissionToken(token).empty()) {
+                if (!frame.ResolveBattleDefPath(t.id, token).empty() ||
+                    !frame.ResolveMapDtaPathForMissionToken(token).empty()) {
                     actions.push_back({"launch " + std::to_string(t.id), Kind::Launch, t.id});
                     actions.push_back({"deploy " + std::to_string(t.id), Kind::Deploy, t.id});
                 }
@@ -86,9 +193,11 @@ class CampaignSession {
                 throw std::runtime_error("inconsistent roster identity");
             if (i) s << ',';
             s << "{\"name\":" << text(frame.GetUnitDisplayName(company.unit_id))
-              << ",\"health\":" << company.health << ",\"level\":" << state.level
+              << ",\"health\":" << company.health << ",\"level\":" << state.level << ",\"experience\":" << state.experience
               << ",\"temporary\":" << state.temporary << ",\"cooldown\":" << state.cooldown_turns
-              << ",\"selected\":" << frame.m_selectedUnitsForMission.contains(state.uid) << '}';
+              << ",\"selected\":" << frame.m_selectedUnitsForMission.contains(state.uid);
+            unitOptions(s, int(i));
+            s << '}';
             if (!frame.IsRosterUidOnCooldown(state.uid))
                 actions.push_back({"company " + std::to_string(i + 1), Kind::Company, int(i)});
         }
@@ -103,7 +212,9 @@ class CampaignSession {
             const auto& officer = frame.m_availableCommanders[i];
             s << "{\"name\":" << jsonString(officer.name) << ",\"rank\":" << officer.rank << '}';
         }
-        s << "],\"projects\":[";
+        s << ']';
+        shop(s, offers);
+        s << ",\"projects\":[";
         int row = 0;
         for (size_t i = 0; i < frame.m_researchDb.size(); ++i) {
             const auto& item = frame.m_researchDb[i];
@@ -228,7 +339,34 @@ class CampaignSession {
         return true;
     }
 
+    void manage(const Order& order) {
+        const auto index = order.value;
+        const auto& st = frame.m_unitStates.at(index);
+        frame.m_unitsSelectedUnit = index;
+        wxCommandEvent event;
+        if (order.kind == Kind::Disband) {
+            const auto count = frame.m_playerUnits.size();
+            frame.OnUnitsDisband(event);
+            if (frame.m_playerUnits.size() + 1 != count) throw std::runtime_error("disband failed");
+            return;
+        }
+        if (order.kind == Kind::Cancel) {
+            if (!frame.CancelPendingUnitOperation(index, false)) throw std::runtime_error("cancellation failed");
+            return;
+        }
+        frame.m_unitsCurrentTab = order.kind == Kind::Recruit ? Frame::UNITS_TAB_RECRUIT : Frame::UNITS_TAB_UPGRADE;
+        frame.m_unitsSelectedRearmUnitId = order.kind == Kind::Rearm ? order.option : -1;
+        frame.m_unitsSelectedUpgrade = order.kind == Kind::Rearm ? -1 : order.option;
+        frame.OnUnitsAction(event);
+        const bool queued = order.kind == Kind::Upgrade
+            ? std::find(std::begin(st.pending_upgrade_id), std::end(st.pending_upgrade_id), order.option) != std::end(st.pending_upgrade_id)
+            : st.pending_kind == (order.kind == Kind::Recruit ? 1 : 3) && st.pending_value == order.option;
+        if (!queued || st.cooldown_turns <= 0) throw std::runtime_error("company order failed");
+        frame.m_selectedUnitsForMission.erase(st.uid);
+    }
+
     bool dispatch(const Order& order) {
+        auto previousMessages = std::move(frame.m_pendingStrategicEventTexts);
         frame.m_pendingStrategicEventTexts.clear();
         switch (order.kind) {
         case Kind::Company: {
@@ -237,12 +375,27 @@ class CampaignSession {
             if (!selection.erase(uid)) selection.insert(uid);
             break;
         }
+        case Kind::Buy:
+        case Kind::Hire:
+            if (!frame.PurchaseOriginalBuyRow(order.kind == Kind::Buy ? Frame::OriginalBuyRowKind::Unit :
+                                              Frame::OriginalBuyRowKind::Commander, order.value))
+                throw std::runtime_error("shop transaction failed");
+            break;
+        case Kind::Recruit:
+        case Kind::Rearm:
+        case Kind::Upgrade:
+        case Kind::Cancel:
+        case Kind::Disband:
+            manage(order);
+            break;
         case Kind::Launch:
         case Kind::Deploy:
             return battle(order.value, order.kind == Kind::Deploy);
         case Kind::EndTurn: {
             wxCommandEvent event;
+            const int turn = frame.m_turn;
             frame.OnEndTurn(event);
+            if (frame.m_turn == turn) frame.m_pendingStrategicEventTexts = std::move(previousMessages);
             break;
         }
         case Kind::Allocate:
@@ -266,6 +419,8 @@ public:
             {losses.alliance_light, losses.alliance_heavy, losses.alliance_air, losses.alliance_commanders},
             {losses.enemy_light, losses.enemy_heavy, losses.enemy_air, losses.enemy_commanders}, true);
         frame.EnsureResearchLoaded();
+        if (!frame.EnsureUnitCostsLoaded() || !frame.EnsureUpgradeDefsLoaded())
+            throw std::runtime_error("missing army prices or upgrade definitions");
     }
 
     void run() {
@@ -286,6 +441,10 @@ public:
                 [&](const Order& order) { return order.label == line; });
             if (it == actions.end()) continue;
             if (!dispatch(*it)) return;
+            if (frame.m_ownedTerritories.empty()) {
+                replyToPlayer(R"({"phase":"defeat","actions":[]})", true);
+                return;
+            }
             state = observe();
             ok = true;
         }
@@ -300,5 +459,9 @@ void PlayCampaign(SpellMap& map, const ReplayAdvance& advance) {
         replyToPlayer(R"({"phase":"defeat","actions":[]})", true);
         return;
     }
-    CampaignSession(map, advance).run();
+    try {
+        CampaignSession(map, advance).run();
+    } catch (const DecisionEof&) {
+        // No answer: close the disposable session without choosing a side.
+    }
 }

@@ -2,6 +2,7 @@
 
 import unittest
 from mission.play import player_state
+from verification.army import check_force, FORCE
 from verification.campaign import battle_segments, canonical, check_casualty, check_strategy, check_transition
 from verification.conquest import check_rewards
 from verification.player import check_contacts
@@ -41,6 +42,15 @@ class CampaignChecks(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'EndOK'):
             check_rewards(before, after)
 
+    def test_generated_force_survives_surrender(self):
+        attack = dict(attack_id=1, territory_id=2, trigger_turn=6, counter_mission='r0202', triggered=True,
+                      completed=True, territory_lost=True, enemy_units=FORCE)
+        save = dict(mission_flow=dict(counter_attacks=[attack]), owned_territories=[1], statistics=dict(territories_lost=1))
+        check_force(save, True)
+        for change in (dict(enemy_units=FORCE[:-1]), dict(counter_mission='m02_02a'), dict(completed=False)):
+            with self.assertRaisesRegex(ValueError, 'occupation'):
+                check_force(dict(save, mission_flow=dict(counter_attacks=[dict(attack, **change)])), True)
+
     def test_only_wall_clock_ignored(self):
         save = dict(timestamp='a', mission_flow=dict(triggered_events=[1]))
         self.assertEqual(canonical(save), canonical(dict(save, timestamp='b')))
@@ -59,11 +69,12 @@ class CampaignChecks(unittest.TestCase):
                 check_transition(state, dict(reply, ok=not reply['ok']), command, private, private)
 
     def test_reject_private_fields_and_identity_collisions(self):
-        unit = dict(name='Scout', level=1, health=100, cooldown=0, temporary=False, selected=False)
+        unit = dict(name='Scout', level=1, experience=0, health=100, cooldown=0, temporary=False, selected=False,
+                    options=[], installed=[], pendingUpgrades=[])
         state = dict(phase='strategy', chapter=2, turn=1, money=0, allocation=0, income=10, rank=2, lastBattle='victory',
-                     territories=[], companies=[unit, unit], officers=[], messages=[], projects=[], actions=[])
+                     territories=[], companies=[unit, unit], officers=[], commanders=[], shop=[], messages=[], projects=[], actions=[])
         save = dict(level_def='temp/COMMON/LEVEL_02.DEF', game_mode=True, turn=1, money=0, research=0,
-                    player=dict(rank=2), units=[dict(unit, uid=1), dict(unit, uid=2)], available_commanders=[])
+                    player=dict(rank=2), units=[dict(unit, uid=1), dict(unit, uid=2)], available_commanders=[], player_commanders=[])
         check_strategy(state, save)
         with self.assertRaisesRegex(ValueError, 'internal fields'):
             check_strategy(dict(state, companies=save['units']), save)

@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from . import conquest, mission, reference as ref
+from . import army, conquest, mission, reference as ref
 from .player import check_contacts, check_view
 from .trace import require, snapshots as tactical_snapshots
 
@@ -41,16 +41,28 @@ def check_transition(previous, reply, command, before, after):
 
 def check_strategy(state, save):
     require(set(state) == {'phase', 'chapter', 'turn', 'rank', 'money', 'income', 'allocation', 'lastBattle',
-                           'territories', 'companies', 'messages', 'projects', 'officers', 'actions'} and
+                           'territories', 'companies', 'messages', 'projects', 'officers', 'commanders', 'shop', 'actions'} and
             state['phase'] == 'strategy' and state['chapter'] == 2, 'unexpected strategic state')
     require(save['level_def'] == 'temp/COMMON/LEVEL_02.DEF' and save['game_mode'] is True and
             (save['turn'], save['money'], save['research'], save['player']['rank']) ==
             (state['turn'], state['money'], state['allocation'], state['rank']), 'status differs from save')
     require(len(state['companies']) == len(save['units']), 'missing company')
     for unit, stored in zip(state['companies'], save['units'], strict=True):
-        require(set(unit) == {'name', 'level', 'health', 'cooldown', 'temporary', 'selected'} and
-                all(unit[k] == stored[k] for k in ('health', 'level', 'cooldown', 'temporary')),
+        require(set(unit) == {'name', 'level', 'experience', 'health', 'cooldown', 'temporary', 'selected',
+                              'options', 'installed', 'pendingUpgrades'} and
+                all(unit[k] == stored[k] for k in ('health', 'level', 'experience', 'cooldown', 'temporary')),
                 'company differs from save or disclosed internal fields')
+        for q in unit['options']:
+            fields = {'order', 'target', 'cost', 'turns'}
+            if q['order'].startswith('confirm_rearm '):
+                fields.update(('clearsUpgrades', 'experienceLoss'))
+                require(q['clearsUpgrades'] is True and q['experienceLoss'] == stored['experience'] // 5,
+                        'incorrect re-arm warning')
+            require(set(q) == fields and
+                    (q['order'] in state['actions']) == (q['cost'] <= state['money']), 'incorrect work quote')
+    require(state['commanders'] == [dict(name=o['name'], rank=o['rank']) for o in save['player_commanders']],
+            'hired officers differ from save')
+    require(all(set(item) == {'name', 'cost'} and item['cost'] > 0 for item in state['shop']), 'wrong shop fields')
     require(len({u['uid'] for u in save['units']}) == len(save['units']), 'duplicate roster identity')
     require(state['officers'] == [dict(name=o['name'], rank=o['rank']) for o in save['available_commanders']],
             'commander offers differ from save')
@@ -256,6 +268,36 @@ def snapshots(folder):
     return [canonical(json.loads((files / f'{i}.json').read_bytes())) for i in range(len(list(files.glob('*.json'))))]
 
 
+def evidence(folder, saves):
+    canonical_saves = folder / 'strategy.jsonl'
+    canonical_saves.write_text(''.join(json.dumps(s, sort_keys=True) + '\n' for s in saves))
+    return {p.name: ref.digest(p) for p in (canonical_saves, folder / 'commands.txt', folder / 'responses.jsonl',
+                                           folder / 'scratch/replay.txt', folder / 'scratch/contacts.jsonl')}
+
+
+def verify_army(exe, args, folder, victory, saves, original):
+    rows = run(exe, args, folder, victory, army.ORDERS)
+    all_saves = snapshots(folder)
+    require(all_saves[:len(saves)] == saves, 'army replay changed earlier campaign saves')
+    require(rows[0] == json.loads((victory / 'responses.jsonl').read_bytes().splitlines()[-1]),
+            'army replay changed conquest response')
+    indices = [i for i, row in enumerate(rows) if row['state']['phase'] == 'strategy']
+    by_order = dict(zip(indices, all_saves[len(saves)-1:], strict=True))
+    for i, save in by_order.items():
+        check_strategy(rows[i]['state'], save)
+    for i, command in enumerate(army.ORDERS, 1):
+        check_transition(rows[i-1]['state'], rows[i], command, by_order.get(i-1), by_order.get(i))
+    contacts = (folder / 'scratch/contacts.jsonl').read_bytes()
+    prior = (victory / 'scratch/contacts.jsonl').read_bytes()
+    require(contacts.startswith(prior), 'army replay changed earlier contacts')
+    trace = (folder / 'scratch/replay.txt').read_bytes()
+    require(trace.startswith((victory / 'scratch/replay.txt').read_bytes().rsplit(b'result=', 1)[0]),
+            'army replay changed conquest trace')
+    segments = list(battle_segments(trace, original))
+    army.check(rows, by_order, segments[1:], [json.loads(c) for c in contacts[len(prior):].splitlines()])
+    return evidence(folder, all_saves)
+
+
 def verify(exe, opening, out, record, *, patrol=False):
     require(subprocess.check_output(['lipo', '-archs', exe], text=True, timeout=10).strip() == 'arm64',
             'expected native ARM64 executable')
@@ -280,17 +322,16 @@ def verify(exe, opening, out, record, *, patrol=False):
             check_transition(rows[cut-1]['state'], rows[cut], SORTIES[0], saves[cut-1], saves[cut])
             check_sorties(rows[cut:], saves[cut:], (folder / 'scratch/contacts.jsonl').read_text().splitlines())
             check_boundaries(trace, original)
-        canonical_saves = folder / 'strategy.jsonl'
-        canonical_saves.write_text(''.join(json.dumps(s, sort_keys=True) + '\n' for s in saves))
-        record['runs'][label] = {p.name: ref.digest(p) for p in (canonical_saves, folder / 'commands.txt',
-                                 folder / 'responses.jsonl', folder / 'scratch/replay.txt', folder / 'scratch/contacts.jsonl')}
+        record['runs'][label] = evidence(folder, saves)
+        if patrol:
+            record['runs'][label]['army'] = verify_army(exe, args, out / ('army-' + label), folder, saves, original)
     for name in ('strategy.jsonl', 'responses.jsonl'):
         ref.compare(out / 'a' / name, out / 'b' / name, out / (name + '.diff'))
     require(record['runs']['a'] == record['runs']['b'] and ref.digest(exe) == record['executableSHA256'],
             'campaign repeat or binary mismatch')
     record.update(repeatability='PASS', handoff='PASS', deployment='PASS')
     if patrol:
-        record.update(conquest='PASS', recovery='PASS', rewards='PASS')
+        record.update(conquest='PASS', recovery='PASS', rewards='PASS', army='PASS', counterattack='PASS')
     else:
         record.update(economy='PASS', manualPlacement='PASS', retreat='PASS', casualties='PASS')
 

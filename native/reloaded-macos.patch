@@ -1,10 +1,12 @@
 diff --git a/docs/legal/CHANGES.md b/docs/legal/CHANGES.md
-index 8df9e48c906868ab4a02cf1e735c29a0e90c603e..a6b5d573588a1f55b164e98632f79e40385d2cfe 100644
+index 8df9e48c906868ab4a02cf1e735c29a0e90c603e..c8e150e45f24353b1e42e5d8ac12a0cfbefac711 100644
 --- a/docs/legal/CHANGES.md
 +++ b/docs/legal/CHANGES.md
-@@ -1,5 +1,21 @@
+@@ -1,5 +1,23 @@
  # Changes to Covered Code
  
++- 2026-12-22: Independent macOS army diagnostic derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Share restored shop purchases, unit operations and defence map selection with the campaign adapter. Permit explicit modal replies and generated DTA battles in windowless play, using the diagnostic random stream.
++
 +- 2026-12-22: Independent macOS placement diagnostic derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Share placement validation between the graphical controller and manual replay orders, and defer the choice of automatic or manual placement to the diagnostic controller.
 +
 +- 2026-12-22: Independent macOS battle round-trip diagnostic derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Reuse strategic launch, deployment, tactical retreat and debrief without windows. Record synchronous battle boundaries, validate complete deployment and exclude legacy type matching for verified roster identities. No change to the save schema.
@@ -517,7 +519,7 @@ index 5eb8fddbb9fdfeeff9bd91557badc395c7446cd5..ac91e6887040a1c3c740d820830a36be
  }
  
 diff --git a/spellcross-remaster-main/source/forms/form_level.h b/spellcross-remaster-main/source/forms/form_level.h
-index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..8e1706e6c5840f5b6be7590b9d480bbbf7db5dd8 100644
+index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..719f70b1cd634d5374154f2720c5cf153aad6420 100644
 --- a/spellcross-remaster-main/source/forms/form_level.h
 +++ b/spellcross-remaster-main/source/forms/form_level.h
 @@ -45,6 +45,12 @@ class StrategicLevelFrame : public wxFrame
@@ -533,7 +535,23 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..8e1706e6c5840f5b6be7590b9d480bbb
  
      void BuildUI();
      void RefreshUI();
-@@ -265,6 +271,9 @@ public:
+@@ -107,6 +113,7 @@ public:
+     void RefreshUnitsActionButton();
+     void OnUnitsAction(wxCommandEvent& ev);
+     void OnUnitsDisband(wxCommandEvent& ev);
++    void RefreshAfterUnitOrder();
+     void OnUnitsTabChange(int tab);
+     void ApplyUnitsCooldownTick();  // Called at end of turn
+     void CompletePendingUnitOperation(size_t unitIndex);
+@@ -235,6 +242,7 @@ public:
+     wxString GetGeneratedBattleBriefing(int territory_id) const;
+     std::wstring ResolveMapDefPathForMissionToken(const std::string& mission_token) const;
+     std::wstring ResolveMapDtaPathForMissionToken(const std::string& mission_token) const;
++    std::wstring ResolveBattleDefPath(int territory, const std::string& token) const;
+     const LevelMission* FindMissionByNameUpper(const std::string& name_upper) const;
+ 
+     // ============================================================
+@@ -265,6 +273,9 @@ public:
          // authoritative identity for hierarchy/commander loss tracking.
          std::vector<size_t> sent_unit_indices;
          std::vector<uint32_t> sent_unit_uids;
@@ -543,7 +561,15 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..8e1706e6c5840f5b6be7590b9d480bbb
      };
      
      // Counter-attack state for owned territories
-@@ -520,6 +529,10 @@ public:
+@@ -453,6 +464,7 @@ private:
+     };
+ 
+     std::vector<OriginalBuyRow> BuildOriginalBuyRows();
++    bool PurchaseOriginalBuyRow(OriginalBuyRowKind kind, int id);
+     void GetOriginalBuyLimits(int& maxUnits, int& maxCommanders);
+ 
+     // stats page helpers (integrated from former form_strategic.*)
+@@ -520,6 +532,10 @@ public:
      wxString FindHodnostiDefPath() const;
      wxString FindStrategicStatsPath() const;
  
@@ -554,7 +580,7 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..8e1706e6c5840f5b6be7590b9d480bbb
      MainFrame* m_main = nullptr;
      SpellData* m_spellData = nullptr;
      LevelData m_level;
-@@ -935,7 +948,9 @@ public:
+@@ -935,7 +951,9 @@ public:
  
      // Native strategic-map interaction/animation state. These values are only
      // used by the reconstructed 640x480 branch and never affect legacy wx UI.
@@ -593,10 +619,10 @@ index d2b6420193505bca180dd88bc46a734da5c0f025..bf9776725355df325fe11fa89d8d1c6c
  
      m_hasBg = false;
 diff --git a/spellcross-remaster-main/source/forms/strategic/level_battle.cpp b/spellcross-remaster-main/source/forms/strategic/level_battle.cpp
-index eeb67c07a01b6db1bbba6f683b21d2257191cea9..661375f46039d8ea0c9ad4bbefd7de952a0bd931 100644
+index eeb67c07a01b6db1bbba6f683b21d2257191cea9..8a050d4865fcf9c4a5767dcb1ecee637cf7d76d5 100644
 --- a/spellcross-remaster-main/source/forms/strategic/level_battle.cpp
 +++ b/spellcross-remaster-main/source/forms/strategic/level_battle.cpp
-@@ -370,9 +370,36 @@ std::wstring StrategicLevelFrame::ResolveMapDtaPathForMissionToken(const std::st
+@@ -370,9 +370,47 @@ std::wstring StrategicLevelFrame::ResolveMapDtaPathForMissionToken(const std::st
      return L"";
  }
  
@@ -624,6 +650,17 @@ index eeb67c07a01b6db1bbba6f683b21d2257191cea9..661375f46039d8ea0c9ad4bbefd7de95
 +    return companies;
 +}
 +
++std::wstring StrategicLevelFrame::ResolveBattleDefPath(int territory, const std::string& token) const
++{
++    // Army attacks use a separate generated RxxYY battle even when a
++    // conventional conquest DEF exists for the same territory.
++    for (const auto& attack : m_counterAttacks)
++        if (attack.territory_id == territory && !attack.enemy_units.empty() &&
++            ((attack.triggered && !attack.completed) || attack.territory_lost))
++            return {};
++    return ResolveMapDefPathForMissionToken(token);
++}
++
  void StrategicLevelFrame::OnLaunch(wxCommandEvent&)
  {
 -    if (m_selectedTerritory < 0 || !m_main || m_main->HasPendingStrategicCutscenes() ||
@@ -634,6 +671,26 @@ index eeb67c07a01b6db1bbba6f683b21d2257191cea9..661375f46039d8ea0c9ad4bbefd7de95
          !CanLaunchTerritoryBattle(m_selectedTerritory))
          return;
  
+@@ -401,18 +439,7 @@ void StrategicLevelFrame::OnLaunch(wxCommandEvent&)
+     if (token.empty() || token == "none")
+         return;
+ 
+-    std::wstring defPath = ResolveMapDefPathForMissionToken(token);
+-    // DOS creates a separate RxxYY battle for Army attacks even where the
+-    // territory's ordinary conquest mission has a DEF.
+-    for (auto it = m_counterAttacks.rbegin(); it != m_counterAttacks.rend(); ++it)
+-    {
+-        if (it->territory_id == terr_id && !it->enemy_units.empty() &&
+-            ((it->triggered && !it->completed) || it->territory_lost))
+-        {
+-            defPath.clear();
+-            break;
+-        }
+-    }
++    std::wstring defPath = ResolveBattleDefPath(terr_id, token);
+     std::wstring dtaPath;
+     bool generatedDtaBattle = false;
+     std::vector<int> generatedEnemyUnits;
 @@ -555,6 +582,7 @@ void StrategicLevelFrame::OnLaunch(wxCommandEvent&)
      }
      // Store pending mission for result handling
@@ -656,24 +713,7 @@ index eeb67c07a01b6db1bbba6f683b21d2257191cea9..661375f46039d8ea0c9ad4bbefd7de95
      for (size_t i = 0; i < unitsForMission.size(); ++i)
      {
          const auto& u = unitsForMission[i];
-@@ -606,11 +636,16 @@ void StrategicLevelFrame::OnLaunch(wxCommandEvent&)
-         "Mission launch territory=%d token=%s companies=%llu generated=%d",
-         terr_id, token.c_str(), static_cast<unsigned long long>(unitsForMission.size()),
-         static_cast<int>(generatedDtaBattle));
-+#ifdef SPELLCROSS_SILENT_REPLAY
-+    if (generatedDtaBattle) throw std::runtime_error("generated battle outside replay");
-+    const bool ok = m_main->LoadMapFromDefPath(defPath, unitsForMission);
-+#else
-     bool ok = generatedDtaBattle
-         ? m_main->LoadGeneratedStrategicBattleFromDtaPath(dtaPath, unitsForMission, generatedEnemyUnits,
-             m_level.attack_flags.size() >= 4 ? m_level.attack_flags[2] : 1,
-             m_level.attack_flags.size() >= 4 ? m_level.attack_flags[3] : 1)
-         : m_main->LoadMapFromDefPath(defPath, unitsForMission);
-+#endif
- 
-     // Never hide a deployment/load failure by silently restarting the map
-     // without the player's selected companies. Such a fallback breaks the
-@@ -674,8 +709,12 @@ void StrategicLevelFrame::OnLaunch(wxCommandEvent&)
+@@ -674,8 +704,12 @@ void StrategicLevelFrame::OnLaunch(wxCommandEvent&)
      }
      // Keep the strategic frame alive for the result callback. Deployment and
      // mission-start events must not run underneath an intro cinematic.
@@ -686,7 +726,7 @@ index eeb67c07a01b6db1bbba6f683b21d2257191cea9..661375f46039d8ea0c9ad4bbefd7de95
  }
  
  
-@@ -942,7 +981,9 @@ void StrategicLevelFrame::HandleMissionResult(int territory_id, bool success, co
+@@ -942,7 +976,9 @@ void StrategicLevelFrame::HandleMissionResult(int territory_id, bool success, co
      {
          SaveMissionStats();
          SaveStrategicState();
@@ -696,7 +736,7 @@ index eeb67c07a01b6db1bbba6f683b21d2257191cea9..661375f46039d8ea0c9ad4bbefd7de95
          return;
      }
      CheckTimeouts();
-@@ -1102,7 +1143,7 @@ StrategicLevelFrame::LossBlock StrategicLevelFrame::CollectAndApplyBattleResults
+@@ -1102,7 +1138,7 @@ StrategicLevelFrame::LossBlock StrategicLevelFrame::CollectAndApplyBattleResults
  
          // Compatibility with tactical saves created before strategic UID
          // persistence: match the next still-unconsumed survivor of this type.
@@ -706,7 +746,7 @@ index eeb67c07a01b6db1bbba6f683b21d2257191cea9..661375f46039d8ea0c9ad4bbefd7de95
              const int tid = pu.unit_id;
              auto it = survivorsByType.find(tid);
 diff --git a/spellcross-remaster-main/source/forms/strategic/level_buy.cpp b/spellcross-remaster-main/source/forms/strategic/level_buy.cpp
-index db15e42aaf2f926a4e8c6ef2bb73dec91c1222bf..185da42b71c737ff9e3be0ff12ffb80559aa7d3b 100644
+index db15e42aaf2f926a4e8c6ef2bb73dec91c1222bf..45555fd2af7e9bbf6cc68d72cefe6de3cd302e45 100644
 --- a/spellcross-remaster-main/source/forms/strategic/level_buy.cpp
 +++ b/spellcross-remaster-main/source/forms/strategic/level_buy.cpp
 @@ -16,6 +16,7 @@
@@ -717,7 +757,56 @@ index db15e42aaf2f926a4e8c6ef2bb73dec91c1222bf..185da42b71c737ff9e3be0ff12ffb805
  #include "level_internal.h"
  #include "../../spellcross.h"
  #include "../../main.h"
-@@ -1043,7 +1044,7 @@ static std::filesystem::path FindCommanderNamesDefPath()
+@@ -349,6 +350,48 @@ std::vector<StrategicLevelFrame::OriginalBuyRow> StrategicLevelFrame::BuildOrigi
+ }
+ 
+ 
++// The restored BUY screen and the windowless controller share both the
++// original availability rules and the transaction. Revalidate on commit.
++bool StrategicLevelFrame::PurchaseOriginalBuyRow(OriginalBuyRowKind kind, int id)
++{
++    const auto rows = BuildOriginalBuyRows();
++    if (id < 0 || std::none_of(rows.begin(), rows.end(), [&](const OriginalBuyRow& row) {
++            return row.kind == kind && row.id == id && row.enabled;
++        }))
++        return false;
++
++    if (kind == OriginalBuyRowKind::Unit)
++    {
++        // Keep per-company state aligned even before visiting Unit Management.
++        RebuildRosterRowUidsFromUnitStates();
++        LevelData::PlayerUnitAdd add;
++        add.unit_id = id;
++        add.count = 1;
++        add.health = 100;
++        add.extra = "-";
++        m_playerUnits.push_back(add);
++        UnitInstanceState state;
++        state.uid = m_nextRosterUid++;
++        state.cooldown_turns = 2;
++        state.cooldown_reason = 4;
++        m_unitStates.push_back(state);
++        m_rosterRowUids.push_back(state.uid);
++        m_money -= GetUnitBuyCost(id);
++    }
++    else if (kind == OriginalBuyRowKind::Commander)
++    {
++        CommanderRec commander = m_availableCommanders.at(static_cast<size_t>(id));
++        if (commander.uid == 0) commander.uid = m_nextCommanderUid++;
++        m_playerCommanders.push_back(std::move(commander));
++        m_availableCommanders.erase(m_availableCommanders.begin() + id);
++    }
++    else
++        return false;
++    SaveStrategicState();
++    RefreshUI();
++    return true;
++}
++
+ // ============================================================
+ //  Buy / Sell page
+ // ============================================================
+@@ -1043,7 +1086,7 @@ static std::filesystem::path FindCommanderNamesDefPath()
  bool StrategicLevelFrame::EnsureCommanderNamesLoaded()
  {
      if (m_commanderNamesLoaded)
@@ -726,7 +815,7 @@ index db15e42aaf2f926a4e8c6ef2bb73dec91c1222bf..185da42b71c737ff9e3be0ff12ffb805
  
      m_commanderNames.clear();
      const auto p = FindCommanderNamesDefPath();
-@@ -1096,7 +1097,7 @@ void StrategicLevelFrame::MaybeGenerateCommanderOffer()
+@@ -1096,7 +1139,7 @@ void StrategicLevelFrame::MaybeGenerateCommanderOffer()
  
      // Chance: tweak here if you want different pacing.
      const int chancePercent = 20; // 20% per turn => many "rolls" but capped to 2 per 25 turns.
@@ -735,7 +824,7 @@ index db15e42aaf2f926a4e8c6ef2bb73dec91c1222bf..185da42b71c737ff9e3be0ff12ffb805
          return;
  
      // Pick random unique name (avoid duplicates among owned + current offer).
-@@ -1110,7 +1111,7 @@ void StrategicLevelFrame::MaybeGenerateCommanderOffer()
+@@ -1110,7 +1153,7 @@ void StrategicLevelFrame::MaybeGenerateCommanderOffer()
      std::string name;
      for (int tries = 0; tries < 32; ++tries)
      {
@@ -744,7 +833,7 @@ index db15e42aaf2f926a4e8c6ef2bb73dec91c1222bf..185da42b71c737ff9e3be0ff12ffb805
          if (!cand.empty() && !nameTaken(cand))
          {
              name = cand;
-@@ -1118,7 +1119,7 @@ void StrategicLevelFrame::MaybeGenerateCommanderOffer()
+@@ -1118,7 +1161,7 @@ void StrategicLevelFrame::MaybeGenerateCommanderOffer()
          }
      }
      if (name.empty())
@@ -828,6 +917,184 @@ index 8bbcfd33f8cdf2f76dd4953981949bc3111d2a7b..60e3854696e3566efbe1cba3985a73f3
  
      Destroy();
  }
+diff --git a/spellcross-remaster-main/source/forms/strategic/level_original_input.cpp b/spellcross-remaster-main/source/forms/strategic/level_original_input.cpp
+index 2565767029e4e3ae4bfde3df09b54ce54a03a2cc..c283d3ea43e78d666acf5b693ccaf014a8e50b23 100644
+--- a/spellcross-remaster-main/source/forms/strategic/level_original_input.cpp
++++ b/spellcross-remaster-main/source/forms/strategic/level_original_input.cpp
+@@ -787,70 +787,11 @@ void StrategicLevelFrame::OnOriginalStrategicLeftDown(wxMouseEvent& ev)
+         // Native Koupit button.
+         if (wxRect(496, 442, 69, 26).Contains(lx, ly))
+         {
+-            EnsureUnitCostsLoaded();
+-            int maxUnits = 32;
+-            int maxCommanders = 14;
+-            GetOriginalBuyLimits(maxUnits, maxCommanders);
+-
+-            if (m_originalBuySelectedUnitId >= 0)
+-            {
+-                int ownedUnits = 0;
+-                for (size_t i = 0; i < m_playerUnits.size(); ++i)
+-                    if (!IsTemporaryUnitIndex(i))
+-                        ++ownedUnits;
+-                const int cost = GetUnitBuyCost(m_originalBuySelectedUnitId);
+-                if (!spellcross_strategy::IsStrategicPurchasableUnitType(m_originalBuySelectedUnitId) ||
+-                    ownedUnits >= maxUnits || cost <= 0 || m_money < cost)
+-                    return;
+-
+-                // Keep the per-roster state vector aligned even when the player
+-                // reaches this page before ever opening Unit Management.
+-                while (m_unitStates.size() < m_playerUnits.size())
+-                {
+-                    UnitInstanceState existingState;
+-                    existingState.uid = m_nextRosterUid++;
+-                    m_unitStates.push_back(existingState);
+-                }
+-
+-                LevelData::PlayerUnitAdd add;
+-                add.unit_id = m_originalBuySelectedUnitId;
+-                add.count = 1;
+-                add.health = 100;
+-                add.extra = "-";
+-                m_playerUnits.push_back(add);
+-
+-                // The original manual and BUY screen both use a two-turn delay
+-                // for newly purchased permanent units.
+-                UnitInstanceState state;
+-                state.uid = m_nextRosterUid++;
+-                state.cooldown_turns = 2;
+-                state.cooldown_reason = 4;
+-                m_unitStates.push_back(state);
+-                if (!m_rosterRowUids.empty())
+-                    m_rosterRowUids.push_back(state.uid);
+-
+-                m_money -= cost;
+-            }
+-            else if (m_originalBuySelectedCommander >= 0 &&
+-                     m_originalBuySelectedCommander < static_cast<int>(m_availableCommanders.size()))
+-            {
+-                if (static_cast<int>(m_playerCommanders.size()) >= maxCommanders)
+-                    return;
+-                CommanderRec commander = m_availableCommanders[static_cast<size_t>(m_originalBuySelectedCommander)];
+-                if (commander.uid == 0)
+-                    commander.uid = m_nextCommanderUid++;
+-                m_playerCommanders.push_back(std::move(commander));
+-                m_availableCommanders.erase(
+-                    m_availableCommanders.begin() + m_originalBuySelectedCommander);
+-                m_originalBuySelectedCommander = -1;
+-            }
+-            else
+-            {
++            const bool unit = m_originalBuySelectedUnitId >= 0;
++            if (!PurchaseOriginalBuyRow(unit ? OriginalBuyRowKind::Unit : OriginalBuyRowKind::Commander,
++                    unit ? m_originalBuySelectedUnitId : m_originalBuySelectedCommander))
+                 return;
+-            }
+-
+-            SaveStrategicState();
+-            RefreshUI();
++            if (!unit) m_originalBuySelectedCommander = -1;
+             refreshRestored();
+             return;
+         }
+diff --git a/spellcross-remaster-main/source/forms/strategic/level_units.cpp b/spellcross-remaster-main/source/forms/strategic/level_units.cpp
+index faa90dc100087884264b86de290b3c42f59bdf02..4eb719bc97f88e7dd60b7646fb3bbf5e88a23b66 100644
+--- a/spellcross-remaster-main/source/forms/strategic/level_units.cpp
++++ b/spellcross-remaster-main/source/forms/strategic/level_units.cpp
+@@ -1032,8 +1032,12 @@ void StrategicLevelFrame::OnUnitsAction(wxCommandEvent&)
+         // 2) Re-arm to another unit type from the drop-down
+ 
+         // Option 1: tech upgrade selected
++#ifdef SPELLCROSS_SILENT_REPLAY
++        const bool restoredUnits = true; // explicit upgrade selected by the player channel
++#else
+         const bool restoredUnits = m_originalStrategicUi &&
+             m_originalStrategicScreen == OriginalStrategicScreen::Units;
++#endif
+         if (m_unitsSelectedUpgrade >= 0 &&
+             ((m_unitsShopList && m_unitsShopList->GetSelectedItemCount() > 0) || restoredUnits))
+         {
+@@ -1118,6 +1122,8 @@ void StrategicLevelFrame::OnUnitsAction(wxCommandEvent&)
+             return;
+         }
+ 
++#ifndef SPELLCROSS_SILENT_REPLAY
++        // The player channel requires the explicit confirm_rearm order.
+         wxString fromName = GetUnitDisplayName(u.unit_id);
+         wxString toName = GetUnitDisplayName(toUnitId);
+ 
+@@ -1128,6 +1134,7 @@ void StrategicLevelFrame::OnUnitsAction(wxCommandEvent&)
+ 
+         if (result != wxYES)
+             return;
++#endif
+ 
+         // Original BIG_MAP.SAV stores the current type and pending re-arm type
+         // separately. Apply the type swap only when the timer completes.
+@@ -1143,22 +1150,16 @@ void StrategicLevelFrame::OnUnitsAction(wxCommandEvent&)
+     break;
+ 
+     case UNITS_TAB_INFO:
++#ifndef SPELLCROSS_SILENT_REPLAY
+         LeaveUnitsMode();
++#endif
+         return;
+ 
+     default:
+         break;
+     }
+ 
+-    SaveStrategicState();
+-    RefreshUI();
+-    RefreshUnitsRoster();
+-    RefreshUnitsShopList();
+-    RefreshUnitsInfo(m_unitsSelectedUnit);
+-    RefreshUnitsActionButton();
+-
+-    if (m_unitsLblMoneyValue)
+-        m_unitsLblMoneyValue->SetLabel(wxString::Format("%d", m_money));
++    RefreshAfterUnitOrder();
+ }
+ 
+ 
+@@ -1180,12 +1181,15 @@ void StrategicLevelFrame::OnUnitsDisband(wxCommandEvent&)
+     int cost = GetUnitBuyCost(u.unit_id);
+     int refund = cost > 0 ? cost / 2 : 0;
+ 
++#ifndef SPELLCROSS_SILENT_REPLAY
++    // The player channel requires the explicit confirm_disband order.
+     int result = spellcross_dialog_ui::ShowThemedMessage(
+         wxString::Format("Disband this unit for %d credits?", refund),
+         "Disband", wxYES_NO | wxICON_QUESTION, this);
+ 
+     if (result != wxYES)
+         return;
++#endif
+ 
+     m_money += refund;
+ 
+@@ -1215,8 +1219,14 @@ void StrategicLevelFrame::OnUnitsDisband(wxCommandEvent&)
+     m_unitsSelectedUpgrade = (m_unitsCurrentTab == UNITS_TAB_RECRUIT) ? 1 : -1;
+     m_unitsSelectedRearmUnitId = -1;
+ 
++    RefreshAfterUnitOrder();
++}
++
++void StrategicLevelFrame::RefreshAfterUnitOrder()
++{
+     SaveStrategicState();
+     RefreshUI();
++#ifndef SPELLCROSS_SILENT_REPLAY
+     RefreshUnitsRoster();
+     RefreshUnitsShopList();
+     RefreshUnitsInfo(m_unitsSelectedUnit);
+@@ -1224,6 +1234,7 @@ void StrategicLevelFrame::OnUnitsDisband(wxCommandEvent&)
+ 
+     if (m_unitsLblMoneyValue)
+         m_unitsLblMoneyValue->SetLabel(wxString::Format("%d", m_money));
++#endif
+ }
+ 
+ void StrategicLevelFrame::CompletePendingUnitOperation(size_t unitIndex)
 diff --git a/spellcross-remaster-main/source/fs_archive.cpp b/spellcross-remaster-main/source/fs_archive.cpp
 index 3a27e517a4a6f837bab11d369d9c8df277187e5c..5a620fe26edd59bd67a9e854d09c9b36b019c1ea 100644
 --- a/spellcross-remaster-main/source/fs_archive.cpp
@@ -1575,30 +1842,42 @@ index de60093c3d54d45eeff0b635bb493797159ddc94..90970255b8e3a318b6305a8111b16bd2
  		std::wstring aux_data_path;
  
 diff --git a/spellcross-remaster-main/source/game_dialogs.h b/spellcross-remaster-main/source/game_dialogs.h
-index 268174d58a4085f6686d14a0255eba47ec9224fc..95db755d27d691f45f5cf5ac770a74b6790a94e9 100644
+index 268174d58a4085f6686d14a0255eba47ec9224fc..3cd279209e8b68c28f0ee4f9f8ca38fe075c8674 100644
 --- a/spellcross-remaster-main/source/game_dialogs.h
 +++ b/spellcross-remaster-main/source/game_dialogs.h
-@@ -68,6 +68,11 @@ namespace spellcross_dialog_ui
+@@ -62,12 +62,21 @@ namespace spellcross_dialog_ui
+         return dialog.ShowModal();
+     }
+ 
++#ifdef SPELLCROSS_SILENT_REPLAY
++    int ReplayDecision(const wxString& title, const wxString& message);
++#endif
++
+     // Styled replacement for the strategic game's standard wxMessageBox calls.
+     // Preserve wxMessageBox's wxYES / wxNO / wxOK result contract so changing
+     // the presentation cannot alter counter-attacks or end-turn decisions.
      inline int ShowThemedMessage(const wxString& message, const wxString& title,
          long style, wxWindow* parent)
      {
 +#ifdef SPELLCROSS_SILENT_REPLAY
-+        if (style & (wxYES_NO | wxCANCEL))
-+            throw std::runtime_error("unexpected strategic decision");
++        if (style & wxCANCEL) throw std::runtime_error("unsupported cancel prompt");
++        if ((style & wxYES_NO) == wxYES_NO) return ReplayDecision(title, message);
 +        return wxOK;
 +#endif
          wxDialog dialog(parent, wxID_ANY, title, wxDefaultPosition,
              wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
          auto* layout = new wxBoxSizer(wxVERTICAL);
 diff --git a/spellcross-remaster-main/source/main.cpp b/spellcross-remaster-main/source/main.cpp
-index 3daaff1069ebb0d7ac2dbb46f0c0dce8bb853387..0696301ee0d7cc286aa8abe1d575b9242e1f6ad3 100644
+index 3daaff1069ebb0d7ac2dbb46f0c0dce8bb853387..780168ef0ad0ba516221470ac8d992ea1f2390a2 100644
 --- a/spellcross-remaster-main/source/main.cpp
 +++ b/spellcross-remaster-main/source/main.cpp
-@@ -27,6 +27,19 @@
+@@ -27,6 +27,21 @@
  // 
  // For compilers that support precompilation, includes "wx/wx.h".
  //#define wxMSVC_VERSION_ABI_COMPAT
++#include "tactical_rng.h"
 +#ifdef SPELLCROSS_SILENT_REPLAY
++#include "strategic_generated_spawn_rules.h"
 +#include "main.h"
 +#include "campaign_company_identity.h"
 +#include "runtime_diagnostics.h"
@@ -1614,7 +1893,7 @@ index 3daaff1069ebb0d7ac2dbb46f0c0dce8bb853387..0696301ee0d7cc286aa8abe1d575b924
  #include <wx/wxprec.h>
  //#include <wx/msw/wx.rc>
  #ifndef WX_PRECOMP
-@@ -421,10 +434,13 @@ static bool OpenStrategicSaveFromPath(MainFrame* main, const std::filesystem::pa
+@@ -421,10 +436,13 @@ static bool OpenStrategicSaveFromPath(MainFrame* main, const std::filesystem::pa
  
  
  static wxString BuildSpellcrossWindowTitle(SpellMap* map);
@@ -1628,7 +1907,7 @@ index 3daaff1069ebb0d7ac2dbb46f0c0dce8bb853387..0696301ee0d7cc286aa8abe1d575b924
      const auto map_name = std::filesystem::path(def_path).filename().string();
      spellcross_diag::Log(spellcross_diag::Level::Info, "MAP",
          "Loading mission=%s deployed_companies=%llu", map_name.c_str(),
-@@ -441,10 +457,13 @@ bool MainFrame::LoadMapFromDefPath(const std::wstring& def_path, const std::vect
+@@ -441,10 +459,13 @@ bool MainFrame::LoadMapFromDefPath(const std::wstring& def_path, const std::vect
      {
          spellcross_diag::Log(spellcross_diag::Level::Error, "MAP",
              "Loading failed mission=%s reason=%s", map_name.c_str(), spell_map->GetLastError().c_str());
@@ -1642,7 +1921,7 @@ index 3daaff1069ebb0d7ac2dbb46f0c0dce8bb853387..0696301ee0d7cc286aa8abe1d575b924
      SetTitle(BuildSpellcrossWindowTitle(spell_map));
      spell_map->SetGamma(spellcross_display::Current().gamma);
  
-@@ -452,6 +471,11 @@ bool MainFrame::LoadMapFromDefPath(const std::wstring& def_path, const std::vect
+@@ -452,6 +473,11 @@ bool MainFrame::LoadMapFromDefPath(const std::wstring& def_path, const std::vect
      OnViewLayer(dummy);
  
      Refresh();
@@ -1654,15 +1933,114 @@ index 3daaff1069ebb0d7ac2dbb46f0c0dce8bb853387..0696301ee0d7cc286aa8abe1d575b924
  
      if (player_units.empty())
          return true;
-@@ -546,6 +570,7 @@ bool MainFrame::LoadMapFromDefPath(const std::wstring& def_path, const std::vect
- }
- 
- 
-+#ifndef SPELLCROSS_SILENT_REPLAY
- bool MainFrame::LoadGeneratedStrategicBattleFromDtaPath(const std::wstring& dta_path,
+@@ -550,7 +576,13 @@ bool MainFrame::LoadGeneratedStrategicBattleFromDtaPath(const std::wstring& dta_
      const std::vector<LevelData::PlayerUnitAdd>& player_units,
      const std::vector<int>& enemy_unit_ids, int enemy_level_min, int enemy_level_max)
-@@ -2528,6 +2553,7 @@ void MainFrame::OnSelectUnitView(wxCommandEvent& event)
+ {
++#ifndef SPELLCROSS_SILENT_REPLAY
+     CloseTacticalUnitInfo();
++#else
++    if (!spell_data || !spell_data->units || player_units.empty() || enemy_unit_ids.empty()) return false;
++    for (const auto& entry : player_units)
++        if (entry.count != 1 || !spell_data->units->GetUnit(entry.unit_id)) return false;
++#endif
+     if (!spell_map || !spell_data || dta_path.empty())
+         return false;
+ 
+@@ -566,14 +598,17 @@ bool MainFrame::LoadGeneratedStrategicBattleFromDtaPath(const std::wstring& dta_
+     std::wstring path = dta_path;
+     if (spell_map->Load(path, spell_data))
+     {
++#ifndef SPELLCROSS_SILENT_REPLAY
+         wxMessageBox(string_format("Loading Spellcross map DTA file failed with error:\n%s",
+             spell_map->GetLastError().c_str()), "Launch", wxOK | wxICON_ERROR, this);
++#endif
+         return false;
+     }
+ 
+     if (spell_map->x_size <= 0 || spell_map->y_size <= 0)
+         return false;
+ 
++#ifndef SPELLCROSS_SILENT_REPLAY
+     SetTitle(BuildSpellcrossWindowTitle(spell_map));
+     spell_map->SetGamma(spellcross_display::Current().gamma);
+ 
+@@ -581,6 +616,7 @@ bool MainFrame::LoadGeneratedStrategicBattleFromDtaPath(const std::wstring& dta_
+     OnViewLayer(dummy);
+ 
+     Refresh();
++#endif
+ 
+     // DOS random/counter-attack battles use the deployment crosses authored
+     // in the battlefield DTA's L6 (Alliance counter-attack positions).
+@@ -589,9 +625,11 @@ bool MainFrame::LoadGeneratedStrategicBattleFromDtaPath(const std::wstring& dta_
+     // FinishDeployment(), while scattered crosses alter the original layout.
+     if (spell_map->counter_attack_post_player.empty())
+     {
++#ifndef SPELLCROSS_SILENT_REPLAY
+         wxMessageBox("This battlefield has no authored Alliance counter-attack "
+                      "deployment positions (DTA layer L6).",
+                      "Launch", wxOK | wxICON_ERROR, this);
++#endif
+         return false;
+     }
+     spell_map->start = spell_map->counter_attack_post_player;
+@@ -681,9 +719,11 @@ bool MainFrame::LoadGeneratedStrategicBattleFromDtaPath(const std::wstring& dta_
+ 
+     if (enemySeeds.empty())
+     {
++#ifndef SPELLCROSS_SILENT_REPLAY
+         wxMessageBox("This DTA battlefield has neither usable authored Other Side "
+                      "posts (L5) nor a legal fallback deployment area.",
+                      "Launch", wxOK | wxICON_ERROR, this);
++#endif
+         return false;
+     }
+ 
+@@ -708,7 +748,7 @@ bool MainFrame::LoadGeneratedStrategicBattleFromDtaPath(const std::wstring& dta_
+     enemy_level_min = std::clamp(enemy_level_min, 1, 12);
+     enemy_level_max = std::clamp(enemy_level_max, enemy_level_min, 12);
+     const int baseEnemyLevel = std::max(enemy_level_min,
+-        enemy_level_min + std::rand() % (enemy_level_max - enemy_level_min + 1) - 1);
++        enemy_level_min + spellcross_tactical::rng::LegacyDraw() % (enemy_level_max - enemy_level_min + 1) - 1);
+     for (int unitId : enemy_unit_ids)
+     {
+         SpellUnitRec* unitRec = spell_data->units ? spell_data->units->GetUnit(unitId) : nullptr;
+@@ -722,7 +762,7 @@ bool MainFrame::LoadGeneratedStrategicBattleFromDtaPath(const std::wstring& dta_
+         unit->behave = MapUnitType::NormalUnit;
+         unit->is_enemy = 1;
+         unit->is_active = 1;
+-        unit->InitExperience(std::min(enemy_level_max, baseEnemyLevel + std::rand() % 3));
++        unit->InitExperience(std::min(enemy_level_max, baseEnemyLevel + spellcross_tactical::rng::LegacyDraw() % 3));
+         unit->man = std::max(1, unitRec->cnt);
+         unit->wounded = 0;
+         unit->morale = 100.0;
+@@ -739,12 +779,16 @@ bool MainFrame::LoadGeneratedStrategicBattleFromDtaPath(const std::wstring& dta_
+         ++enemySeedIndex;
+     }
+ 
++#ifdef SPELLCROSS_SILENT_REPLAY
++    if (enemySeedIndex != enemy_unit_ids.size()) return false;
++#else
+     if (enemySeedIndex == 0)
+     {
+         wxMessageBox("No valid Other Side units could be created for this generated battle.",
+             "Launch", wxOK | wxICON_ERROR, this);
+         return false;
+     }
++#endif
+ 
+     // Deploy the selected permanent Alliance companies exactly the same way as
+     // normal DEF missions, including strategic UID / formation / upgrade data.
+@@ -825,6 +869,7 @@ bool MainFrame::LoadGeneratedStrategicBattleFromDtaPath(const std::wstring& dta_
+     return first_deployed_player_unit != nullptr;
+ }
+ 
++#ifndef SPELLCROSS_SILENT_REPLAY
+ // File > Load custom map: treat a user-provided DEF as a standalone tactical
+ // mission (not a strategic LEVEL_XX.DEF). The normal mission loader resolves
+ // its referenced DTA, scripts, event units and sidecar resources.
+@@ -2528,6 +2573,7 @@ void MainFrame::OnSelectUnitView(wxCommandEvent& event)
      }
  }
  
@@ -1670,7 +2048,7 @@ index 3daaff1069ebb0d7ac2dbb46f0c0dce8bb853387..0696301ee0d7cc286aa8abe1d575b924
  void MainFrame::OnTacticalRetreat()
  {
      if (!spell_map || !spell_map->IsLoaded() || !spell_map->isGameMode())
-@@ -2535,9 +2561,11 @@ void MainFrame::OnTacticalRetreat()
+@@ -2535,9 +2581,11 @@ void MainFrame::OnTacticalRetreat()
  
      if (spell_map->start.empty())
      {
@@ -1682,7 +2060,7 @@ index 3daaff1069ebb0d7ac2dbb46f0c0dce8bb853387..0696301ee0d7cc286aa8abe1d575b924
          return;
      }
  
-@@ -2565,6 +2593,7 @@ void MainFrame::OnTacticalRetreat()
+@@ -2565,6 +2613,7 @@ void MainFrame::OnTacticalRetreat()
          lossNames[name]++;
      }
  
@@ -1690,7 +2068,7 @@ index 3daaff1069ebb0d7ac2dbb46f0c0dce8bb853387..0696301ee0d7cc286aa8abe1d575b924
      wxString message =
          "Do you really want to retreat?\n\n"
          "Only units standing on the starting cross squares will survive.";
-@@ -2590,6 +2619,7 @@ void MainFrame::OnTacticalRetreat()
+@@ -2590,6 +2639,7 @@ void MainFrame::OnTacticalRetreat()
      if (confirm.ShowModal() != wxID_YES)
          return;
  
@@ -1698,7 +2076,7 @@ index 3daaff1069ebb0d7ac2dbb46f0c0dce8bb853387..0696301ee0d7cc286aa8abe1d575b924
      // Keep retreat casualties in the tactical unit list as dead units until
      // strategic result collection runs.  That preserves normal loss statistics
      // and lets the existing strategic UID synchronisation remove exactly the
-@@ -2615,6 +2645,7 @@ void MainFrame::OnTacticalRetreat()
+@@ -2615,6 +2665,7 @@ void MainFrame::OnTacticalRetreat()
  }
  
  
@@ -1706,7 +2084,7 @@ index 3daaff1069ebb0d7ac2dbb46f0c0dce8bb853387..0696301ee0d7cc286aa8abe1d575b924
  // on change of map layer view
  void MainFrame::OnViewLayer(wxCommandEvent&)
  {
-@@ -2933,3 +2964,4 @@ bool MainFrame::CheckMessageState()
+@@ -2933,3 +2984,4 @@ bool MainFrame::CheckMessageState()
  // tool page selected
  
  // fill toolset ribbon
