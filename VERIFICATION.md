@@ -51,6 +51,10 @@ The conquest check also replays the winning orders in two more fresh processes. 
 
 This checks the patched controllers across platforms. The additional resume, hierarchy, equipment, surrender and chapter checks have native coverage only. Windows desktop play and independent DOS gameplay approval remain unverified.
 
+### Campaign spectator
+
+`verification.campaign --conquest --render` checks 21 orders across two resumed sessions, including an ordinary attack and a generated defence. Compare two watched runs to an unwatched one for every reply, strategic save, contact record and tactical trace. Compare decoded RGB between the watched runs. Check toolbar selection, roster changes, research and resource views, both hierarchy pages, recruitment quality, tactical selection and the change in ownership after a failed defence. A modal decision must retain the previous complete frame. These are native pixel regressions; strategic Windows pixel parity is unverified.
+
 ### Chapter progression
 
 [Chapter component checks](WORKSPACE.md#chapter-transfer-diagnostics) exercise all eight transfers from chapter 2 through 10. Verify the starting sectors, research and resource allocation, permanent roster and formations, replacement of temporary companies, Czech names, scripted events and chapter 5’s immediate attack. Reload every destination in a new process and compare the engine state and native slot metadata, including random streams and identity counters. Launch and retreat from `M03_02A` on a restored fixture and verify the next turn.

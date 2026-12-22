@@ -184,6 +184,20 @@ class MissionChecks(unittest.TestCase):
 
 
 class ViewerTests(unittest.TestCase):
+    def test_strategy_replaces_tactical_details_and_clears_on_return(self):
+        with tempfile.TemporaryDirectory() as tmp, Viewer(Path(tmp)) as live:
+            live.update(opening())
+            live.announce('company 1')
+            live.update(dict(phase='strategy', chapter=2, turn=5, money=40, income=10, allocation=0,
+                             companies=[dict(selected=True, uid=99), dict(selected=False)],
+                             territories=[dict(owned=True), dict(owned=False)],
+                             messages=['previous', 'latest'], lastBattle='victory', private='secret'))
+            self.assertEqual(live.info, dict(phase='live', order='company 1', chapter=2, turn=5,
+                                             money=40, income=10, allocation=0, selected=1, owned=1,
+                                             message='latest', lastBattle='victory'))
+            live.update(opening())
+            self.assertEqual(set(live.info), {'phase', 'order', 'mission', 'objective', 'turn', 'known'})
+
     def test_only_public_frame_and_explicit_start(self):
         with tempfile.TemporaryDirectory() as tmp, Viewer(Path(tmp)) as live:
             def request(path, method='GET', **headers):

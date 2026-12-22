@@ -250,9 +250,12 @@ From the project root, with the native replay build and Czech opening fixture ab
 ```sh
 python3 -B -m mission.play             # open the printed loopback URL and click Start mission
 python3 -B -m mission.play --headless  # separate fast attempt, no server or frames
+python3 -B -m mission.play --campaign  # opening, strategy and first conquest attempt
 ```
 
-The viewer waits up to one hour for Start. Closing the tab does not stop the game. It serves the final frame for ten minutes; Ctrl-C in the launching terminal stops it early. The browser receives the latest 1090×652 frame and a short public status, with no arbitrary commands or file browsing. `--spectate` uses the `--player` protocol, sampling the native renderer every fourth tick and at decision points. It follows a friendly unit and atomically replaces `scratch/live.png`.
+The viewer waits up to one hour for Start. Closing the tab does not stop the game. It serves the final frame for ten minutes; Ctrl-C in the launching terminal stops it early. The browser receives the latest tactical (1090×652) or strategic (640×480) frame and a short public status, with no arbitrary commands or file browsing. `--spectate` uses the `--player` protocol, sampling the native renderer every fourth tick and at decision points. It follows a friendly unit and atomically replaces `scratch/live.png`.
+
+`--spectate-campaign` and `--spectate-resume` are the watched versions of the campaign engine modes below. Keep the engine’s `locales/{cs,en}.lang` beside the supplied `data/` directory. The spectator follows the latest order to the map, research, resources, shop, hierarchy or units screen. It renders a separate controller from a settled checkpoint and switches back to tactical rendering after deployment. An unresolved prompt or manual placement keeps the previous complete frame. The default campaign pilot uses automatic placement and stops at the result of its first sortie. A final `victory` in this viewer reports the sortie outcome, not completion of all ten chapters.
 
 `mission/play.py` owns the native process. The fixed Czech scout runs in a separate Python process with stdin/stdout pipes, an empty environment and a macOS `sandbox-exec` profile. The profile requires a compatible Python installation and system `dyld-support.sb`; there is no unrestricted fallback. This diagnostic uses a deprecated system tool, separate from the planned app. The scout scores only advertised orders. It prioritizes wounded and nearby enemies, moves infantry ahead of Alexander and budgets AP for reaction fire. It heals when no shot is available and no visible opponent is within six grid-distance units. Both Alexander and escorts favor higher ground and forest cover. Elevation extends sight and ranged reach against lower targets; trees can block sight in either direction. The scout asks escorts to move farther ahead if they block a crossing. Its Czech-specific route uses lanes learned from earlier player-visible attempts, the southern river crossing and the public goal markers. It is not a general campaign policy. `--limit N` caps orders (default 450). Only the engine’s `victory` phase means success.
 
@@ -272,6 +275,7 @@ Use the Czech opening save, native replay build and a completed default terrain 
 opening="$PWD/local/mission-<run>"
 python3 -B -m verification.campaign local/replay-release/tactical_replay "$opening"
 python3 -B -m verification.campaign local/replay-release/tactical_replay "$opening" --conquest
+# Add --render to --conquest for the spectator checks (requires Pillow).
 # Optional persistent integration tests in the configured native build:
 cmake -S native -B local/replay-release -DSPELLCROSS_OPENING_RUN="$opening"
 ctest --test-dir local/replay-release -R 'campaign_cz|conquest_cz' --output-on-failure
@@ -289,7 +293,7 @@ The `shop` and `officers` arrays supply one-based rows for `buy N` and `hire N`.
 
 `post N B` places company N in the first free slot of battalion B. If B has a commander, the engine also moves that officer to N; the required order is `post_host N B`. `withdraw N` removes membership. `appoint C battalion B` assigns hired officer C; higher ranks can use `regiment` or `brigade`. `host C N` chooses a company in that officer’s formation. `unhost C` detaches the officer from the company; `relieve C` removes the appointment. `formation C` adds the ready members to the launch selection. In `formations`, `active` describes the whole roster, `ready` checks the same bonus with companies on cooldown excluded. Zero means no commander or host. In battle, only friendly companies expose `formation` and `equipment` modifiers.
 
-`python3 -B -m mission.play --campaign --headless` runs one sortie (default limit 1,200). After the opening, a fresh sandbox runs `mission/patrol.py`, banks four turns of income, sends all ready companies to the first advertised territory and searches the fog. This is a regression policy for the Czech opening and first conquest, not a general campaign player. The conquest check runs the same two isolated pilots twice and pins their combined order digest. It requires `sandbox-exec` and the Python runtime described above.
+`python3 -B -m mission.play --campaign` runs one sortie (default limit 1,200). Add `--headless` to skip the viewer and pacing delays. After the opening, a fresh sandbox runs `mission/patrol.py`, banks four turns of income, sends all ready companies to the first advertised territory and searches the fog. This is a regression policy for the Czech opening and first conquest, not a general campaign player. The conquest check runs the same two isolated pilots twice and pins their combined order digest. It requires `sandbox-exec` and the Python runtime described above.
 
 #### Chapter transfer diagnostics
 

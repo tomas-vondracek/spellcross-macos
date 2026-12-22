@@ -111,6 +111,7 @@ if(SPELLCROSS_REPLAY)
     find_package(Python3 3.11 REQUIRED COMPONENTS Interpreter)
     set(replay_check "${Python3_EXECUTABLE}" -B -m verification.native "$<TARGET_FILE:tactical_replay>")
     add_test(NAME replay_negative COMMAND ${replay_check} WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/..")
+    option(SPELLCROSS_RENDER_CHECK "Compare offscreen Czech frames (requires Pillow)" OFF)
     set(SPELLCROSS_OPENING_RUN "" CACHE PATH "Verified private M01_01A victory for the strategic checks")
     if(SPELLCROSS_OPENING_RUN)
         add_test(NAME campaign_cz COMMAND "${Python3_EXECUTABLE}" -B -m verification.campaign
@@ -118,6 +119,7 @@ if(SPELLCROSS_REPLAY)
                  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/..")
         add_test(NAME conquest_cz COMMAND "${Python3_EXECUTABLE}" -B -m verification.campaign
                  "$<TARGET_FILE:tactical_replay>" "${SPELLCROSS_OPENING_RUN}" --conquest
+                 "$<$<BOOL:${SPELLCROSS_RENDER_CHECK}>:--render>" COMMAND_EXPAND_LISTS
                  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/..")
         set_tests_properties(campaign_cz conquest_cz PROPERTIES TIMEOUT 300)
     else()
@@ -131,7 +133,6 @@ if(SPELLCROSS_REPLAY)
                  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/..")
         set_tests_properties(replay_cz PROPERTIES TIMEOUT 300)
         set_tests_properties(player_cz PROPERTIES TIMEOUT 500)
-        option(SPELLCROSS_RENDER_CHECK "Compare offscreen Czech frames (requires Pillow)" OFF)
         if(SPELLCROSS_RENDER_CHECK)
             add_test(NAME render_cz COMMAND ${replay_check} "${SPELLCROSS_WINE_RUN}" --render
                      WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/..")

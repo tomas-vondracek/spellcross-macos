@@ -11,7 +11,8 @@
   h1 { margin: 0 auto 0 0; font-size: 19px; font-weight: 600 }
   #phase { color: #a7db85; text-transform: uppercase; letter-spacing: 1.5px; font: bold 13px monospace }
   #order { font: 16px monospace; color: #efcf97 }
-  #map { display: block; width: 100%; aspect-ratio: 1090/652; margin: 14px 0; background: black; outline: 1px solid #384039 }
+  #mapFrame { width: 100%; aspect-ratio: 1090/652; margin: 14px 0; background: black; outline: 1px solid #384039 }
+  #map { display: block; width: 100%; height: 100%; object-fit: contain }
   #objective { margin-right: auto }
   footer, p { color: #a2b0a5 }
   button { font: inherit; background: #b6e297; color: #132010; border: 0; padding: 8px 18px; border-radius: 6px; cursor: pointer }
@@ -21,8 +22,8 @@
 </style>
 <main>
   <header><h1>Spellcross Reloaded</h1><span id="turn"></span><span id="phase">Connecting</span><button hidden id="start">Start mission</button></header>
-  <img id="map" alt="Native tactical map with player fog of war">
-  <footer><span id="objective"></span><span id="order"></span><span id="known"></span></footer>
+  <div id="mapFrame"><img id="map" alt="Native game view with player fog of war"></div>
+  <footer><span id="objective"></span><span id="strategy"></span><span id="order"></span><span id="known"></span></footer>
   <p>Native ARM64 spectator · <a href="https://github.com/luboshorak/spellcross-reloaded" rel="noreferrer">Spellcross Reloaded by Luboš Horák</a>; foundations by Stanislav Mašláň. Copyright (c) 2026 Luboš Horák.</p>
 </main>
 <script>
@@ -48,11 +49,19 @@
         el('map').replaceWith(image);
         frame = s.frame;
       }
+      const strategic = s.chapter !== undefined;
       el('start').hidden = s.phase !== 'ready';
       el('phase').textContent = s.phase;
-      el('turn').textContent = s.turn ? `${s.mission} · Turn ${s.turn}` : '';
-      el('objective').textContent = s.objective || '';
-      el('known').textContent = s.known ? `${s.known} tiles explored` : '';
+      el('turn').textContent = strategic
+        ? `Chapter ${s.chapter} · Turn ${s.turn}`
+        : s.turn ? `${s.mission} · Turn ${s.turn}` : '';
+      el('objective').textContent = strategic ? s.message : (s.objective || '');
+      el('strategy').textContent = strategic
+        ? `Funds ${s.money} · Income ${s.income} · Research ${s.allocation} · Last battle: ${s.lastBattle}`
+        : '';
+      el('known').textContent = strategic
+        ? `Territories owned: ${s.owned} · Companies selected: ${s.selected}`
+        : s.known ? `${s.known} tiles explored` : '';
       el('order').textContent = s.order.replace('end_turn', 'End turn');
       if (['defeat', 'victory', 'action limit'].includes(s.phase)) return;
       if (s.phase !== 'live') delay = 400;

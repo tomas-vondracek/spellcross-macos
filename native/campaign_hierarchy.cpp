@@ -103,6 +103,10 @@ auto CampaignHierarchy::observe(std::ostream& out) -> const std::vector<Choice>&
 
 void CampaignHierarchy::dispatch(int index) {
     const auto& c = choices.at(index);
+    // Show the affected page even after clearing its last occupied slot.
+    for (int page : {1, 2})
+        for (const auto& cell : spellcross_original_ui_detail::OriginalHierarchySlotsForPage(page))
+            if (cell.id == c.slot) frame.m_originalHierarchyPage = page;
     switch (c.kind) {
     case Kind::Post: {
         const auto name = frame.GetUnitDisplayName(frame.m_playerUnits.at(c.row).unit_id);

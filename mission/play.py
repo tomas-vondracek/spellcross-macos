@@ -39,7 +39,9 @@ def player_state(reply, order):
 
 def session(folder, live, limit, commander=None, campaign=False, *, executable=None):
     cz = LOCAL / 'reloaded/game_data/cz'
-    mode = '--campaign' if campaign else '--spectate' if live else '--player'
+    mode = '--spectate' if live else '--player'
+    if campaign:
+        mode = '--spectate-campaign' if live else '--campaign'
     command = [executable or LOCAL / 'replay-release/tactical_replay', mode,
                LOCAL / 'reference/50894730597/czturn001.scsave', cz, cz,
                LOCAL / 'spellcross-reloaded/spellcross-remaster-main/data', 'scratch', '197', '100000', 'original']
@@ -68,6 +70,10 @@ def session(folder, live, limit, commander=None, campaign=False, *, executable=N
                 replies.write(line)
                 replies.flush()
                 state = player_state(json.loads(line), order)
+                if live and state['phase'] in ('player', 'strategy'):
+                    live.update(state)
+                    if step == 0:
+                        live.wait_for_start()
                 if campaign and state['phase'] == 'strategy':
                     print(step, 'strategy', state['turn'], order, 'money', state['money'], flush=True)
                     if in_battle:
@@ -84,10 +90,6 @@ def session(folder, live, limit, commander=None, campaign=False, *, executable=N
                     print(step, state['mission'], 'turn', state['turn'], order, pos, 'known', len(state['tiles']), flush=True)
                 else:
                     break
-                if live:
-                    live.update(state)
-                    if step == 0:
-                        live.wait_for_start()
                 if step == limit:
                     break
                 packet = {'state': state}
@@ -131,8 +133,6 @@ def main():
         args.limit = 1200 if args.campaign else 450
     if not 1 <= args.limit <= maximum:
         parser.error(f'expected a limit from 1 to {maximum}')
-    if args.campaign and not args.headless:
-        parser.error('campaign requires --headless')
     folder = Path(tempfile.mkdtemp(prefix='mission-', dir=LOCAL))
     print('Session:', folder, flush=True)
     with ExitStack() as stack:

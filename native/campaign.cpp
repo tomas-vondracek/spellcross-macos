@@ -7,6 +7,7 @@
 #include "main.h"
 #include "strategic_unit_timer_rules.h"
 #include "game_dialogs.h"
+#include "spell_ui_locale.h"
 #include "forms/form_level.h"
 #include "forms/strategic/level_internal.h"
 #include <algorithm>
@@ -573,8 +574,62 @@ public:
         throw std::runtime_error("unexpected campaign ending");
     }
 
-    void run() {
+    void render(const fs::path& checkpoint, const Order& last) {
+        // The original UI can normalize companies, change the selected row
+        // and rebuild hierarchy caches. Give it its own windowless controller.
+        const auto streams = spellcross_tactical::rng::CaptureStreams();
+        const auto& source = current->frame;
+        Chapter display(*source.m_spellData, source.m_level);
+        auto& view = display.frame;
+        loadTables(view);
+        if (!view.LoadStrategicStateFromPath(checkpoint)) throw std::runtime_error("invalid spectator checkpoint");
+        view.ApplyTerritoryVisibility();
+        view.m_selectedUnitsForMission = source.m_selectedUnitsForMission;
+        view.m_selectedCommandersForMission = source.m_selectedCommandersForMission;
+        using Screen = Frame::OriginalStrategicScreen;
+        switch (last.kind) {
+        case Kind::Allocate: view.m_originalStrategicScreen = Screen::Resources; break;
+        case Kind::Research:
+            view.m_originalStrategicScreen = Screen::Research;
+            view.m_researchBrowseIndex = view.m_researchActiveIndex;
+            break;
+        case Kind::Hierarchy:
+            view.m_originalStrategicScreen = last.label.starts_with("formation ") ? Screen::Map : Screen::Hierarchy;
+            view.m_originalHierarchyPage = source.m_originalHierarchyPage;
+            break;
+        case Kind::Buy:
+        case Kind::Hire: view.m_originalStrategicScreen = Screen::Buy; break;
+        case Kind::Recruit:
+        case Kind::Rearm:
+        case Kind::Upgrade:
+        case Kind::Cancel:
+        case Kind::Disband:
+            view.m_originalStrategicScreen = Screen::Units;
+            view.m_unitsSelectedUnit = last.value;
+            view.m_unitsCurrentTab = source.m_unitsCurrentTab;
+            view.m_unitsSelectedUpgrade = source.m_unitsSelectedUpgrade;
+            view.m_unitsSelectedRearmUnitId = source.m_unitsSelectedRearmUnitId;
+            break;
+        default: view.m_originalStrategicScreen = Screen::Map; break;
+        }
+        // GUI labels follow the retail edition. Keep that setting local to
+        // rendering: spectator presence must not translate protocol messages.
+        struct ScopedLocale {
+            spellcross_ui_locale::Catalog previous = std::move(spellcross_ui_locale::State());
+            ~ScopedLocale() { spellcross_ui_locale::State() = std::move(previous); }
+        } locale;
+        spellcross_ui_locale::State() = {};
+        spellcross_ui_locale::SetLanguageFromEdition(spellcross_level_detail::strategic_english(source.m_spellData));
+        wxImage image;
+        view.RefreshOriginalStrategicView(&image);
+        if (streams != spellcross_tactical::rng::CaptureStreams())
+            throw std::runtime_error("spectator changed strategic randomness");
+        PublishStrategicFrame(image);
+    }
+
+    void run(bool spectate) {
         auto state = observe();
+        Order last{"", Kind::EndTurn};
         bool ok = true;
         unsigned decision = 0;
         for (;;) {
@@ -583,6 +638,7 @@ public:
             const auto checkpoint = fs::path("strategy") / (std::to_string(decision) + ".json");
             if (!current->frame.SaveStrategicGameToPath(checkpoint, false))
                 throw std::runtime_error("cannot write strategic checkpoint");
+            if (spectate) render(checkpoint, last);
             // A fresh campaign owes a reply to the winning tactical order.
             // A resumed session waits for its first command (usually observe).
             if (decision != 0 || !slot.progress.resume) replyToPlayer(state, ok);
@@ -594,6 +650,7 @@ public:
             const auto it = std::find_if(actions.begin(), actions.end(),
                 [&](const Order& order) { return order.label == line; });
             if (it == actions.end()) continue;
+            if (it->kind != Kind::Save) last = *it;
             if (!dispatch(*it, checkpoint)) return;
             if (current->frame.m_campaignCompleted) {
                 replyToPlayer(R"({"phase":"victory","actions":[]})", true);
@@ -618,7 +675,7 @@ void CheckChapterTransfers(SpellMap& map, const ReplayAdvance& advance, Campaign
     }
 }
 
-void PlayCampaign(SpellMap& map, const ReplayAdvance& advance, CampaignSave& slot) {
+void PlayCampaign(SpellMap& map, const ReplayAdvance& advance, CampaignSave& slot, bool spectate) {
     if (!slot.progress.resume) {
         if (!PlayBattle(map, advance, true)) return;
         SpellMap::MissionEndRequest end;
@@ -629,7 +686,7 @@ void PlayCampaign(SpellMap& map, const ReplayAdvance& advance, CampaignSave& slo
         }
     }
     try {
-        CampaignSession(map, advance, slot).run();
+        CampaignSession(map, advance, slot).run(spectate);
     } catch (const DecisionEof&) {
         // No answer: close the disposable session without choosing a side.
     }

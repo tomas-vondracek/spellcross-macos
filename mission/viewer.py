@@ -69,8 +69,20 @@ class Viewer:
         self.server.server_close()
 
     def update(self, state):
-        self.info = dict(self.info, turn=state['turn'], objective=state['objectives']['next'],
-                         known=len(state['tiles']), mission=state['mission'])
+        # Replace the previous screen's fields, retaining only playback status.
+        info = {key: self.info[key] for key in ('phase', 'order')}
+        if state.get('phase') == 'strategy':
+            messages = state['messages']
+            info.update(
+                chapter=state['chapter'], turn=state['turn'], money=state['money'],
+                income=state['income'], allocation=state['allocation'],
+                selected=sum(company['selected'] for company in state['companies']),
+                owned=sum(territory['owned'] for territory in state['territories']),
+                lastBattle=state['lastBattle'], message=messages[-1] if messages else '')
+        else:
+            info.update(turn=state['turn'], objective=state['objectives']['next'],
+                        known=len(state['tiles']), mission=state['mission'])
+        self.info = info
 
     def wait_for_start(self):
         if not self.frame.is_file():

@@ -276,7 +276,11 @@ bool PlayBattle(SpellMap& map, const ReplayAdvance& advance, bool campaign,
                 [&](const Order& order) { return order.text == line; });
             ok = it != state.actions.end() && dispatch(map, *it, advance, retreat);
             if (ok && campaign && map.m_mission_end_req.pending) return true;
-            if (ok) state = observe(map, bool(retreat), it->kind == Kind::Attack);
+            if (ok) {
+                const auto kind = it->kind;
+                state = observe(map, bool(retreat), kind == Kind::Attack);
+                if (kind == Kind::Select) advance(ReplayAction::Refresh);
+            }
         }
         if (retreat) recordContacts(map);
         replyToPlayer(state.json, ok);

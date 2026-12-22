@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from . import army, chapters, conquest, equipment, hierarchy, mission, reference as ref, resume
+from . import army, campaign_frames, chapters, conquest, equipment, hierarchy, mission, reference as ref, resume
 from .player import check_contacts, check_view
 from .trace import require, snapshots as tactical_snapshots
 
@@ -302,7 +302,7 @@ def verify_army(exe, args, folder, victory, saves, original):
     return evidence(folder, all_saves)
 
 
-def verify(exe, opening, out, record, *, patrol=False):
+def verify(exe, opening, out, record, *, patrol=False, render=False):
     require(subprocess.check_output(['lipo', '-archs', exe], text=True, timeout=10).strip() == 'arm64',
             'expected native ARM64 executable')
     args, hashes = inputs(opening)
@@ -343,6 +343,9 @@ def verify(exe, opening, out, record, *, patrol=False):
         record.update(depletion='PASS', surrender='PASS', hierarchy='PASS')
         record['chapterSlotHashes'] = chapters.verify(exe, args, out, snapshots, canonical, check_strategy)
         record.update(chapterTransfers='PASS', campaignCompletion='NOT RUN')
+        if render:
+            record['campaignPixels'] = campaign_frames.verify(exe, args, out, snapshots)
+            record.update(campaignFrames='PASS')
     else:
         equipment.verify(exe, args, out, snapshots, check_strategy)
         record.update(equipment='PASS')
@@ -359,14 +362,17 @@ def main():
     parser.add_argument('executable', type=Path)
     parser.add_argument('opening', type=Path)
     parser.add_argument('--conquest', action='store_true', help='run both sandboxed pilots through a victory')
+    parser.add_argument('--render', action='store_true', help='check campaign spectator with --conquest (Pillow)')
     args = parser.parse_args()
+    if args.render and not args.conquest:
+        parser.error('--render requires --conquest')
     out = Path(tempfile.mkdtemp(prefix='campaign-', dir=ref.ROOT / 'local'))
     print(out, flush=True)
     record = dict(status='FAIL', windowsEquivalence='NOT RUN', gameplayApproval='NOT RUN')
     try:
-        verify(args.executable.resolve(), args.opening.resolve(), out, record, patrol=args.conquest)
+        verify(args.executable.resolve(), args.opening.resolve(), out, record, patrol=args.conquest, render=args.render)
         record['status'] = 'PASS'
-    except FileNotFoundError as e:
+    except (FileNotFoundError, ImportError) as e:
         record.update(status='BLOCKED', error=str(e))
     except (OSError, RuntimeError, ValueError, KeyError, TypeError, IndexError, StopIteration, subprocess.SubprocessError) as e:
         record['error'] = str(e)

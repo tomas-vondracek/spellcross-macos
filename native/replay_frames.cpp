@@ -14,17 +14,26 @@ namespace {
 // Canvas inside the pinned Wine window, excluding the menu and status bar.
 constexpr int width = 1090, height = 652;
 
-void writePng(const std::string& path, const std::vector<uint8_t>& bgr, bool fast = false) {
+void writePng(const std::string& path, const std::vector<uint8_t>& pixels, bool fast = false,
+              int w = width, int h = height, unsigned format = PNG_FORMAT_BGR) {
     png_image image{};
     image.version = PNG_IMAGE_VERSION;
-    image.width = width;
-    image.height = height;
-    image.format = PNG_FORMAT_BGR;
+    image.width = w;
+    image.height = h;
+    image.format = format;
     if (fast) image.flags |= PNG_IMAGE_FLAG_FAST;
-    if (bgr.size() != width * height * 3 ||
-        !png_image_write_to_file(&image, path.c_str(), 0, bgr.data(), 0, nullptr))
+    if (pixels.size() != size_t(w) * h * 3 ||
+        !png_image_write_to_file(&image, path.c_str(), 0, pixels.data(), 0, nullptr))
         throw std::runtime_error("cannot write " + path + ": " + image.message);
 }
+}
+
+void PublishStrategicFrame(const wxImage& image) {
+    if (!image.IsOk() || image.GetWidth() != 640 || image.GetHeight() != 480 || !image.GetData())
+        throw std::runtime_error("invalid strategic spectator image");
+    const auto* rgb = image.GetData();
+    writePng("live.tmp", {rgb, rgb + 640 * 480 * 3}, true, 640, 480, PNG_FORMAT_RGB);
+    std::filesystem::rename("live.tmp", "live.png");
 }
 
 // The AI temporarily becomes the engine selection. Keep the camera on a
