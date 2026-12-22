@@ -159,7 +159,7 @@ ctest --test-dir local/build-archives -V
 
 ### Native tactical replay
 
-Start with the patched checkout above. Use CMake 3.27+, Python 3.11+, AppleClang and ARM64 wxWidgets 3.2 (`brew install wxwidgets@3.2` if needed). The build uses the `core` and `base` libraries, without starting a GUI. Set `WX` to your own `wx-config` if necessary. This workspace has a private copy at `$PWD/local/wx/bin/wx-config-3.2`.
+Start with the patched checkout above. Use CMake 3.27+, Python 3.11+, AppleClang, libpng 1.6 and ARM64 wxWidgets 3.2 (`brew install libpng wxwidgets@3.2` if needed). The build uses the `core` and `base` libraries, without starting a GUI. Set `WX` to your own `wx-config` if necessary. This workspace has a private copy at `$PWD/local/wx/bin/wx-config-3.2`.
 
 ```sh
 WX="$(brew --prefix wxwidgets@3.2)/bin/wx-config-3.2"
@@ -185,6 +185,25 @@ The native comparison needs no running Docker or Wine. It reuses the Wine input 
 The first matched scenario is Czech `M01_01A`, seed 197, original reaction mode: 473 ticks, four reactions, Alexander's AP restored to 71, damage remainder 120 and player control restored. The native runner resolves the Windows save's map basename inside its own `temp/COMMON`, reads packed DTA fields without alignment assumptions, and uses the MSVC legacy random sequence separately from the seeded reaction generator. The trace writer emits the same CRLF bytes as Windows. No filtering of ticks or values is applied.
 
 CMake selects production engine and tactical sources from `spellcross_map_editor.vcxproj`, excluding the application entry point, forms, application controllers and strategic renderer. The executable is a silent command-line diagnostic for trusted local fixtures. It does not initialize the game window, play audio, write personal saves or verify the full campaign.
+
+### Native map rendering
+
+Use the same native binary and private `WINE_RUN` as above. The optional image checks require Pillow in the selected Python environment. No display server, Wine or desktop access is needed for the native run.
+
+```sh
+python3 -B -m verification.native local/replay-release/tactical_replay "$WINE_RUN" --render
+# Or add render_cz to the configured replay suite:
+cmake -S native -B local/replay-release -DSPELLCROSS_RENDER_CHECK=ON \
+  -DPython3_EXECUTABLE="$(python3 -c 'import sys; print(sys.executable)')" \
+  -DSPELLCROSS_WINE_RUN="$WINE_RUN"
+ctest --test-dir local/replay-release -R render_cz --output-on-failure
+```
+
+Open `a/before.png` beside the resulting private manifest for the centered map. `--render-replay` calls `SpellMap::Render` before end turn and after control returns. The legacy software renderer writes packed BGR, then composites idle HUD buttons with the GUI’s separate bitmap palette and scaling. It keeps fog enabled, rejects reveal mode and requires a complete visibility buffer. `frames.tsv` records camera position, zoom, device coordinates and the tile returned by the engine. All five views pick Alexander at `(5,39)`.
+
+- `pan.png` reproduces the pinned Wine opening camera `(400,1100)`. Compare the SHA-256 of all decoded RGB pixels against the Windows/Wine reference in `verification/frames.py`. The reference is `turn1.png` from the virtual 1280×800 desktop, cropped to `(95,95,1185,747)` with exclusive right/bottom edges: 1090×652, 125% smooth display scaling, 100% tactical zoom, gamma 1.3. Only window chrome is excluded. No resize or tolerance.
+- `before.png`, `zoom.png` (150%), `no-shadows.png` and `after.png` (tick 473) are native repeatability checks. Suppressing original shadows must change the battlefield and leave the bottom HUD strip unchanged. These views have no independent Windows pixel expectation.
+- Both processes must still match the full Wine trace and cache. The manifest separates frame repeatability, opening canvas agreement and gameplay approval. A failing renderer or tile pick fails the run even if an image was produced.
 
 ## Alternatives considered
 

@@ -23,6 +23,8 @@ The agent gets objectives, friendly units, known terrain, visible enemies and ac
 
 Matching runs on one build show repeatability; matching runs across platforms show agreement. For the unpatched Czech opening turn, both native traces matched both Wine traces, including ticks and damage. The first implementation diverged at tick 43 when using macOS `rand()`. The diagnostic now reproduces the Windows CRT sequence and emits format-1 CRLF directly. The verifier compares raw bytes and separately checks the exported caches. Gameplay approval still requires independent expectations.
 
+[Offscreen rendering](WORKSPACE.md#native-map-rendering) checks one exact Windows/Wine canvas and compares five native views across fresh processes. Rendering must preserve the tactical trace. Pixel agreement covers presentation only; actual Mac window input and live spectating remain unverified.
+
 ## First checks
 
 1. **End a turn.** From an idle Czech save, verify the round advances and control returns to the player. A timeout fails. Check remaining randomness, clocks and worker ordering before claiming determinism.

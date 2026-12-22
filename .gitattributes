@@ -1,0 +1,2 @@
+# Preserve upstream line endings and whitespace in unified diff context.
+native/reloaded-macos.patch -text -whitespace

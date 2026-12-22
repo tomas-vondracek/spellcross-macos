@@ -10,7 +10,7 @@ import subprocess
 import tarfile
 import tempfile
 
-from . import reference as ref
+from . import frames, reference as ref
 from .trace import check_turn, require
 
 SOURCE = 'e97755288d40e976cbfd3beb3eef41ae4a576e25'
@@ -60,14 +60,17 @@ def negative(exe, root):
                 'pre-existing scratch directory reused')
 
 
-def compare_native(exe, fixture, wine, out, record):
+def compare_native(exe, fixture, wine, out, record, render=False):
     require(fixture.resolve().is_relative_to(ref.PRIVATE.resolve()), 'expected private fixture directory')
     with tempfile.TemporaryFile(dir=out) as bundle:
         inputs = ref.stage(fixture, bundle)
         expected, cache, fingerprint = wine_reports(wine, inputs)
+        command = ref.COMMAND[2:]
+        if render:
+            command[0] = '--render-replay'
         record.update(inputsSHA256=fingerprint, source=SOURCE, wine=str(wine),
                       wineManifestSHA256=ref.digest(wine / 'manifest.json'), wineTraceSHA256=ref.digest(expected),
-                      command=ref.COMMAND[2:], timeoutSeconds=ref.TIMEOUT)
+                      command=command, timeoutSeconds=ref.TIMEOUT)
         record.update(repeatability='FAIL', equivalence='FAIL')
         for label in ('a', 'b'):
             folder = out / label
@@ -85,9 +88,11 @@ def compare_native(exe, fixture, wine, out, record):
                             target.parent.mkdir(parents=True, exist_ok=True)
                             with archive.extractfile(entry) as src, target.open('xb') as dst:
                                 shutil.copyfileobj(src, dst)
-                rc = run(exe, cwd, folder, ref.COMMAND[2:])
+                rc = run(exe, cwd, folder, command)
                 record['runs'][label] = result = {'exit': rc}
                 require(rc == 0, f'native replay {label} exited {rc}')
+                if render:
+                    frames.collect(cwd / 'scratch', folder)
                 report = folder / 'replay.txt'
                 result['sha256'] = ref.digest(report)
                 root = cwd / 'scratch/temp'
@@ -104,6 +109,8 @@ def compare_native(exe, fixture, wine, out, record):
         record['outcome'] = check_turn(first.read_text().splitlines(), ref.SEED, ref.MODE, ref.TICKS)
         require(ref.digest(exe) == record['executableSHA256'], 'native binary changed during replay')
         record['equivalence'] = 'PASS'
+        if render:
+            frames.verify(out, record)
 
 
 def main():
@@ -111,7 +118,10 @@ def main():
     parser.add_argument('executable', type=Path)
     parser.add_argument('wine_run', type=Path, nargs='?', help='private Wine run; omit for negative checks only')
     parser.add_argument('--fixture', type=Path, default=ref.PRIVATE / '50894730597')
+    parser.add_argument('--render', action='store_true', help='also verify the Czech opening canvas and tile picks')
     args = parser.parse_args()
+    if args.render and not args.wine_run:
+        parser.error('--render requires a Wine capture directory')
     exe = args.executable.resolve()
     root = ref.PRIVATE / 'runs'
     root.mkdir(parents=True, exist_ok=True)
@@ -130,7 +140,7 @@ def main():
         record['negative'] = 'FAIL'
         negative(exe, root)
         record['negative'] = 'PASS'
-        compare_native(exe, args.fixture, args.wine_run, out, record)
+        compare_native(exe, args.fixture, args.wine_run, out, record, args.render)
     except (ref.Blocked, FileNotFoundError) as error:
         status = 2
         record.update(status='BLOCKED', error=str(error))
@@ -142,7 +152,10 @@ def main():
     finally:
         record['evidenceSHA256'] = {str(f.relative_to(out)): ref.digest(f) for f in out.rglob('*') if f.is_file()}
         (out / 'manifest.json').write_text(json.dumps(record, indent=2) + '\n')
-    print(f"{record['status']}: {record.get('error', 'two native traces and caches match Wine')}; {out / 'manifest.json'}")
+    success = 'two native traces and caches match Wine'
+    if args.render:
+        success += '; five views repeat and the opening canvas matches Wine'
+    print(f"{record['status']}: {record.get('error', success)}; {out / 'manifest.json'}")
     return status
 
 

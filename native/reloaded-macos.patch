@@ -1,10 +1,12 @@
 diff --git a/docs/legal/CHANGES.md b/docs/legal/CHANGES.md
-index 8df9e48c906868ab4a02cf1e735c29a0e90c603e..8e9c3ee8b2ca575eb8aa128fb521a8abc113ebe1 100644
+index 8df9e48c906868ab4a02cf1e735c29a0e90c603e..fdebb89a619465051b0541b6e5431430f0aaf519 100644
 --- a/docs/legal/CHANGES.md
 +++ b/docs/legal/CHANGES.md
-@@ -1,5 +1,9 @@
+@@ -1,5 +1,11 @@
  # Changes to Covered Code
  
++- 2026-12-22: Independent macOS rendering diagnostic derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Add optional replay frame callbacks, packed offscreen output from the tactical renderer, separately scaled idle HUD buttons, visibility guards and alignment-safe tile picking. No change to save data or game rules.
++
 +- 2026-12-22: Independent macOS replay port derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Adapt paths, errors and packed tactical map reads for ARM64, resolve Windows save references in a fresh cache, select silent output, separate legacy CRT draws from reaction initiative, and write portable format-1 trace bytes. No change to the save schema. The cxxmidi output adapter retains MIT terms.
 +
 +- 2026-12-21: Independent macOS archive port derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Adapt binary paths and UTF conversion, validate FS/FSU reads and cache paths, preserve lazy member sources, fix LZW bounds and overlap, and decode sprites without wxWidgets or shared worker bounds. Adjust MIT cxxmidi header and file paths separately. Existing attribution and license terms retained.
@@ -1004,6 +1006,37 @@ index 09bc5c6da04e8b5b68a8c58c8c038b04bcd67b5e..f061db57e5707b1799557623c606ccdb
  	auto pos = sound->GetPosition();
  
  	// relative sound position normalized to +-1.0
+diff --git a/spellcross-remaster-main/source/map.h b/spellcross-remaster-main/source/map.h
+index 69760cfd28ec5e7d1486ac0a82d76919d6c34cf4..3d290d1ae65b89955d24955a59b376d2bdcf1c23 100644
+--- a/spellcross-remaster-main/source/map.h
++++ b/spellcross-remaster-main/source/map.h
+@@ -261,6 +261,8 @@ class SpellMap
+ {
+     friend struct SpellMapRestorationTestAccess;
+     friend struct TacticalReplayAccess;
++    int RenderSurface(wxBitmap* bitmap, std::vector<uint8_t>* bgr, int width, int height,
++        TScroll* scroll, SpellTool* tool, std::function<void()> hud_buttons_cb, int zoom, int scale);
+     // Diagnostic-only state, never serialized and disabled in normal play.
+     bool m_headless_replay = false;
+     unsigned m_replay_reaction_started = 0;
+@@ -617,6 +619,8 @@ public:
+ 		
+ 		// current HUD buttons list
+ 		vector<SpellBtnHUD*> hud_buttons;
++		struct ReplayButton { int x, y; wxImage image; };
++		std::vector<ReplayButton> replay_buttons;
+ 		int hud_enabled;
+ 
+ 
+@@ -1139,6 +1143,8 @@ public:
+ 		int isRenderSurfModified();
+ 		int CommitRenderSurfModified();		
+ 		int Render(wxBitmap &bmp, TScroll* scroll=NULL,SpellTool* tool=NULL,std::function<void(void)> hud_buttons_cb=NULL,int zoom_percent=100,int display_scale_percent=100);
++		// Packed, top-down BGR for a silent tactical replay. No window or display required.
++		int Render(std::vector<uint8_t>& bgr, int width, int height, int zoom_percent, int display_scale_percent);
+ 		int GetRender(uint8_t* buf, int x_size, int y_size, int x_pos, int y_pos);
+ 		void SetDefaultRenderFilter(uint8_t* filter);
+ 		void SetRenderFilter(uint8_t* filter);
 diff --git a/spellcross-remaster-main/source/other.cpp b/spellcross-remaster-main/source/other.cpp
 index c09c157c25847128dc75f577945a6fd77a045904..8d4ac2d89696edc37d78172caaf77f5e1f8d4d9e 100644
 --- a/spellcross-remaster-main/source/other.cpp
@@ -1669,6 +1702,99 @@ index f48f8674de0fb8626f6e2bdebcbdab5193b64a25..80635ec4606be8a6e9ba7d04e9fac877
  			continue;
  
  		// Action 14 (Breorn) is not a morale debuff at all.  The original
+diff --git a/spellcross-remaster-main/source/tactical/map_editor.cpp b/spellcross-remaster-main/source/tactical/map_editor.cpp
+index 3068d5fcd0d6ee668928075a30dd4a05e525cf3e..31f440ff57370bf069db94ecfa7030310e03c9b1 100644
+--- a/spellcross-remaster-main/source/tactical/map_editor.cpp
++++ b/spellcross-remaster-main/source/tactical/map_editor.cpp
+@@ -611,8 +611,10 @@ vector<MapXY>& SpellMap::GetSelections(TScroll* scroll)
+ 						int sla = 0;
+ 						for (i = 0; i < sy; i++)
+ 						{
+-							unsigned char oo = *((unsigned int*)seld); seld += 4;
+-							unsigned char nn = *((unsigned int*)seld); seld += 4;
++							// These spans use the low byte of each little-endian field;
++							// the preceding variable-length row need not be aligned.
++							unsigned char oo = *seld; seld += 4;
++							unsigned char nn = *seld; seld += 4;
+ 							if (nn == 0)
+ 								continue;
+ 							if ((yref - ymn) == i && (xref - xmn) >= oo && (xref - xmn) < (oo + nn) &&
+diff --git a/spellcross-remaster-main/source/tactical/map_hud.cpp b/spellcross-remaster-main/source/tactical/map_hud.cpp
+index 3bf29f59e3b6160a3c1baa6d9ed057f151178271..bec0d317d5d2a46a548943a3fcf94cedfa4130b2 100644
+--- a/spellcross-remaster-main/source/tactical/map_hud.cpp
++++ b/spellcross-remaster-main/source/tactical/map_hud.cpp
+@@ -415,7 +415,7 @@ int SpellMap::RenderHUD(uint8_t* buf, uint8_t* buf_end, int buf_x_size, MapXY* c
+ 	int state_changed = isRenderSurfModified() || cursor_unit != last_cursor_unit || hud_selected_unit != last_selected_unit || hud_enabled != last_hud_state ||
+ 		last_can_heal != can_heal || last_destructible != destructible;
+ 
+-	if (state_changed && hud_buttons_cb)
++	if (m_headless_replay || (state_changed && hud_buttons_cb))
+ 	{
+ 		t_xypos btn_top[4] = { {246,26},{246 + 36,26},{246 + 36 * 2,26},{246 + 36 * 3,26} };
+ 		t_xypos btn_right[8] = { {413,29},{449,29},{485,29},{534,29}, {413,63},{449,63},{485,63},{534,63} };
+@@ -485,7 +485,7 @@ int SpellMap::RenderHUD(uint8_t* buf, uint8_t* buf_end, int buf_x_size, MapXY* c
+ 		CleanupInvalidHUDbuttons();
+ 
+ 		// update GUI buttons
+-		hud_buttons_cb();
++		if (hud_buttons_cb) hud_buttons_cb();
+ 	}
+ 
+ 	// store last units for change detection
+@@ -854,16 +854,17 @@ SpellBtnHUD* SpellMap::CreateHUDbutton(SpellGraphicItem* glyph, t_xypos& hud_pos
+ 	// for each button state:
+ 	int x_size;
+ 	int y_size;
++	std::vector<uint8_t> storage[3];
+ 	uint8_t* surf[3];
+-	for (int sid = 0; sid < 3; sid++)
++	for (int sid = 0; sid < (m_headless_replay ? 1 : 3); sid++)
+ 	{
+ 		auto* grb = btn_gr_states[sid];
+ 		x_size = grb->x_size + grb->x_ofs;
+ 		y_size = grb->y_size + grb->y_ofs;
+ 
+ 		// make button background from current surface (wxWidgets cannot render semitransparents)
+-		surf[sid] = new uint8_t[x_size * y_size];
+-		std::memset(surf[sid], 0, x_size * y_size);
++		storage[sid].resize(x_size * y_size);
++		surf[sid] = storage[sid].data();
+ 		const int height = static_cast<int>((buf_end - buf) / buf_x_size);
+ 		const int first_x = (std::max)(0, x_pos);
+ 		const int last_x = (std::min)(buf_x_size, x_pos + x_size);
+@@ -886,6 +887,21 @@ SpellBtnHUD* SpellMap::CreateHUDbutton(SpellGraphicItem* glyph, t_xypos& hud_pos
+ 	spellcross_night::Palette night_button_palette;
+ 	const auto* button_palette = spellcross_night::SelectPalette(terrain->pal, night_button_palette, params.is_night);
+ 
++	// The GUI paints controls as independently scaled child windows, using
++	// the bitmap palette rather than the gamma-corrected battlefield palette.
++	if (m_headless_replay)
++	{
++		using namespace spellcross_display;
++		wxImage image(x_size, y_size, false);
++		auto* rgb = image.GetData();
++		for (int i = 0; i < x_size * y_size; ++i)
++			std::memcpy(rgb + i * 3, button_palette[surf[0][i]], 3);
++		const int x = ToDevice(x_pos), y = ToDevice(y_pos);
++		replay_buttons.push_back({x, y, image.Scale(ToDevice(x_pos + x_size) - x,
++			ToDevice(y_pos + y_size) - y, ResizeQuality())});
++		return nullptr;
++	}
++
+ 	// try to find old button with matching position so we can override it
+ 	SpellBtnHUD* btn = NULL;
+ 	for (auto& cbtn : hud_buttons)
+@@ -905,10 +921,6 @@ SpellBtnHUD* SpellMap::CreateHUDbutton(SpellGraphicItem* glyph, t_xypos& hud_pos
+ 	// store enabled/disabled state to block button press
+ 	btn->is_disabled = disabled_glyph;
+ 
+-	// loose buffers
+-	for (int sid = 0; sid < 3; sid++)
+-		delete[] surf[sid];
+-
+ 	return(btn);
+ }
+ 
 diff --git a/spellcross-remaster-main/source/tactical/map_io.cpp b/spellcross-remaster-main/source/tactical/map_io.cpp
 index 095a1e0f46b6e3ef8d41ac82f807a93166bc3e13..bc650f760a8db3b2e32bb3ac566c98bb4badab50 100644
 --- a/spellcross-remaster-main/source/tactical/map_io.cpp
@@ -2016,6 +2142,154 @@ index 095a1e0f46b6e3ef8d41ac82f807a93166bc3e13..bc650f760a8db3b2e32bb3ac566c98bb
  	if (!fw.is_open())
  		return(1);
  
+diff --git a/spellcross-remaster-main/source/tactical/map_render.cpp b/spellcross-remaster-main/source/tactical/map_render.cpp
+index cfda6c372ea00d666a00fc73c514b220cca1f829..8f41079b77fe618eee49da2efbe070478fdb40f9 100644
+--- a/spellcross-remaster-main/source/tactical/map_render.cpp
++++ b/spellcross-remaster-main/source/tactical/map_render.cpp
+@@ -256,12 +256,27 @@ double SpellMap::GetGamma()
+ 
+ // render frame
+ int SpellMap::Render(wxBitmap& bmp, TScroll* scroll, SpellTool* tool, std::function<void(void)> hud_buttons_cb, int zoom_percent, int display_scale_percent)
++{
++    if (!bmp.IsOk() || bmp.GetWidth() <= 0 || bmp.GetHeight() <= 0) return 1;
++    return RenderSurface(&bmp, nullptr, bmp.GetWidth(), bmp.GetHeight(), scroll, tool,
++        hud_buttons_cb, zoom_percent, display_scale_percent);
++}
++
++int SpellMap::Render(std::vector<uint8_t>& bgr, int width, int height, int zoom, int scale)
++{
++    if (!m_headless_replay || !isGameMode() || show_map_cheat || !unit_view ||
++        width < 800 || height < 600 || width > 4096 || height > 2160 ||
++        zoom < 50 || zoom > 300 || scale != spellcross_display::Current().scale_percent) return 1;
++    replay_buttons.clear();
++    return RenderSurface(nullptr, &bgr, width, height, nullptr, nullptr, {}, zoom, scale);
++}
++
++int SpellMap::RenderSurface(wxBitmap* bitmap, std::vector<uint8_t>* bgr, int physical_width, int physical_height,
++    TScroll* scroll, SpellTool* tool, std::function<void()> hud_buttons_cb, int zoom_percent, int display_scale_percent)
+ {
+     auto& perf=spellcross_perf::Current();
+     const bool profiling=perf.enabled && !scroll;
+     const auto perfStart=profiling?spellcross_perf::Clock::now():spellcross_perf::Stamp{};
+-	if (!bmp.IsOk() || bmp.GetWidth() <= 0 || bmp.GetHeight() <= 0)
+-		return 1;
+ 	int i;
+ 	int m, n;
+ 
+@@ -271,12 +286,9 @@ int SpellMap::Render(wxBitmap& bmp, TScroll* scroll, SpellTool* tool, std::funct
+ 
+ 	// rescale scroller surface if needed
+ 	zoom_percent = std::clamp(zoom_percent, 50, 300);
+-    // Render terrain + HUD to a logical (unscaled) indexed surface. Expand
+-    // final RGB pixels by nearest-neighbour when writing the physical bitmap:
+-    // no bilinear filtering and no change in authored tile/HUD coordinates.
++    // Render to a logical indexed surface; the RGB scaler applies display
++    // scaling and optional smoothing without changing tile/HUD coordinates.
+     display_scale_percent = display_scale_percent == 125 ? 125 : 100;
+-    const int physical_width = bmp.GetWidth();
+-    const int physical_height = bmp.GetHeight();
+     const int screen_width = (physical_width * 100 + display_scale_percent - 1) / display_scale_percent;
+     const int screen_height = (physical_height * 100 + display_scale_percent - 1) / display_scale_percent;
+ 	scroll->SetSurface(spellcross_tactical::MapExtent(screen_width, zoom_percent),
+@@ -321,6 +333,13 @@ int SpellMap::Render(wxBitmap& bmp, TScroll* scroll, SpellTool* tool, std::funct
+ 	LockMap();
+ 	unit_range->ResultLock(true);
+ 	unit_view->ResultLock(true);
++	if (bgr && unit_view->view.size() != static_cast<size_t>(x_size) * y_size)
++	{
++		unit_view->ResultLock(false);
++		unit_range->ResultLock(false);
++		ReleaseMap();
++		return 1;
++	}
+ 	// The shared worker can last have published an AI or reaction unit. Only
+ 	// colour MOVE tiles when the completed range still matches this unit's AP
+ 	// and position. Both results are protected by the range result lock here.
+@@ -408,7 +427,8 @@ int SpellMap::Render(wxBitmap& bmp, TScroll* scroll, SpellTool* tool, std::funct
+ 				break;
+ 			}
+ 		}
+-		if (!any_visible)
++		// Never reveal unexplored terrain to a replay spectator on an empty mask.
++		if (!any_visible && !bgr)
+ 			use_view_mask = 0;
+ 	}
+ 
+@@ -1523,11 +1543,13 @@ int SpellMap::Render(wxBitmap& bmp, TScroll* scroll, SpellTool* tool, std::funct
+     spellcross_night::Palette night_palette;
+     const auto* output_pal = spellcross_night::SelectPalette(pal, night_palette, is_night);
+ 
++    if (bgr && (enhancedGround || spriteUpscale || newFilters)) return 1;
++
+ #ifdef _WIN32
+     // Compute the existing visual effects on hardware, retaining the wx bitmap
+     // presentation path. If creation, shader compilation, or readback fails,
+     // execute the unmodified CPU renderer with the same options.
+-    if(gpuCandidate && !nativeArt.empty())
++    if(bitmap && gpuCandidate && !nativeArt.empty())
+     {
+         static thread_local spellcross_gpu::Backend gpu;
+         static thread_local std::vector<int> gpuHud;
+@@ -1546,7 +1568,7 @@ int SpellMap::Render(wxBitmap& bmp, TScroll* scroll, SpellTool* tool, std::funct
+             postprocess?settings.post_vignette:0,postprocess?settings.post_grain:0};
+         bool completed=false;
+         {
+-            wxNativePixelData pixels(bmp);
++            wxNativePixelData pixels(*bitmap);
+             if(pixels)
+             {
+                 wxNativePixelData::Iterator row(pixels);
+@@ -1596,14 +1618,36 @@ int SpellMap::Render(wxBitmap& bmp, TScroll* scroll, SpellTool* tool, std::funct
+     // texture maps or per-pixel feature checks when no effect is active.
+     if(!enhancedGround && !spriteUpscale && !newFilters)
+     {
++        static thread_local spellcross_legacy_rgb::Scaler legacy;
++        legacy.Prepare(screen_pixels.data(),output_pal,screen_width,screen_height,
++            physical_width,physical_height,display_scale_percent,
++            display_scale_percent==125 && settings.smooth_scaling);
++        if (bgr)
++        {
++            // Cocoa native pixels do not have the Windows bitmap layout.
++            bgr->resize(static_cast<size_t>(physical_width) * physical_height * 3);
++            for (int y = 0; y < physical_height; ++y)
++                legacy.Write(y, bgr->data() + static_cast<size_t>(y) * physical_width * 3);
++            const auto& lut = spellcross_display::Tables().bitmap;
++            for (const auto& button : replay_buttons)
++            {
++                const int w = button.image.GetWidth(), h = button.image.GetHeight();
++                if (button.x < 0 || button.y < 0 || button.x + w > physical_width ||
++                    button.y + h > physical_height) return 1;
++                const auto* src = button.image.GetData();
++                for (int y = 0; y < h; ++y)
++                {
++                    auto* dst = bgr->data() + ((button.y + y) * physical_width + button.x) * 3;
++                    for (int x = 0; x < w; ++x, src += 3)
++                        for (int c = 2; c >= 0; --c) *dst++ = lut[c][src[c]];
++                }
++            }
++        }
++        else
+         {
+-            wxNativePixelData data(bmp);
++            wxNativePixelData data(*bitmap);
+             if(!data) return 1;
+             wxNativePixelData::Iterator pixel(data);
+-            static thread_local spellcross_legacy_rgb::Scaler legacy;
+-            legacy.Prepare(screen_pixels.data(),output_pal,screen_width,screen_height,
+-                physical_width,physical_height,display_scale_percent,
+-                display_scale_percent==125 && settings.smooth_scaling);
+             for(int y=0;y<physical_height;++y)
+             {
+                 legacy.Write(y,pixel.m_ptr);
+@@ -1838,7 +1882,7 @@ int SpellMap::Render(wxBitmap& bmp, TScroll* scroll, SpellTool* tool, std::funct
+         return PreserveLighting(color,result,raw);
+     };
+ 
+-    wxNativePixelData data(bmp);
++    wxNativePixelData data(*bitmap);
+     if (!data)
+         return 1;
+     wxNativePixelData::Iterator p(data);
 diff --git a/spellcross-remaster-main/source/tactical/map_save.cpp b/spellcross-remaster-main/source/tactical/map_save.cpp
 index 55c01dd59082310c8f6b9abfd4bb3394f03e483e..1644aeef6e9e608db8395fb4032979740ed96952 100644
 --- a/spellcross-remaster-main/source/tactical/map_save.cpp
@@ -2053,7 +2327,7 @@ index 55c01dd59082310c8f6b9abfd4bb3394f03e483e..1644aeef6e9e608db8395fb403297974
  		"Tactical load stage: reloading base map");
  	if (Load(map_path_w, spelldata))
 diff --git a/spellcross-remaster-main/source/tactical_replay.cpp b/spellcross-remaster-main/source/tactical_replay.cpp
-index 20329add80abd64a98eb57e50b225f38b3e78f81..25ca8356bda9d7c861eb5a8213390d73d6b54354 100644
+index 20329add80abd64a98eb57e50b225f38b3e78f81..42673bed0a7416bbb1c9199f05f0fd0197febbe5 100644
 --- a/spellcross-remaster-main/source/tactical_replay.cpp
 +++ b/spellcross-remaster-main/source/tactical_replay.cpp
 @@ -34,6 +34,9 @@
@@ -2102,6 +2376,15 @@ index 20329add80abd64a98eb57e50b225f38b3e78f81..25ca8356bda9d7c861eb5a8213390d73
                  ++index;
              }
          }
+@@ -145,7 +148,7 @@ namespace
+     };
+ }
+ 
+-int RunTacticalReplay(const std::vector<std::wstring>& args)
++int RunTacticalReplay(const std::vector<std::wstring>& args, ReplayFrame frame)
+ {
+     // SAVE DATA CD AUX NEW_SCRATCH SEED MAX_TICKS original|enhanced
+     if (args.size() != 8) return 2;
 @@ -164,10 +167,10 @@ int RunTacticalReplay(const std::vector<std::wstring>& args)
          // Never reuse a previous run's extracted cache or write into a
          // pre-existing directory. All inputs are resolved before changing cwd.
@@ -2124,16 +2407,22 @@ index 20329add80abd64a98eb57e50b225f38b3e78f81..25ca8356bda9d7c861eb5a8213390d73
          spellcross_tactical::rng::ScopedSeed scopedSeed(seed);
          spellcross_tactical::movement::Set(false, spellcross_tactical::movement::Mode::Jump);
          spellcross_tactical::movement::Set(true, spellcross_tactical::movement::Mode::Jump);
-@@ -208,7 +211,7 @@ int RunTacticalReplay(const std::vector<std::wstring>& args)
+@@ -208,7 +211,13 @@ int RunTacticalReplay(const std::vector<std::wstring>& args)
              throw std::runtime_error("fixture is not an idle live tactical battle");
  
          auto previous = TacticalReplayAccess::Snapshot(map, messages);
 -        report << "before\n" << previous;
++        if (frame)
++        {
++            frame(map, 0);
++            if (previous != TacticalReplayAccess::Snapshot(map, messages))
++                throw std::runtime_error("render changed initial tactical state");
++        }
 +        report << "before" << ReplayEol << previous;
          report.flush();
          const int initialRound = map.GetTacticalRound();
          map.OnHUDswitchEndTurn();
-@@ -223,7 +226,7 @@ int RunTacticalReplay(const std::vector<std::wstring>& args)
+@@ -223,7 +232,7 @@ int RunTacticalReplay(const std::vector<std::wstring>& args)
              auto current = TacticalReplayAccess::Snapshot(map, messages);
              if (current != previous)
              {
@@ -2142,16 +2431,23 @@ index 20329add80abd64a98eb57e50b225f38b3e78f81..25ca8356bda9d7c861eb5a8213390d73
                  report.flush();
                  previous = std::move(current);
              }
-@@ -233,7 +236,7 @@ int RunTacticalReplay(const std::vector<std::wstring>& args)
+@@ -232,8 +241,14 @@ int RunTacticalReplay(const std::vector<std::wstring>& args)
+                 (!map.IsEnemyTurnRunning() && map.CanSavePausedBattle() &&
                   map.GetTacticalRound() != initialRound))
              {
++                if (frame)
++                {
++                    frame(map, tick);
++                    if (previous != TacticalReplayAccess::Snapshot(map, messages))
++                        throw std::runtime_error("render changed final tactical state");
++                }
                  report << "result=" << (map.m_mission_end_req.pending ? "mission_end" : "round_complete")
 -                    << " ticks=" << tick << '\n';
 +                    << " ticks=" << tick << ReplayEol;
                  report.flush();
                  spellcross_diag::CleanExit();
                  return report ? 0 : 1;
-@@ -243,7 +246,7 @@ int RunTacticalReplay(const std::vector<std::wstring>& args)
+@@ -243,7 +258,7 @@ int RunTacticalReplay(const std::vector<std::wstring>& args)
      }
      catch (const std::exception& error)
      {
@@ -2160,6 +2456,23 @@ index 20329add80abd64a98eb57e50b225f38b3e78f81..25ca8356bda9d7c861eb5a8213390d73
          return 1;
      }
  }
+diff --git a/spellcross-remaster-main/source/tactical_replay.h b/spellcross-remaster-main/source/tactical_replay.h
+index 4981cbdce05bc41ea619be8704f8537b7044bc3a..33b7bfbb92bdd1b2525981e73058db1086bce651 100644
+--- a/spellcross-remaster-main/source/tactical_replay.h
++++ b/spellcross-remaster-main/source/tactical_replay.h
+@@ -15,8 +15,11 @@
+  */
+ 
+ #pragma once
++#include <functional>
+ #include <string>
+ #include <vector>
+ 
+ // Explicit diagnostic entry point; no normal UI/config initialization.
+-int RunTacticalReplay(const std::vector<std::wstring>& args);
++class SpellMap;
++using ReplayFrame = std::function<void(SpellMap&, unsigned tick)>;
++int RunTacticalReplay(const std::vector<std::wstring>& args, ReplayFrame frame = {});
 diff --git a/spellcross-remaster-main/source/tactical_rng.cpp b/spellcross-remaster-main/source/tactical_rng.cpp
 index 08fc74c8c6007a07e69636b4bf3cebf2ae1f22bc..b452dc6322fd92fb4a19cdc81194ec8ab8d0226d 100644
 --- a/spellcross-remaster-main/source/tactical_rng.cpp
