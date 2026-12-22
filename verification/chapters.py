@@ -3,7 +3,7 @@
 import json
 import subprocess
 
-from . import reference as ref, resume
+from . import brigade, reference as ref, resume
 from .chapter_rules import check_transfer
 from .player import check_contacts, check_view
 from .trace import require
@@ -118,6 +118,7 @@ def verify(exe, args, out, snapshots, canonical, check_strategy):
     a, b = [probe(exe, args, out / f'chapters-{label}', resume.saved_slot(start), b'yes\n') for label in 'ab']
     require((a.parents[1] / 'responses.jsonl').read_bytes() == (b.parents[1] / 'responses.jsonl').read_bytes(),
             'different chapter defence prompts')
+    brigade.verify(a, b)
     hashes = {}
     next_uid = 6
     for n in range(2, 11):

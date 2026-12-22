@@ -3,6 +3,7 @@
 #include "forms/strategic/level_original_ui_internal.h"
 #include <algorithm>
 #include <ostream>
+#include <sstream>
 #include <stdexcept>
 #include <unordered_set>
 
@@ -130,4 +131,81 @@ void CampaignHierarchy::dispatch(int index) {
         frame.m_selectedCommandersForMission.clear();
         break;
     }
+}
+
+// Component-only roster. It cannot reach the campaign slot, tactical map or
+// player channel. Equal names force every assignment to use officer identity.
+void CampaignHierarchy::checkBrigade(const StrategicLevelFrame& source, std::ostream& out) {
+    out << std::boolalpha;
+    StrategicLevelFrame fixture(*source.m_spellData, source.m_level);
+    CampaignHierarchy hierarchy(fixture);
+    LevelData::PlayerUnitAdd infantry;
+    infantry.health = 100;
+    fixture.m_playerUnits.assign(12, infantry);
+    fixture.m_unitStates.clear();
+    fixture.NormalizeStrategicUnitInstances();
+    for (uint32_t i = 1; i <= 7; ++i) {
+        const int rank = i <= 4 ? 1 : i <= 6 ? 3 : 6;
+        fixture.m_playerCommanders.push_back({100 + i, "Tester", rank, 0});
+    }
+    auto order = [&](const std::string& label, bool allowed = true) {
+        std::ostringstream view;
+        const auto& options = hierarchy.observe(view);
+        const auto it = std::find_if(options.begin(), options.end(), [&](const Choice& c) { return c.label == label; });
+        if ((it != options.end()) != allowed) throw std::runtime_error("unexpected brigade action: " + label);
+        if (allowed) hierarchy.dispatch(int(it - options.begin()));
+    };
+    order("appoint 1 regiment 1", false);
+    order("appoint 5 brigade 1", false);
+    for (int i = 1; i <= 12; ++i)
+        order("post " + std::to_string(i) + ' ' + std::to_string(1 + (i - 1) / 3));
+    for (int i = 1; i <= 4; ++i) {
+        const auto row = std::to_string(i);
+        order("appoint " + row + " battalion " + row);
+        order("host " + row + ' ' + std::to_string(3 * i - 2));
+    }
+    order("appoint 5 regiment 1");
+    order("host 5 7", false);
+    order("host 5 1");
+    order("appoint 6 regiment 2");
+    order("host 6 7");
+    order("appoint 7 brigade 1");
+    order("host 7 1");
+    auto record = [&](const char* name, int omit = 0) {
+        std::unordered_set<uint32_t> present;
+        for (int i = 1; i <= 12; ++i)
+            if (i != omit) present.insert(fixture.m_unitStates.at(i - 1).uid);
+        // Check the real shortcut, including filtering out the company on
+        // cooldown. Detached formations must not offer brigade selection.
+        const bool active = omit == 3 || std::string(name) == "full";
+        order("formation 7", active);
+        if (active && fixture.m_selectedUnitsForMission != present)
+            throw std::runtime_error("incorrect brigade selection");
+        fixture.m_selectedUnitsForMission.clear();
+        out << "{\"case\":\"" << name << '"';
+        hierarchy.observe(out);
+        out << ",\"meta\":[";
+        bool comma = false;
+        for (int i = 1; i <= 12; ++i) {
+            if (i == omit) continue;
+            const auto m = fixture.GetHierarchyBattleMeta(fixture.m_unitStates.at(i - 1).uid, present);
+            if (comma) out << ',';
+            comma = true;
+            out << '[' << i << ',' << m.formation_id << ',' << m.formation_level << ',' << m.attack_bonus
+                << ',' << m.defence_bonus << ',' << int(m.commander_host_mask) << ']';
+        }
+        out << "]}\n";
+    };
+    record("full");
+    order("unhost 7");
+    record("no_brigade");
+    order("host 7 1");
+    order("unhost 5");
+    record("no_first_regiment");
+    order("host 5 1");
+    fixture.m_unitStates.at(2).cooldown_turns = 1;
+    record("short", 3);
+    fixture.m_unitStates.at(2).cooldown_turns = 0;
+    order("withdraw 1");
+    record("withdrawn", 1);
 }

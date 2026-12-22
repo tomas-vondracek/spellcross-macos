@@ -7,7 +7,8 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from . import army, campaign_frames, chapters, conquest, counterattack, equipment, finish, generated, hierarchy, mission, resume
+from . import army, campaign_frames, chapters, conquest, counterattack, equipment, finish, generated
+from . import hierarchy, mission, resume, vehicles
 from . import reference as ref
 from .player import check_contacts, check_view
 from .trace import require, snapshots as tactical_snapshots
@@ -363,10 +364,12 @@ def verify(exe, opening, out, record, *, patrol=False, render=False):
         record.update(generatedPlacement='PASS', recapture='PASS', defenceVictory='PASS', sectorFour='PASS')
         record['finaleEvidence'] = finish.verify(exe, args, out, snapshots, check_strategy, evidence)
         record.update(chapterTwoVictory='PASS', chapterThreeDeployment='PASS')
+        record['defenceEvidence'] = vehicles.verify(exe, args, out, snapshots, check_strategy, evidence)
+        record.update(chapterThreeDefences='PASS', vehicleUpgrades='PASS')
         hierarchy.verify(exe, args, out, snapshots, check_strategy)
         record.update(depletion='PASS', surrender='PASS', hierarchy='PASS')
         record['chapterSlotHashes'] = chapters.verify(exe, args, out, snapshots, canonical, check_strategy)
-        record.update(chapterTransfers='PASS', campaignCompletion='NOT RUN')
+        record.update(chapterTransfers='PASS', brigadeComponent='PASS', campaignCompletion='NOT RUN')
         if render:
             record['campaignPixels'] = campaign_frames.verify(exe, args, out, snapshots)
             record.update(campaignFrames='PASS')

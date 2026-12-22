@@ -299,9 +299,13 @@ The `shop` and `officers` arrays supply one-based rows for `buy N` and `hire N`.
 
 `verification/finish.py` continues from `sector-replay/scratch/campaign.scstrategy` with 27 strategic orders and a fresh `mission/sweep.py` sandbox. The pilot remembers blocked search targets and pauses after firing. It receives no prior route or enemy list. `finale/` records the pilot, `finale-replay/` repeats the orders and saves at chapter 3, and `finale-restored/` repeats the continuation from that slot. Use `finale-replay/scratch/campaign.scstrategy` with `--resume-campaign` to start at chapter 3 turn 1. The manifest reports `chapterTwoVictory` and `chapterThreeDeployment` separately from the transfer probes. The full `conquest_cz` timeout is 480 seconds; allow several GiB for private evidence.
 
+The same check starts `hold-1/` and `hold-2/` from that earned chapter, defending territory 3 twice with fixed strategic and placement orders and a fresh guard per battle. `hold-2-replay/` plays both without a reload. The equipment branch declines a third attack, spends the last research points and queues the reserve M113’s engine and armour. `vehicle/`, `vehicle-restored/` and `vehicle-slot-{1,2}/` check refunds, timers, deployment and each module’s effect. The saved branch is disposable; the earlier chapter 3 slot remains available.
+
 #### Chapter transfer diagnostics
 
 `conquest_cz` also runs `verification/chapters.py`. Its private `--check-chapters` mode takes the same arguments as `--resume-campaign`, starting with a trusted chapter 2 slot. It exercises the transfer routine directly, with `yes` on stdin for chapter 5’s defence prompt. It writes observations, saves and native slots under `scratch/chapters/`. Separate throwaway controllers receive synthetic successful mission results for the final mission chains. Only those controllers receive synthetic rewards. The probe is outside the player order protocol; keep its evidence separate from gameplay runs.
+
+A separate throwaway hierarchy in `--check-chapters` constructs 12 companies and seven same-name officers at battalion, regiment and brigade ranks. `chapters/brigade.jsonl` captures five cases. `brigadeComponent` checks assignment, shared hosts, readiness, selection and battle modifiers. These ranks were supplied to the fixture, not earned by promotion.
 
 The verifier compares two probes, reloads each chapter 3–10 slot with `--resume-campaign`, then deploys a battalion and temporary infantry in `M03_02A` from the chapter 3 fixture. `chapterTransfers` reports the component checks. `campaignCompletion` remains `NOT RUN` until a full campaign is won through ordinary orders.
 

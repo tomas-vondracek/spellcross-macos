@@ -553,6 +553,13 @@ public:
     void checkTransfers() {
         if (slot.chapter != 2) throw std::runtime_error("expected chapter 2 transfer fixture");
         fs::create_directory("chapters");
+        const auto streams = spellcross_tactical::rng::CaptureStreams();
+        std::ofstream brigade("chapters/brigade.jsonl", std::ios::binary);
+        CampaignHierarchy::checkBrigade(current->frame, brigade);
+        brigade.close();
+        if (!brigade) throw std::runtime_error("cannot write brigade diagnostics");
+        if (streams != spellcross_tactical::rng::CaptureStreams())
+            throw std::runtime_error("brigade probe changed campaign randomness");
         for (int n = 2; n <= 10; ++n) {
             auto& frame = current->frame;
             const auto base = fs::path("chapters") / std::to_string(n);

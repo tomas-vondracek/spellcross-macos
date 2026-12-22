@@ -63,7 +63,8 @@ def run(exe, cwd, folder, command, scenario):
 
 def check_view(state, mission='M01_01A'):
     dimensions = {'M01_01A': (100, 84), 'M02_02A': (45, 65), 'M02_02B': (45, 65),
-                  'M02_02': (45, 65), 'M02_04A': (35, 85), 'M02_05A': (55, 95), 'M03_02A': (60, 80)}
+                  'M02_02': (45, 65), 'M02_04A': (35, 85), 'M02_05A': (55, 95),
+                  'M03_02A': (60, 80), 'M03_03': (70, 95)}
     require(mission in dimensions, 'unverified battlefield')
     sortie = mission != 'M01_01A'
     keys = {'phase', 'turn', 'mission', 'objectives', 'markers', 'tiles', 'units', 'actions'}
@@ -73,7 +74,7 @@ def check_view(state, mission='M01_01A'):
         require(state.get('size') == [width, height], 'wrong battlefield dimensions')
     require(set(state) == keys and state['phase'] == 'player' and state['mission'] == mission, 'wrong player state')
     label = 'Zničení všech jednotek' if sortie else 'Probojovat se na základnu'
-    if mission == 'M02_02':
+    if mission in ('M02_02', 'M03_03'):
         label = 'Destroy all enemies'
     total = 6 if mission == 'M02_04A' else 1
     done = state['objectives']['done']

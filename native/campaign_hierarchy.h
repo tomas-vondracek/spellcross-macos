@@ -20,4 +20,5 @@ public:
     explicit CampaignHierarchy(StrategicLevelFrame& frame);
     const std::vector<Choice>& observe(std::ostream& out);
     void dispatch(int index);
+    static void checkBrigade(const StrategicLevelFrame& source, std::ostream& out);
 };
