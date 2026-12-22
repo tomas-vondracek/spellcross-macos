@@ -1,0 +1,4212 @@
+diff --git a/docs/legal/CHANGES.md b/docs/legal/CHANGES.md
+index 8df9e48c906868ab4a02cf1e735c29a0e90c603e..6b64b256ef13a627736a92a4d5fa7a0c5bfff50e 100644
+--- a/docs/legal/CHANGES.md
++++ b/docs/legal/CHANGES.md
+@@ -1,5 +1,27 @@
+ # Changes to Covered Code
+ 
++- 2026-12-22: Independent macOS formation diagnostic derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Share officer rank and formation activation checks, separate hierarchy updates from optional widget labels support querying availability with a filtered roster and serialize completed research IDs in a stable order.
++
++- 2026-12-22: Independent macOS continuation diagnostic derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Support strategic loading without windows, restore the campaign clock and random streams, and keep new officer IDs, purchase levels and research limits consistent across loading. No change to the engine save schema.
++
++- 2026-12-22: Independent macOS army diagnostic derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Share restored shop purchases, unit operations and defence map selection with the campaign adapter. Permit explicit modal replies and generated DTA battles in windowless play, using the diagnostic random stream.
++
++- 2026-12-22: Independent macOS placement diagnostic derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Share placement validation between the graphical controller and manual replay orders, and defer the choice of automatic or manual placement to the diagnostic controller.
++
++- 2026-12-22: Independent macOS battle round-trip diagnostic derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Reuse strategic launch, deployment, tactical retreat and debrief without windows. Record synchronous battle boundaries, validate complete deployment and exclude legacy type matching for verified roster identities. No change to the save schema.
++
++- 2026-12-22: Independent macOS campaign diagnostic derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Share opening rewards and strategic initialization with the application, run strategic controllers without native windows, load the retail visibility and border masks, use the existing replay random stream and reject empty officer name lists. Original attribution and license terms retained.
++
++- 2026-12-22: Independent macOS spectator diagnostic derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Publish the existing minimap goal crosses, sample live frames during tactical orders and suppress hidden units and enemy selections on headless surfaces. Retain normal fog, turn handling and mission outcomes.
++
++- 2026-12-22: Independent macOS player diagnostic derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Allow an optional session controller to submit unit actions and end turns through the existing tactical replay driver, retaining the shared tick budget, full private trace and normal game rules.
++
++- 2026-12-22: Independent macOS rendering diagnostic derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Add optional replay frame callbacks, packed offscreen output from the tactical renderer, separately scaled idle HUD buttons, visibility guards and alignment-safe tile picking. No change to save data or game rules.
++
++- 2026-12-22: Independent macOS replay port derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Adapt paths, errors and packed tactical map reads for ARM64, resolve Windows save references in a fresh cache, select silent output, separate legacy CRT draws from reaction initiative, and write portable format-1 trace bytes. No change to the save schema. The cxxmidi output adapter retains MIT terms.
++
++- 2026-12-21: Independent macOS archive port derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Adapt binary paths and UTF conversion, validate FS/FSU reads and cache paths, preserve lazy member sources, fix LZW bounds and overlap, and decode sprites without wxWidgets or shared worker bounds. Adjust MIT cxxmidi header and file paths separately. Existing attribution and license terms retained.
++
+ - 2026-11-25: establish CPAL-1.0 attribution for project-owned restoration contributions; display attribution in About; retain MIT and third-party notices and document corresponding-source distribution. See the Git commit history for dated file-level changes and subsequent releases.
+ 
+ - 2026-11-26: reorganize licensing documentation under `docs/legal/` and contributor guidance under `.github/`; update references and distribution staging without changing license terms or game behavior.
+diff --git a/spellcross-remaster-main/source/LZ_spell.cpp b/spellcross-remaster-main/source/LZ_spell.cpp
+index 40c1129d3fba4e5abd152d0940b769c003b309c9..8021e311760abd2bbe259c599605dbb31645f40d 100644
+--- a/spellcross-remaster-main/source/LZ_spell.cpp
++++ b/spellcross-remaster-main/source/LZ_spell.cpp
+@@ -31,6 +31,8 @@
+ #include "LZ_spell.h"
+ 
+ #include <cstdint>
++#include <cstring>
++#include <algorithm>
+ #include <limits>
+ #include <stdexcept>
+ //---------------------------------------------------------------------------
+@@ -46,8 +48,9 @@ uint8_t gu8(uint8_t **p)
+ // get u16 from stream
+ uint16_t gu16(uint8_t**p)
+ {
+-	uint16_t w = *((uint16_t*)(*p));
+-	*p = (uint8_t*)(((uint16_t*)*p) + 1);
++	// macOS port: dictionary headers need not be aligned.
++	uint16_t w = (*p)[0] | (uint16_t((*p)[1]) << 8);
++	*p += 2;
+ 	return(w);
+ }
+ 
+@@ -67,7 +70,7 @@ int LZWdct::Load(uint8_t **src, uint8_t *end)
+ 	int i;
+ 
+ 	// check parameters
+-	if(!src || !end)
++	if(!src || !*src || !end || end - *src < 3)
+ 	{
+ 		return(1);
+ 	}
+@@ -79,6 +82,9 @@ int LZWdct::Load(uint8_t **src, uint8_t *end)
+ 
+ 	// item len
+ 	ibw = gu8(src);
++	if(len < 1 || len > DMLEN || ibw < 1 || ibw > 12 ||
++		(!(len & 0x100) && end - *src < len))
++		return 1;
+ 
+ 	// get initial dictionary
+ 	for (i = 0; i < len; i++)
+@@ -129,13 +135,14 @@ LZWdct::~LZWdct(void)
+ //---------------------------------------------------------------------------
+ int LZWdct::ins(LZWdictElem *ita, LZWdictElem *itb)
+ {
+-	if(ita==NULL || itb==NULL)
++	if(!ita || !itb || cdict_len >= DMLEN || data_used > DMLEN * DMLEN - ita->len - 1)
+ 		return(1);
+ 
+ 	// copy A
+ 	cdict[cdict_len].len = ita->len + 1;
+ 	cdict[cdict_len].ofs = data_used;	
+-	std::memcpy((void*)&data[data_used], (void*)&data[ita->ofs], ita->len);
++	// The previous entry can overlap the next write after a dictionary reset.
++	std::memmove(data + data_used, data + ita->ofs, ita->len);
+ 	data_used += ita->len;
+ 	// copy first symbol of B
+ 	data[data_used++] = data[itb->ofs];
+@@ -212,19 +219,14 @@ int LZWexpand::GetWord(uint8_t** dsrc, uint8_t* dend)
+ 	}
+ 
+ 	// get word from stream
+-	uint32_t msk = mskl[dct.cbw - 1] >> (7 - bofs);
+-	union {
+-		uint32_t u32;
+-		uint8_t u8[4];
+-	}dwrd;
+-	uint8_t* wdat = (uint8_t*)(*dsrc);
+-	// bswap	
+-	dwrd.u8[3] = *wdat++;
+-	dwrd.u8[2] = *wdat++;
+-	dwrd.u8[1] = *wdat++;
+-	dwrd.u8[0] = *wdat++;
+-	// mask and align to LSB
+-	dwrd.u32 = (dwrd.u32 & msk) >> (25 + bofs - dct.cbw);
++	if(dct.cbw < 1 || dct.cbw > 12)
++		return -1;
++	const uint32_t msk = mskl[dct.cbw - 1] >> (7 - bofs);
++	// Never read past the final packed word into another archive member.
++	uint32_t word = 0;
++	for(int k = 0; k < 4 && k < dend - *dsrc; ++k)
++		word |= uint32_t((*dsrc)[k]) << (24 - 8*k);
++	word = (word & msk) >> (25 + bofs - dct.cbw);
+ 
+ 	//new offset
+ 	bofs -= dct.cbw;
+@@ -236,7 +238,7 @@ int LZWexpand::GetWord(uint8_t** dsrc, uint8_t* dend)
+ 		(*dsrc)++;
+ 	}
+ 
+-	return(dwrd.u32);
++	return(word);
+ }
+ 
+ 
+@@ -275,7 +277,7 @@ std::vector<uint8_t>& LZWexpand::Decode(uint8_t* dsrc,uint8_t* dend)
+ int LZWexpand::DecodeCore(uint8_t*dsrc, uint8_t *dend)
+ {
+ 	LZWdictElem *cwrd = NULL;
+-	LZWdictElem pwrd;
++	LZWdictElem pwrd{};
+ 	int ccd;
+ 
+ 	// reset local output buffer
+@@ -295,7 +297,8 @@ int LZWexpand::DecodeCore(uint8_t*dsrc, uint8_t *dend)
+ 	*dest = NULL;*/
+ 	
+ 	// load dictionary (clears the old one)
+-	dct.Load(&dsrc, dend);
++	if(dct.Load(&dsrc, dend))
++		return 1;
+ 
+ 	// init bitstream
+ 	GetWord(NULL, NULL);
+@@ -324,8 +327,8 @@ int LZWexpand::DecodeCore(uint8_t*dsrc, uint8_t *dend)
+ 				// too long - leave (this should never happen but if so ...)
+ 				return(3);
+ 			}
+-			if(pwrd.len != 0)
+-				std::memcpy((void*)temp_chunk,(void*)pwrd.data,pwrd.len);
++			if(pwrd.len != 0 && pwrd.data != temp_chunk)
++				std::memcpy(temp_chunk, pwrd.data, pwrd.len);
+ 			pwrd.data = temp_chunk;
+ 
+ 			// now clear dictionary
+@@ -372,9 +375,11 @@ int LZWexpand::DecodeCore(uint8_t*dsrc, uint8_t *dend)
+ 
+ 		// write chunk to local output buffer:
+ 		//  ###note: this is much faster than using vector resize every time even if preallocated by reserve()
+-		int min_size = output_size + cwrd->len;
++		if(cwrd->len > std::numeric_limits<int>::max() - output_size)
++			return 1;
++		const size_t min_size = output_size + cwrd->len;
+ 		if(buffer.size() < min_size)
+-			buffer.resize(buffer.size()*2);
++			buffer.resize((std::max)(buffer.size()*2, min_size));
+ 		std::memcpy(&buffer[output_size], cwrd->data, cwrd->len);
+ 		output_size += cwrd->len;
+ 
+diff --git a/spellcross-remaster-main/source/application/main_deployment.cpp b/spellcross-remaster-main/source/application/main_deployment.cpp
+index 0a4233328be918084a2bf1630e83055c7ea54c40..01580c60caae8c42b72419c37b571adc44858598 100644
+--- a/spellcross-remaster-main/source/application/main_deployment.cpp
++++ b/spellcross-remaster-main/source/application/main_deployment.cpp
+@@ -27,6 +27,12 @@
+ // 
+ // For compilers that support precompilation, includes "wx/wx.h".
+ //#define wxMSVC_VERSION_ABI_COMPAT
++#ifdef SPELLCROSS_SILENT_REPLAY
++#include "../main.h"
++#include "../runtime_diagnostics.h"
++#include "../game_autodeploy.h"
++#include <stdexcept>
++#else
+ #include <wx/wxprec.h>
+ //#include <wx/msw/wx.rc>
+ #ifndef WX_PRECOMP
+@@ -115,6 +121,7 @@
+ #include <iterator>
+ #include <initializer_list>
+ #include <limits>
++#endif
+ 
+ void MainFrame::StartTacticalGame()
+ {
+@@ -124,7 +131,9 @@ void MainFrame::StartTacticalGame()
+         "Mission start map=%s units=%llu", mission.c_str(),
+         static_cast<unsigned long long>(spell_map->units.size()));
+     spell_map->SetGameMode(1);
++#ifndef SPELLCROSS_SILENT_REPLAY
+     UpdateTacticalMusic(true);
++#endif
+     if (spell_map->saves) spell_map->saves->Clear(spell_map->GetTacticalSaveLimit());
+     if (spell_map->events) spell_map->events->ResetEvents();
+ 
+@@ -150,6 +159,7 @@ void MainFrame::StartTacticalGame()
+         m_deployment_blink_ticks = 0;
+         spell_map->deployment_blink_visible = true;
+         SelectDeploymentUnit(0);
++#ifndef SPELLCROSS_SILENT_REPLAY
+         if (spellcross_autodeploy::Enabled() && !AutoDeployUnits())
+         {
+             // Malformed START data must not soft-lock this battle.
+@@ -158,6 +168,7 @@ void MainFrame::StartTacticalGame()
+                          "for this battle.", "Autodeploy",
+                          wxOK | wxICON_WARNING, this);
+         }
++#endif
+     }
+     if (canvas) canvas->Refresh();
+ }
+@@ -224,20 +235,20 @@ void MainFrame::SelectDeploymentUnit(size_t index)
+ // No extra widgets: the original unit HUD and START crosses provide all
+ // interaction during the frozen pre-battle placement phase.
+ 
+-void MainFrame::PlaceDeploymentUnit(MapXY tile, bool swap)
++MainFrame::PlacementChoice MainFrame::ResolvePlacement(MapXY tile, bool swap) const
+ {
+     if (!m_deployment_active || !spell_map || !tile.IsSelected())
+-        return;
++        return {};
+     if (tile.x < 0 || tile.y < 0 || tile.x >= spell_map->x_size ||
+         tile.y >= spell_map->y_size || !IsDeploymentSquare(tile))
+-        return;
++        return {};
+     if (m_deployment_selection < 0 ||
+         m_deployment_selection >= static_cast<int>(m_deployment_units.size()))
+-        return;
++        return {};
+     const size_t selectedIndex = static_cast<size_t>(m_deployment_selection);
+     MapUnit* selected = m_deployment_units[selectedIndex];
+     if (!selected || !selected->unit)
+-        return;
++        return {};
+ 
+     const auto goodTerrain = [this](const MapUnit* unit, MapXY pos) {
+         if (unit->unit->isAir()) return true;
+@@ -267,20 +278,8 @@ void MainFrame::PlaceDeploymentUnit(MapXY tile, bool swap)
+         if (swap && m_deployment_placed[selectedIndex] && other != selected &&
+             other->unit && other->unit->isAir() == selected->unit->isAir() &&
+             goodTerrain(other, selected->coor) && goodTerrain(selected, tile))
+-        {
+-            const MapXY previous = selected->coor;
+-            selected->coor = other->coor;
+-            other->coor = previous;
+-            spell_map->SortUnits();
+-            spell_map->RecalculateTacticalFormations();
+-            spell_map->InvalidateUnitsView();
+-            SelectDeploymentUnit(selectedIndex);
+-        }
+-        else
+-        {
+-            SelectDeploymentUnit(i);
+-        }
+-        return;
++            return {Placement::Swap, i};
++        return {Placement::Select, i};
+     }
+ 
+     // Never let a queued company overlap an enemy/scenario unit of the
+@@ -290,9 +289,33 @@ void MainFrame::PlaceDeploymentUnit(MapXY tile, bool swap)
+         if (existing && existing != selected && existing->unit &&
+             existing->coor.x == tile.x && existing->coor.y == tile.y &&
+             existing->unit->isAir() == selected->unit->isAir())
+-            return;
++            return {};
+     if (!goodTerrain(selected, tile))
++        return {};
++    return {Placement::Place};
++}
++
++void MainFrame::PlaceDeploymentUnit(MapXY tile, bool swap)
++{
++    const auto choice = ResolvePlacement(tile, swap);
++    if (choice.action == Placement::Blocked)
++        return;
++    if (choice.action == Placement::Select)
++    {
++        SelectDeploymentUnit(choice.other);
+         return;
++    }
++    const size_t selectedIndex = static_cast<size_t>(m_deployment_selection);
++    MapUnit* selected = m_deployment_units[selectedIndex];
++    if (choice.action == Placement::Swap)
++    {
++        std::swap(selected->coor, m_deployment_units[choice.other]->coor);
++        spell_map->SortUnits();
++        spell_map->RecalculateTacticalFormations();
++        spell_map->InvalidateUnitsView();
++        SelectDeploymentUnit(selectedIndex);
++        return;
++    }
+ 
+     if (!m_deployment_placed[selectedIndex])
+     {
+@@ -422,10 +445,14 @@ void MainFrame::FinishDeployment()
+         if (i >= m_deployment_placed.size() || !m_deployment_placed[i] ||
+             !m_deployment_units[i] || !IsDeploymentSquare(m_deployment_units[i]->coor))
+         {
++#ifdef SPELLCROSS_SILENT_REPLAY
++            throw std::runtime_error("invalid deployment square");
++#else
+             wxMessageBox("Place every assigned company on a marked START "
+                          "square before confirming the formation.",
+                          "Deployment incomplete", wxOK | wxICON_INFORMATION, this);
+             return;
++#endif
+         }
+     }
+ 
+diff --git a/spellcross-remaster-main/source/application/main_mission_flow.cpp b/spellcross-remaster-main/source/application/main_mission_flow.cpp
+index fc46d657eef91bd696f513d24ebdb4f10f031417..fe8ef2f24a6abaeefdebe655b112bc40d3ff8b97 100644
+--- a/spellcross-remaster-main/source/application/main_mission_flow.cpp
++++ b/spellcross-remaster-main/source/application/main_mission_flow.cpp
+@@ -943,31 +943,7 @@ void MainFrame::OnTimer(wxTimerEvent& event)
+             // rescued Commando exposed to background AI ticks.
+             m_mission_earned_units.clear();
+             if (m_mission_end_req.success)
+-            {
+-                for (auto* u : spell_map->units)
+-                {
+-                    if (!u || !u->unit || u->is_enemy || u->isDead())
+-                        continue;
+-                    if (u->strategic_uid != 0 || u->spec_type != MapUnitType::ArmyUnit)
+-                        continue;
+-
+-                    LevelData::PlayerUnitAdd earned;
+-                    earned.unit_id = u->unit->type_id;
+-                    earned.count = 1;
+-                    // Apply exactly the same post-victory healing as
+-                    // ordinary strategic battles. The standalone opening
+-                    // mission has no strategic frame yet; without this fix
+-                    // wounded rescued ArmyUnit members were still lost (#155).
+-                    earned.health = spellcross_strategy::RecoveredStrategicHealth(
+-                        u->man, u->wounded, u->unit->cnt, u->damage_remainder,
+-                        u->unit->isSingleMan(), true);
+-                    earned.extra = u->name.empty() ? "-" : u->name;
+-                    earned.experience = std::max(0, u->experience);
+-                    earned.experience_level = std::clamp(u->experience_level > 0
+-                        ? u->experience_level : u->experience_init, 1, 12);
+-                    m_mission_earned_units.push_back(std::move(earned));
+-                }
+-            }
++                m_mission_earned_units = StrategicLevelFrame::EarnedCompanies(*spell_map);
+ 
+             // A strategic frame is usable only when it actually launched this
+             // tactical mission.  Direct mission loads and New Game can otherwise
+diff --git a/spellcross-remaster-main/source/cxxmidi/file.hpp b/spellcross-remaster-main/source/cxxmidi/file.hpp
+index da0118150e898e4cacfc542adc0706cd3d7b296c..a9fd876dd2d98188240ed20c93b812aae4898b6c 100644
+--- a/spellcross-remaster-main/source/cxxmidi/file.hpp
++++ b/spellcross-remaster-main/source/cxxmidi/file.hpp
+@@ -25,6 +25,7 @@ SOFTWARE.
+ 
+ #include <chrono>  // NOLINT() CPP11_INCLUDES
+ #include <cstdint>
++#include <filesystem>
+ #include <fstream>
+ #include <iostream>
+ #include <limits>
+@@ -116,7 +117,7 @@ File::File(std::vector<uint8_t> &data) : time_division_(500)
+ 
+ int File::SaveAs(std::wstring path)
+ {
+-  std::ofstream out_file(path, std::ios_base::binary);
++  std::ofstream out_file(std::filesystem::path(path), std::ios_base::binary);
+ 
+   if (!out_file.good()) {
+     return(1);
+@@ -230,7 +231,7 @@ void File::SetTimeDivision(uint16_t time_division) {
+ int File::Load(std::wstring path)
+ {
+     // open file
+-    std::ifstream file(path,std::ifstream::in | std::ifstream::binary | std::ifstream::ate);
++    std::ifstream file(std::filesystem::path(path),std::ifstream::in | std::ifstream::binary | std::ifstream::ate);
+ 
+     if(!file.is_open()) {
+ #ifndef CXXMIDI_QUIET
+diff --git a/spellcross-remaster-main/source/cxxmidi/guts/endianness.hpp b/spellcross-remaster-main/source/cxxmidi/guts/endianness.hpp
+index 0eb8cffa7833015c8a40715e532654f8ca8ca857..6417a5accebe654917c46d632511ab2517b9fa9b 100644
+--- a/spellcross-remaster-main/source/cxxmidi/guts/endianness.hpp
++++ b/spellcross-remaster-main/source/cxxmidi/guts/endianness.hpp
+@@ -26,7 +26,7 @@ SOFTWARE.
+ #include <cstdint>
+ #include <fstream>
+ #include <iostream>
+-#include <cxxmidi\guts\FileData.hpp>
++#include <cxxmidi/guts/FileData.hpp>
+ 
+ namespace cxxmidi {
+ namespace guts {
+diff --git a/spellcross-remaster-main/source/cxxmidi/output/default.hpp b/spellcross-remaster-main/source/cxxmidi/output/default.hpp
+index 4d257e20ee31774f9dc80d88b9cf641db55f5d19..76cbee35e44f7f2c02c8dbeadeb5ad6fd52171f0 100644
+--- a/spellcross-remaster-main/source/cxxmidi/output/default.hpp
++++ b/spellcross-remaster-main/source/cxxmidi/output/default.hpp
+@@ -30,6 +30,16 @@ namespace cxxmidi {
+         typedef output::Windows Default;
+     }  // namespace output
+ }  // namespace cxxmidi
++#elif defined(__APPLE__) && defined(SPELLCROSS_SILENT_REPLAY)
++#include <cxxmidi/output/null.hpp>
++namespace cxxmidi::output {
++// Reloaded extends the output interface with volume and port selection.
++class Default : public Null {
++ public:
++  explicit Default(unsigned int = 0) {}
++  void SetVolume(double) override {}
++};
++}
+ #elif __APPLE__  // Mac OS X
+ #error "CxxMidi: OSX Midi output not yet implemented"
+ #elif __unix  // Linux, *BSD, Mac OS X
+diff --git a/spellcross-remaster-main/source/forms/form_level.cpp b/spellcross-remaster-main/source/forms/form_level.cpp
+index 5eb8fddbb9fdfeeff9bd91557badc395c7446cd5..ac91e6887040a1c3c740d820830a36be0da0f6e8 100644
+--- a/spellcross-remaster-main/source/forms/form_level.cpp
++++ b/spellcross-remaster-main/source/forms/form_level.cpp
+@@ -178,6 +178,9 @@ std::filesystem::path spellcross_level_detail::BundledDataDir()
+     namespace fs = std::filesystem;
+     std::error_code ec;
+ 
++#ifdef SPELLCROSS_SILENT_REPLAY
++    return fs::current_path() / "data"; // staged from the supplied AUX root
++#endif
+     const wxString executable = wxStandardPaths::Get().GetExecutablePath();
+     if (!executable.empty())
+     {
+@@ -1084,6 +1087,16 @@ std::vector<int> spellcross_level_detail::ChooseStartTerritories_NoBriefing(cons
+ }
+ 
+ 
++#ifdef SPELLCROSS_SILENT_REPLAY
++StrategicLevelFrame::StrategicLevelFrame(SpellData& data, const LevelData& level)
++    : m_spellData(&data), m_level(level)
++{
++    InitializeLevelState();
++    TryLoadBackground();
++    NormalizeStrategicUnitInstances();
++    CheckTimeouts();
++}
++#else
+ StrategicLevelFrame::StrategicLevelFrame(MainFrame* parent, const LevelData& level, bool skipAutosave)
+     : wxFrame(nullptr, wxID_ANY, "Strategic Level v" SPELLCROSS_VERSION_STRING, wxDefaultPosition, wxSize(1390, 1050),
+         wxDEFAULT_FRAME_STYLE),
+@@ -1101,7 +1114,13 @@ StrategicLevelFrame::StrategicLevelFrame(MainFrame* parent, const LevelData& lev
+     m_originalStrategicAnimTimer.SetOwner(this);
+     Bind(wxEVT_TIMER, &StrategicLevelFrame::OnOriginalStrategicAnimTimer, this);
+     m_originalStrategicAnimTimer.Start(60);
++    InitializeLevelState();
++    InitializeLevelWindow(skipAutosave);
++}
++#endif
+ 
++void StrategicLevelFrame::InitializeLevelState()
++{
+     m_money = 0;
+     m_research = 0;
+     m_playerUnits = m_level.start_units;
+@@ -1131,6 +1150,11 @@ StrategicLevelFrame::StrategicLevelFrame(MainFrame* parent, const LevelData& lev
+         m_levelResearchFlags = GetCumulativeResearchFlags(defPath);
+     }
+ 
++}
++
++#ifndef SPELLCROSS_SILENT_REPLAY
++void StrategicLevelFrame::InitializeLevelWindow(bool skipAutosave)
++{
+     BuildMenu();
+ 
+     BuildUI();
+@@ -1213,6 +1237,8 @@ StrategicLevelFrame::StrategicLevelFrame(MainFrame* parent, const LevelData& lev
+ 
+ }
+ 
++#endif
++
+ void StrategicLevelFrame::OnConsoleKeyDown(wxKeyEvent& ev)
+ {
+     const int key = ev.GetKeyCode();
+@@ -1279,11 +1305,13 @@ void StrategicLevelFrame::StartFreshGameMode(const std::vector<LevelData::Player
+     m_pendingStrategicEventTexts.clear();
+     // Enable game mode
+     m_gameModeEnabled = true;
++#ifndef SPELLCROSS_SILENT_REPLAY
+     if (spellcross_menu::Model(this))
+     {
+         auto* item = spellcross_menu::Model(this)->FindItem(ID_MENU_GAME_MODE_TOGGLE);
+         if (item) item->Check(m_gameModeEnabled);
+     }
++#endif
+ 
+     // Set start territories as owned
+     m_ownedTerritories = ChooseStartTerritories_NoBriefing(m_level, m_spellData);
+@@ -2481,6 +2509,9 @@ bool StrategicLevelFrame::IsRosterUidOnCooldown(uint32_t uid) const
+ 
+ void StrategicLevelFrame::RefreshUI()
+ {
++#ifdef SPELLCROSS_SILENT_REPLAY
++    return;
++#endif
+     if (m_lblMoneyValue)
+         m_lblMoneyValue->SetLabel(wxString::Format("%d", m_money));
+     if (m_lblResearchValue)
+@@ -2989,6 +3020,8 @@ void StrategicLevelFrame::PlayVideo(const std::string& video_file)
+ 
+     // Delegate to MainFrame for video playback
+     // MainFrame handles FormVideoBox creation and synchronization
++#ifndef SPELLCROSS_SILENT_REPLAY
+     m_main->PlayCutsceneFromStrategic(entry_name);
++#endif
+ }
+ 
+diff --git a/spellcross-remaster-main/source/forms/form_level.h b/spellcross-remaster-main/source/forms/form_level.h
+index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..280959da3278fda0960a0fe9b54414bd9a66ec9d 100644
+--- a/spellcross-remaster-main/source/forms/form_level.h
++++ b/spellcross-remaster-main/source/forms/form_level.h
+@@ -45,6 +45,13 @@ class StrategicLevelFrame : public wxFrame
+ {
+ public:
+     StrategicLevelFrame(MainFrame* parent, const LevelData& level, bool skipAutosave = false);
++    static std::vector<LevelData::PlayerUnitAdd> EarnedCompanies(SpellMap& map);
++#ifdef SPELLCROSS_SILENT_REPLAY
++    // No Create(), parent window, timers, autosave lookup or display connection.
++    StrategicLevelFrame(SpellData& data, const LevelData& level);
++    friend class CampaignSession;
++    friend class CampaignHierarchy;
++#endif
+ 
+     void BuildUI();
+     void RefreshUI();
+@@ -107,6 +114,7 @@ public:
+     void RefreshUnitsActionButton();
+     void OnUnitsAction(wxCommandEvent& ev);
+     void OnUnitsDisband(wxCommandEvent& ev);
++    void RefreshAfterUnitOrder();
+     void OnUnitsTabChange(int tab);
+     void ApplyUnitsCooldownTick();  // Called at end of turn
+     void CompletePendingUnitOperation(size_t unitIndex);
+@@ -235,6 +243,7 @@ public:
+     wxString GetGeneratedBattleBriefing(int territory_id) const;
+     std::wstring ResolveMapDefPathForMissionToken(const std::string& mission_token) const;
+     std::wstring ResolveMapDtaPathForMissionToken(const std::string& mission_token) const;
++    std::wstring ResolveBattleDefPath(int territory, const std::string& token) const;
+     const LevelMission* FindMissionByNameUpper(const std::string& name_upper) const;
+ 
+     // ============================================================
+@@ -265,6 +274,9 @@ public:
+         // authoritative identity for hierarchy/commander loss tracking.
+         std::vector<size_t> sent_unit_indices;
+         std::vector<uint32_t> sent_unit_uids;
++        // Runtime only. A fresh, verified deployment needs no legacy
++        // type-based matching, even when a company dies during the mission.
++        bool verified_roster = false;
+     };
+     
+     // Counter-attack state for owned territories
+@@ -453,6 +465,7 @@ private:
+     };
+ 
+     std::vector<OriginalBuyRow> BuildOriginalBuyRows();
++    bool PurchaseOriginalBuyRow(OriginalBuyRowKind kind, int id);
+     void GetOriginalBuyLimits(int& maxUnits, int& maxCommanders);
+ 
+     // stats page helpers (integrated from former form_strategic.*)
+@@ -486,6 +499,7 @@ public:
+     void ChooseUnitForHierarchySlot(const std::string& unitSlotId);
+     void ChooseCommanderForHierarchySlot(const std::string& commanderSlotId);
+     void ChooseAssignedUnitForCommanderAssignmentSlot(const std::string& assignmentSlotId);
++    static int HierarchyRequiredRank(const std::string& commanderSlotId);
+     bool AssignCommanderToHierarchySlot(const std::string& commanderSlotId,
+         uint32_t commanderUid,
+         int rank,
+@@ -520,6 +534,10 @@ public:
+     wxString FindHodnostiDefPath() const;
+     wxString FindStrategicStatsPath() const;
+ 
++    void InitializeLevelState();
++#ifndef SPELLCROSS_SILENT_REPLAY
++    void InitializeLevelWindow(bool skipAutosave);
++#endif
+     MainFrame* m_main = nullptr;
+     SpellData* m_spellData = nullptr;
+     LevelData m_level;
+@@ -836,7 +854,8 @@ public:
+     std::vector<uint32_t> GetUnitsUnderCommander(uint32_t commander_uid) const;
+     HierarchyBattleMeta GetHierarchyBattleMeta(uint32_t unit_uid,
+         const std::unordered_set<uint32_t>& participating_units) const;
+-    bool IsCommanderFormationActive(uint32_t commander_uid) const;
++    bool IsCommanderFormationActive(uint32_t commander_uid,
++        const std::unordered_set<uint32_t>* available = nullptr) const;
+     std::vector<uint32_t> GetActiveFormationCommanderUids() const;
+     void ToggleCommanderFormationForMission(uint32_t commander_uid);
+     void RemoveCommandersHostedByDeadUnits(const std::unordered_set<uint32_t>& dead_uids);
+@@ -935,7 +954,9 @@ public:
+ 
+     // Native strategic-map interaction/animation state. These values are only
+     // used by the reconstructed 640x480 branch and never affect legacy wx UI.
++#ifndef SPELLCROSS_SILENT_REPLAY
+     wxTimer m_originalStrategicAnimTimer;
++#endif
+     int m_originalStrategicAnimPhase = 0;
+     int m_originalStrategicAnimSubTick = 0;
+     int m_originalToolbarHoverSlot = -1;
+diff --git a/spellcross-remaster-main/source/forms/strategic/level_background.cpp b/spellcross-remaster-main/source/forms/strategic/level_background.cpp
+index d2b6420193505bca180dd88bc46a734da5c0f025..bf9776725355df325fe11fa89d8d1c6c3825c41f 100644
+--- a/spellcross-remaster-main/source/forms/strategic/level_background.cpp
++++ b/spellcross-remaster-main/source/forms/strategic/level_background.cpp
+@@ -689,6 +689,23 @@ static bool BuildLegacyLZBackgroundFromDef(const std::filesystem::path& defPath,
+ 
+ void StrategicLevelFrame::TryLoadBackground()
+ {
++#ifdef SPELLCROSS_SILENT_REPLAY
++    // Adjacency drives game rules even when no native bitmap is needed.
++    int maximum = 0;
++    for (const auto& t : m_level.territories) maximum = std::max(maximum, t.id);
++    const auto folder = std::filesystem::path(m_level.source_path).parent_path();
++    if (maximum < 1 || maximum >= 32 || !LoadSSDAdjacency(folder,
++        spellcross_level_detail::StrategicLevelNumberFromPath(m_level.source_path), maximum, m_territoryAdjMask))
++        throw std::runtime_error("missing strategic adjacency");
++    // Counterattack front lines depend on the retail click mask as well as SSD.
++    auto clk = std::filesystem::path(m_level.source_path).replace_extension(".CLK");
++    std::vector<unsigned char> bytes;
++    if (!LoadFileBytes(clk, bytes) || !DecodeCLK(bytes, m_clkW, m_clkH, m_clkValues))
++        throw std::runtime_error("missing strategic click mask");
++    m_hasClk = true;
++    ApplyTerritoryVisibility();
++    return;
++#endif
+     g_bakeStrategicBorders = !m_gameModeEnabled;
+ 
+     m_hasBg = false;
+diff --git a/spellcross-remaster-main/source/forms/strategic/level_battle.cpp b/spellcross-remaster-main/source/forms/strategic/level_battle.cpp
+index eeb67c07a01b6db1bbba6f683b21d2257191cea9..ab34dca83e4f797873af8454f9ccfc73430b40ac 100644
+--- a/spellcross-remaster-main/source/forms/strategic/level_battle.cpp
++++ b/spellcross-remaster-main/source/forms/strategic/level_battle.cpp
+@@ -370,9 +370,47 @@ std::wstring StrategicLevelFrame::ResolveMapDtaPathForMissionToken(const std::st
+     return L"";
+ }
+ 
++std::vector<LevelData::PlayerUnitAdd> StrategicLevelFrame::EarnedCompanies(SpellMap& map)
++{
++    std::vector<LevelData::PlayerUnitAdd> companies;
++    for (auto* u : map.units)
++    {
++        if (!u || !u->unit || u->is_enemy || u->isDead() ||
++            u->strategic_uid != 0 || u->spec_type != MapUnitType::ArmyUnit)
++            continue;
++        LevelData::PlayerUnitAdd earned;
++        earned.unit_id = u->unit->type_id;
++        earned.count = 1;
++        // Recover wounded survivors at the mission boundary (#155).
++        earned.health = spellcross_strategy::RecoveredStrategicHealth(
++            u->man, u->wounded, u->unit->cnt, u->damage_remainder,
++            u->unit->isSingleMan(), true);
++        earned.extra = u->name.empty() ? "-" : u->name;
++        earned.experience = std::max(0, u->experience);
++        earned.experience_level = std::clamp(u->experience_level > 0
++            ? u->experience_level : u->experience_init, 1, 12);
++        companies.push_back(std::move(earned));
++    }
++    return companies;
++}
++
++std::wstring StrategicLevelFrame::ResolveBattleDefPath(int territory, const std::string& token) const
++{
++    // Army attacks use a separate generated RxxYY battle even when a
++    // conventional conquest DEF exists for the same territory.
++    for (const auto& attack : m_counterAttacks)
++        if (attack.territory_id == territory && !attack.enemy_units.empty() &&
++            ((attack.triggered && !attack.completed) || attack.territory_lost))
++            return {};
++    return ResolveMapDefPathForMissionToken(token);
++}
++
+ void StrategicLevelFrame::OnLaunch(wxCommandEvent&)
+ {
+-    if (m_selectedTerritory < 0 || !m_main || m_main->HasPendingStrategicCutscenes() ||
++    if (m_selectedTerritory < 0 || !m_main ||
++#ifndef SPELLCROSS_SILENT_REPLAY
++        m_main->HasPendingStrategicCutscenes() ||
++#endif
+         !CanLaunchTerritoryBattle(m_selectedTerritory))
+         return;
+ 
+@@ -401,18 +439,7 @@ void StrategicLevelFrame::OnLaunch(wxCommandEvent&)
+     if (token.empty() || token == "none")
+         return;
+ 
+-    std::wstring defPath = ResolveMapDefPathForMissionToken(token);
+-    // DOS creates a separate RxxYY battle for Army attacks even where the
+-    // territory's ordinary conquest mission has a DEF.
+-    for (auto it = m_counterAttacks.rbegin(); it != m_counterAttacks.rend(); ++it)
+-    {
+-        if (it->territory_id == terr_id && !it->enemy_units.empty() &&
+-            ((it->triggered && !it->completed) || it->territory_lost))
+-        {
+-            defPath.clear();
+-            break;
+-        }
+-    }
++    std::wstring defPath = ResolveBattleDefPath(terr_id, token);
+     std::wstring dtaPath;
+     bool generatedDtaBattle = false;
+     std::vector<int> generatedEnemyUnits;
+@@ -555,6 +582,7 @@ void StrategicLevelFrame::OnLaunch(wxCommandEvent&)
+     }
+     // Store pending mission for result handling
+     m_pendingMission.valid = true;
++    m_pendingMission.verified_roster = false;
+     m_pendingMission.territory_id = terr_id;
+     m_pendingMission.mission_token = token;
+     m_pendingMission.counter_attack_id = 0;
+@@ -592,11 +620,13 @@ void StrategicLevelFrame::OnLaunch(wxCommandEvent&)
+         }
+     }
+     
++#ifndef SPELLCROSS_SILENT_REPLAY
+     // Show briefing in game mode
+     if (m_gameModeEnabled)
+     {
+         ShowBriefing(terr_id);
+     }
++#endif
+     for (size_t i = 0; i < unitsForMission.size(); ++i)
+     {
+         const auto& u = unitsForMission[i];
+@@ -674,8 +704,12 @@ void StrategicLevelFrame::OnLaunch(wxCommandEvent&)
+     }
+     // Keep the strategic frame alive for the result callback. Deployment and
+     // mission-start events must not run underneath an intro cinematic.
++#ifdef SPELLCROSS_SILENT_REPLAY
++    m_main->StartTacticalGame();
++#else
+     m_main->StartTacticalGameAfterStrategicCutscenes();
+     Hide();
++#endif
+ }
+ 
+ 
+@@ -765,7 +799,12 @@ void StrategicLevelFrame::HandleMissionResult(int territory_id, bool success, co
+                 ca.territory_lost = true;
+                 auto it = std::find(m_ownedTerritories.begin(), m_ownedTerritories.end(), territory_id);
+                 if (it != m_ownedTerritories.end())
++                {
+                     m_ownedTerritories.erase(it);
++                    // Match end-turn and save loading: a lost sector can no
++                    // longer fund the current research allocation.
++                    SetGlobalResearchAllocation(m_resourcesGlobalResearch);
++                }
+                 m_stats.territories_lost++;
+             }
+             break;
+@@ -942,7 +981,9 @@ void StrategicLevelFrame::HandleMissionResult(int territory_id, bool success, co
+     {
+         SaveMissionStats();
+         SaveStrategicState();
++#ifndef SPELLCROSS_SILENT_REPLAY
+         m_main->FailCampaignAfterCutscenes();
++#endif
+         return;
+     }
+     CheckTimeouts();
+@@ -1102,7 +1143,7 @@ StrategicLevelFrame::LossBlock StrategicLevelFrame::CollectAndApplyBattleResults
+ 
+         // Compatibility with tactical saves created before strategic UID
+         // persistence: match the next still-unconsumed survivor of this type.
+-        if (!survivor)
++        if (!survivor && !m_pendingMission.verified_roster)
+         {
+             const int tid = pu.unit_id;
+             auto it = survivorsByType.find(tid);
+diff --git a/spellcross-remaster-main/source/forms/strategic/level_buy.cpp b/spellcross-remaster-main/source/forms/strategic/level_buy.cpp
+index db15e42aaf2f926a4e8c6ef2bb73dec91c1222bf..61299ffb898fad78567b73709b5f89ea5e1d3a8a 100644
+--- a/spellcross-remaster-main/source/forms/strategic/level_buy.cpp
++++ b/spellcross-remaster-main/source/forms/strategic/level_buy.cpp
+@@ -16,6 +16,7 @@
+ 
+ 
+ #include "../form_level.h"
++#include "../../tactical_rng.h"
+ #include "level_internal.h"
+ #include "../../spellcross.h"
+ #include "../../main.h"
+@@ -349,6 +350,49 @@ std::vector<StrategicLevelFrame::OriginalBuyRow> StrategicLevelFrame::BuildOrigi
+ }
+ 
+ 
++// The restored BUY screen and the windowless controller share both the
++// original availability rules and the transaction. Revalidate on commit.
++bool StrategicLevelFrame::PurchaseOriginalBuyRow(OriginalBuyRowKind kind, int id)
++{
++    const auto rows = BuildOriginalBuyRows();
++    if (id < 0 || std::none_of(rows.begin(), rows.end(), [&](const OriginalBuyRow& row) {
++            return row.kind == kind && row.id == id && row.enabled;
++        }))
++        return false;
++
++    if (kind == OriginalBuyRowKind::Unit)
++    {
++        // Keep per-company state aligned even before visiting Unit Management.
++        RebuildRosterRowUidsFromUnitStates();
++        LevelData::PlayerUnitAdd add;
++        add.unit_id = id;
++        add.count = 1;
++        add.health = 100;
++        add.extra = "-";
++        m_playerUnits.push_back(add);
++        UnitInstanceState state;
++        state.uid = m_nextRosterUid++;
++        state.level = GetUnitExperienceLevel(id, state.experience);
++        state.cooldown_turns = 2;
++        state.cooldown_reason = 4;
++        m_unitStates.push_back(state);
++        m_rosterRowUids.push_back(state.uid);
++        m_money -= GetUnitBuyCost(id);
++    }
++    else if (kind == OriginalBuyRowKind::Commander)
++    {
++        CommanderRec commander = m_availableCommanders.at(static_cast<size_t>(id));
++        if (commander.uid == 0) commander.uid = m_nextCommanderUid++;
++        m_playerCommanders.push_back(std::move(commander));
++        m_availableCommanders.erase(m_availableCommanders.begin() + id);
++    }
++    else
++        return false;
++    SaveStrategicState();
++    RefreshUI();
++    return true;
++}
++
+ // ============================================================
+ //  Buy / Sell page
+ // ============================================================
+@@ -1043,7 +1087,7 @@ static std::filesystem::path FindCommanderNamesDefPath()
+ bool StrategicLevelFrame::EnsureCommanderNamesLoaded()
+ {
+     if (m_commanderNamesLoaded)
+-        return true;
++        return !m_commanderNames.empty();
+ 
+     m_commanderNames.clear();
+     const auto p = FindCommanderNamesDefPath();
+@@ -1096,7 +1140,7 @@ void StrategicLevelFrame::MaybeGenerateCommanderOffer()
+ 
+     // Chance: tweak here if you want different pacing.
+     const int chancePercent = 20; // 20% per turn => many "rolls" but capped to 2 per 25 turns.
+-    if ((std::rand() % 100) >= chancePercent)
++    if ((spellcross_tactical::rng::LegacyDraw() % 100) >= chancePercent)
+         return;
+ 
+     // Pick random unique name (avoid duplicates among owned + current offer).
+@@ -1110,7 +1154,7 @@ void StrategicLevelFrame::MaybeGenerateCommanderOffer()
+     std::string name;
+     for (int tries = 0; tries < 32; ++tries)
+     {
+-        const std::string& cand = m_commanderNames[(size_t)(std::rand() % (int)m_commanderNames.size())];
++        const std::string& cand = m_commanderNames[(size_t)(spellcross_tactical::rng::LegacyDraw() % (int)m_commanderNames.size())];
+         if (!cand.empty() && !nameTaken(cand))
+         {
+             name = cand;
+@@ -1118,7 +1162,7 @@ void StrategicLevelFrame::MaybeGenerateCommanderOffer()
+         }
+     }
+     if (name.empty())
+-        name = m_commanderNames[(size_t)(std::rand() % (int)m_commanderNames.size())];
++        name = m_commanderNames[(size_t)(spellcross_tactical::rng::LegacyDraw() % (int)m_commanderNames.size())];
+ 
+     // A retail recruit is already a First Lieutenant (rank 1) and carries
+     // that rank's starting battle count: 6 with unmodified HODNOSTI.DEF.
+@@ -1130,6 +1174,8 @@ void StrategicLevelFrame::MaybeGenerateCommanderOffer()
+     rec.rank = 1;
+     rec.battles_fought = spellcross_strategy::InitialCommanderBattles(rec.rank, m_ranks);
+ 
++    // A strategic save can be made before the officer is hired.
++    rec.uid = m_nextCommanderUid++;
+     m_availableCommanders.push_back(rec);
+     m_cmdGenCountInWindow += 1;
+ }
+diff --git a/spellcross-remaster-main/source/forms/strategic/level_campaign.cpp b/spellcross-remaster-main/source/forms/strategic/level_campaign.cpp
+index 8bbcfd33f8cdf2f76dd4953981949bc3111d2a7b..60e3854696e3566efbe1cba3985a73f39e3465c1 100644
+--- a/spellcross-remaster-main/source/forms/strategic/level_campaign.cpp
++++ b/spellcross-remaster-main/source/forms/strategic/level_campaign.cpp
+@@ -15,6 +15,7 @@
+  */
+ 
+ #include "../form_level.h"
++#include "../../tactical_rng.h"
+ #include "level_internal.h"
+ #include "../../game_menu_bar.h"
+ #include "../../game_controls.h"
+@@ -516,7 +517,9 @@ void StrategicLevelFrame::SurrenderCounterAttack(CounterAttackState& attack)
+     {
+         SaveMissionStats();
+         SaveStrategicState();
++#ifndef SPELLCROSS_SILENT_REPLAY
+         m_main->FailCampaignAfterCutscenes();
++#endif
+     }
+ }
+ 
+@@ -595,13 +598,13 @@ void StrategicLevelFrame::ProcessRandomCounterAttack()
+         m_level.attack_flags.size() < 4)
+         return;
+ 
+-    const int roll = std::rand() % 100;
++    const int roll = spellcross_tactical::rng::LegacyDraw() % 100;
+     if (!spellcross_strategy::RandomCounterAttackRoll(
+             m_turn, m_lastEnemyAttackTurn, attackRate, minimumGap, roll))
+         return;
+ 
+     auto randomBelow = [](int exclusiveMaximum) {
+-        return exclusiveMaximum > 1 ? std::rand() % exclusiveMaximum : 0;
++        return exclusiveMaximum > 1 ? spellcross_tactical::rng::LegacyDraw() % exclusiveMaximum : 0;
+     };
+     std::vector<int> enemyForce = spellcross_strategy::BuildRandomCounterAttackForce(
+         m_level.attack_units, m_level.attack_special_units,
+@@ -889,7 +892,7 @@ void StrategicLevelFrame::ProcessLevelEvents()
+                 wxLogDebug("[STRATEGY] Army event %d deferred: no eligible sector.", eid);
+                 continue;
+             }
+-            armyTargetId = eligible[static_cast<size_t>(std::rand()) % eligible.size()];
++            armyTargetId = eligible[static_cast<size_t>(spellcross_tactical::rng::LegacyDraw()) % eligible.size()];
+         }
+ 
+         m_triggeredLevelEvents.insert(eid);
+@@ -1104,6 +1107,9 @@ int StrategicLevelFrame::GetTerritoryTimeoutRemaining(int territory_id) const
+ 
+ void StrategicLevelFrame::ShowPendingStrategicEventMessages()
+ {
++#ifdef SPELLCROSS_SILENT_REPLAY
++    return; // delivered by the player channel, never a modal dialog
++#endif
+     // Event actions still run exactly once when due. Only their presentation
+     // waits for the strategic frame: mission results and StartFreshGameMode()
+     // can process EventText while the tactical window is still on screen.
+@@ -1150,6 +1156,9 @@ void StrategicLevelFrame::RunDeferredChapterIntroEvents()
+ 
+ void StrategicLevelFrame::AdvanceToNextLevel()
+ {
++#ifdef SPELLCROSS_SILENT_REPLAY
++    throw std::runtime_error("chapter transition outside replay");
++#else
+     std::string nextDef;
+     
+     if (!m_level.next_level_def.empty() && m_level.next_level_def != "none")
+@@ -1378,6 +1387,7 @@ void StrategicLevelFrame::AdvanceToNextLevel()
+     // their own intro events now, but never against the old chapter frame.
+     if (!m_main || !m_main->HasPendingStrategicCutscenes())
+         newWin->RunDeferredChapterIntroEvents();
++#endif
+ 
+     Destroy();
+ }
+diff --git a/spellcross-remaster-main/source/forms/strategic/level_hierarchy.cpp b/spellcross-remaster-main/source/forms/strategic/level_hierarchy.cpp
+index 58b2c5714991406fd4a2d07ab5caa43009933c5c..d437f75f357c595ce1e1c8107180349b275f7b10 100644
+--- a/spellcross-remaster-main/source/forms/strategic/level_hierarchy.cpp
++++ b/spellcross-remaster-main/source/forms/strategic/level_hierarchy.cpp
+@@ -855,8 +855,11 @@ void StrategicLevelFrame::ClearHierarchySlot(const std::string& slotId)
+         const uint32_t oldUid = slot.unit_uid;
+         slot.unit_uid = 0;
+         slot.unit_display.clear();
+-        slot.label->SetLabel(slot.placeholder);
+-        slot.label->GetParent()->Layout();
++        if (slot.label)
++        {
++            slot.label->SetLabel(slot.placeholder);
++            slot.label->GetParent()->Layout();
++        }
+ 
+         // Removing a physical company also invalidates commander hosts at every
+         // level above it. Clearing only a host reference affects that commander.
+@@ -880,7 +883,7 @@ void StrategicLevelFrame::ClearHierarchySlot(const std::string& slotId)
+     }
+ 
+     // Commander slot: clear commander + its assignment.
+-    slot.label->SetLabel(slot.placeholder);
++    if (slot.label) slot.label->SetLabel(slot.placeholder);
+     slot.rank = -1;
+     slot.commander_uid = 0;
+     slot.commander_name.clear();
+@@ -900,7 +903,7 @@ void StrategicLevelFrame::ClearHierarchySlot(const std::string& slotId)
+         if (!assignmentId.empty())
+             ClearHierarchySlot(assignmentId);
+     }
+-    slot.label->GetParent()->Layout();
++    if (slot.label) slot.label->GetParent()->Layout();
+ }
+ 
+ const char* StrategicLevelFrame::GetUnitStatusIconAsset(size_t unitIndex) const
+@@ -927,6 +930,13 @@ void StrategicLevelFrame::ClearOriginalHierarchyPoolSelection()
+     m_originalHierarchySelectedCommanderName.clear();
+ }
+ 
++int StrategicLevelFrame::HierarchyRequiredRank(const std::string& commanderSlotId)
++{
++    if (commanderSlotId.rfind("regiment_", 0) == 0) return 3;
++    if (commanderSlotId.rfind("brigade_", 0) == 0) return 6;
++    return 0;
++}
++
+ bool StrategicLevelFrame::AssignCommanderToHierarchySlot(const std::string& commanderSlotId,
+     uint32_t commanderUid,
+     int rank,
+@@ -940,12 +950,7 @@ bool StrategicLevelFrame::AssignCommanderToHierarchySlot(const std::string& comm
+     if (slot.type != "commander" || commanderUid == 0 || rank < 0 || commanderName.empty())
+         return false;
+ 
+-    int requiredRank = 0;
+-    if (commanderSlotId.rfind("regiment_", 0) == 0)
+-        requiredRank = 3;
+-    else if (commanderSlotId.rfind("brigade_", 0) == 0)
+-        requiredRank = 6;
+-
++    const int requiredRank = HierarchyRequiredRank(commanderSlotId);
+     if (rank < requiredRank)
+     {
+         spellcross_dialog_ui::ShowThemedMessage(
+@@ -1017,9 +1022,9 @@ bool StrategicLevelFrame::AssignUnitToHierarchySlot(const std::string& unitSlotI
+         if (itc == m_hierarchySlotIndex.end())
+             return false;
+         HierarchySlot& cslot = m_hierarchySlots[itc->second];
+-        if (cslot.type != "commander" || !cslot.label)
++        if (cslot.type != "commander")
+             return false;
+-        if (cslot.label->GetLabel() == cslot.placeholder)
++        if (cslot.commander_uid == 0)
+         {
+             spellcross_dialog_ui::ShowThemedMessage(
+                 "Assign a commander first, then choose which of their units they are part of.",
+@@ -1104,8 +1109,11 @@ bool StrategicLevelFrame::AssignUnitToHierarchySlot(const std::string& unitSlotI
+ 
+         slot.unit_uid = unitUid;
+         slot.unit_display = unitDisplay;
+-        slot.label->SetLabel(unitDisplay);
+-        slot.label->GetParent()->Layout();
++        if (slot.label)
++        {
++            slot.label->SetLabel(unitDisplay);
++            slot.label->GetParent()->Layout();
++        }
+ 
+         cslot.assigned_unit_uid = unitUid;
+         cslot.assigned_unit_display = unitDisplay;
+@@ -1141,8 +1149,11 @@ bool StrategicLevelFrame::AssignUnitToHierarchySlot(const std::string& unitSlotI
+         ClearHierarchySlot(unitSlotId);
+     slot.unit_uid = unitUid;
+     slot.unit_display = unitDisplay;
+-    slot.label->SetLabel(unitDisplay);
+-    slot.label->GetParent()->Layout();
++    if (slot.label)
++    {
++        slot.label->SetLabel(unitDisplay);
++        slot.label->GetParent()->Layout();
++    }
+ 
+     if (oldUid != 0 && oldUid != unitUid)
+     {
+@@ -1688,7 +1699,7 @@ void StrategicLevelFrame::TryAssignCommanderToUnitSlot(const std::string& unitSl
+         return;
+ 
+     HierarchySlot& cs = m_hierarchySlots[itc->second];
+-    if (cs.type != "commander" || !cs.label)
++    if (cs.type != "commander")
+         return;
+ 
+     if (cs.commander_uid == 0)
+@@ -1707,7 +1718,7 @@ void StrategicLevelFrame::UpdateCommanderHierarchyLabel(const std::string& comma
+         return;
+ 
+     HierarchySlot& cs = m_hierarchySlots[it->second];
+-    if (cs.type != "commander" || !cs.label)
++    if (cs.type != "commander")
+         return;
+ 
+     const std::string hostSlotId = cs.id.rfind("battalion_", 0) == 0
+@@ -1723,6 +1734,7 @@ void StrategicLevelFrame::UpdateCommanderHierarchyLabel(const std::string& comma
+             host.label->SetLabel(host.unit_uid != 0 ? host.unit_display : host.placeholder);
+     }
+ 
++    if (!cs.label) return;
+     if (cs.commander_name.empty())
+     {
+         // Best effort fallback: try to parse label (may already include rank)
+@@ -2038,7 +2050,8 @@ StrategicLevelFrame::HierarchyBattleMeta StrategicLevelFrame::GetHierarchyBattle
+     return meta;
+ }
+ 
+-bool StrategicLevelFrame::IsCommanderFormationActive(uint32_t commander_uid) const
++bool StrategicLevelFrame::IsCommanderFormationActive(uint32_t commander_uid,
++    const std::unordered_set<uint32_t>* available) const
+ {
+     if (commander_uid == 0)
+         return false;
+@@ -2057,7 +2070,7 @@ bool StrategicLevelFrame::IsCommanderFormationActive(uint32_t commander_uid) con
+ 
+     std::unordered_set<uint32_t> participating;
+     for (uint32_t uid : GetUnitsUnderCommander(commander_uid))
+-        if (uid != 0)
++        if (uid != 0 && (!available || available->count(uid)))
+             participating.insert(uid);
+     if (participating.empty())
+         return false;
+@@ -2124,8 +2137,10 @@ void StrategicLevelFrame::ToggleCommanderFormationForMission(uint32_t commander_
+                 m_selectedUnitsForMission.insert(uid);
+     }
+ 
++#ifndef SPELLCROSS_SILENT_REPLAY
+     UpdateCommanderRosterSelectionVisuals();
+     UpdateRosterSelectionVisuals();
++#endif
+     m_originalStrategicDirty = true;
+     if (m_originalStrategicUi && m_originalStrategicPanel)
+         m_originalStrategicPanel->Refresh(false);
+diff --git a/spellcross-remaster-main/source/forms/strategic/level_original_input.cpp b/spellcross-remaster-main/source/forms/strategic/level_original_input.cpp
+index 2565767029e4e3ae4bfde3df09b54ce54a03a2cc..c283d3ea43e78d666acf5b693ccaf014a8e50b23 100644
+--- a/spellcross-remaster-main/source/forms/strategic/level_original_input.cpp
++++ b/spellcross-remaster-main/source/forms/strategic/level_original_input.cpp
+@@ -787,70 +787,11 @@ void StrategicLevelFrame::OnOriginalStrategicLeftDown(wxMouseEvent& ev)
+         // Native Koupit button.
+         if (wxRect(496, 442, 69, 26).Contains(lx, ly))
+         {
+-            EnsureUnitCostsLoaded();
+-            int maxUnits = 32;
+-            int maxCommanders = 14;
+-            GetOriginalBuyLimits(maxUnits, maxCommanders);
+-
+-            if (m_originalBuySelectedUnitId >= 0)
+-            {
+-                int ownedUnits = 0;
+-                for (size_t i = 0; i < m_playerUnits.size(); ++i)
+-                    if (!IsTemporaryUnitIndex(i))
+-                        ++ownedUnits;
+-                const int cost = GetUnitBuyCost(m_originalBuySelectedUnitId);
+-                if (!spellcross_strategy::IsStrategicPurchasableUnitType(m_originalBuySelectedUnitId) ||
+-                    ownedUnits >= maxUnits || cost <= 0 || m_money < cost)
+-                    return;
+-
+-                // Keep the per-roster state vector aligned even when the player
+-                // reaches this page before ever opening Unit Management.
+-                while (m_unitStates.size() < m_playerUnits.size())
+-                {
+-                    UnitInstanceState existingState;
+-                    existingState.uid = m_nextRosterUid++;
+-                    m_unitStates.push_back(existingState);
+-                }
+-
+-                LevelData::PlayerUnitAdd add;
+-                add.unit_id = m_originalBuySelectedUnitId;
+-                add.count = 1;
+-                add.health = 100;
+-                add.extra = "-";
+-                m_playerUnits.push_back(add);
+-
+-                // The original manual and BUY screen both use a two-turn delay
+-                // for newly purchased permanent units.
+-                UnitInstanceState state;
+-                state.uid = m_nextRosterUid++;
+-                state.cooldown_turns = 2;
+-                state.cooldown_reason = 4;
+-                m_unitStates.push_back(state);
+-                if (!m_rosterRowUids.empty())
+-                    m_rosterRowUids.push_back(state.uid);
+-
+-                m_money -= cost;
+-            }
+-            else if (m_originalBuySelectedCommander >= 0 &&
+-                     m_originalBuySelectedCommander < static_cast<int>(m_availableCommanders.size()))
+-            {
+-                if (static_cast<int>(m_playerCommanders.size()) >= maxCommanders)
+-                    return;
+-                CommanderRec commander = m_availableCommanders[static_cast<size_t>(m_originalBuySelectedCommander)];
+-                if (commander.uid == 0)
+-                    commander.uid = m_nextCommanderUid++;
+-                m_playerCommanders.push_back(std::move(commander));
+-                m_availableCommanders.erase(
+-                    m_availableCommanders.begin() + m_originalBuySelectedCommander);
+-                m_originalBuySelectedCommander = -1;
+-            }
+-            else
+-            {
++            const bool unit = m_originalBuySelectedUnitId >= 0;
++            if (!PurchaseOriginalBuyRow(unit ? OriginalBuyRowKind::Unit : OriginalBuyRowKind::Commander,
++                    unit ? m_originalBuySelectedUnitId : m_originalBuySelectedCommander))
+                 return;
+-            }
+-
+-            SaveStrategicState();
+-            RefreshUI();
++            if (!unit) m_originalBuySelectedCommander = -1;
+             refreshRestored();
+             return;
+         }
+diff --git a/spellcross-remaster-main/source/forms/strategic/level_save.cpp b/spellcross-remaster-main/source/forms/strategic/level_save.cpp
+index 477cce9e939ee5e41e3a54adc2e93a14134b1dee..c99b585c832724f409c43be00291715411007750 100644
+--- a/spellcross-remaster-main/source/forms/strategic/level_save.cpp
++++ b/spellcross-remaster-main/source/forms/strategic/level_save.cpp
+@@ -1555,10 +1555,14 @@ static bool SaveStrategicStateFile(
+         }
+         f << "},\n";
+ 
+-        // completed array
++        // A load can change unordered_set iteration order. Write the same
++        // completed projects in stable order on every save.
++        const auto& completed = *g_researchPersistSave->completed;
++        std::vector<int> completedIds(completed.begin(), completed.end());
++        std::sort(completedIds.begin(), completedIds.end());
+         f << "    \"completed\": [";
+         bool firstC = true;
+-        for (const auto& id : *g_researchPersistSave->completed)
++        for (const auto id : completedIds)
+         {
+             if (!firstC) f << ", ";
+             firstC = false;
+@@ -2004,6 +2008,7 @@ bool StrategicLevelFrame::LoadStrategicStateFromPath(const std::filesystem::path
+ 
+         // A valid strategic save with zero owned sectors represents a defeat.
+         // Never silently restore Start(n) after the Other Side captured it.
++#ifndef SPELLCROSS_SILENT_REPLAY
+         if (spellcross_menu::Model(this))
+         {
+             auto* item = spellcross_menu::Model(this)->FindItem(ID_MENU_GAME_MODE_TOGGLE);
+@@ -2011,6 +2016,7 @@ bool StrategicLevelFrame::LoadStrategicStateFromPath(const std::filesystem::path
+         }
+         if (m_selectedTerritory >= 0)
+             SelectTerritoryById(m_selectedTerritory);
++#endif
+     }
+ 
+     return ok;
+diff --git a/spellcross-remaster-main/source/forms/strategic/level_units.cpp b/spellcross-remaster-main/source/forms/strategic/level_units.cpp
+index faa90dc100087884264b86de290b3c42f59bdf02..4eb719bc97f88e7dd60b7646fb3bbf5e88a23b66 100644
+--- a/spellcross-remaster-main/source/forms/strategic/level_units.cpp
++++ b/spellcross-remaster-main/source/forms/strategic/level_units.cpp
+@@ -1032,8 +1032,12 @@ void StrategicLevelFrame::OnUnitsAction(wxCommandEvent&)
+         // 2) Re-arm to another unit type from the drop-down
+ 
+         // Option 1: tech upgrade selected
++#ifdef SPELLCROSS_SILENT_REPLAY
++        const bool restoredUnits = true; // explicit upgrade selected by the player channel
++#else
+         const bool restoredUnits = m_originalStrategicUi &&
+             m_originalStrategicScreen == OriginalStrategicScreen::Units;
++#endif
+         if (m_unitsSelectedUpgrade >= 0 &&
+             ((m_unitsShopList && m_unitsShopList->GetSelectedItemCount() > 0) || restoredUnits))
+         {
+@@ -1118,6 +1122,8 @@ void StrategicLevelFrame::OnUnitsAction(wxCommandEvent&)
+             return;
+         }
+ 
++#ifndef SPELLCROSS_SILENT_REPLAY
++        // The player channel requires the explicit confirm_rearm order.
+         wxString fromName = GetUnitDisplayName(u.unit_id);
+         wxString toName = GetUnitDisplayName(toUnitId);
+ 
+@@ -1128,6 +1134,7 @@ void StrategicLevelFrame::OnUnitsAction(wxCommandEvent&)
+ 
+         if (result != wxYES)
+             return;
++#endif
+ 
+         // Original BIG_MAP.SAV stores the current type and pending re-arm type
+         // separately. Apply the type swap only when the timer completes.
+@@ -1143,22 +1150,16 @@ void StrategicLevelFrame::OnUnitsAction(wxCommandEvent&)
+     break;
+ 
+     case UNITS_TAB_INFO:
++#ifndef SPELLCROSS_SILENT_REPLAY
+         LeaveUnitsMode();
++#endif
+         return;
+ 
+     default:
+         break;
+     }
+ 
+-    SaveStrategicState();
+-    RefreshUI();
+-    RefreshUnitsRoster();
+-    RefreshUnitsShopList();
+-    RefreshUnitsInfo(m_unitsSelectedUnit);
+-    RefreshUnitsActionButton();
+-
+-    if (m_unitsLblMoneyValue)
+-        m_unitsLblMoneyValue->SetLabel(wxString::Format("%d", m_money));
++    RefreshAfterUnitOrder();
+ }
+ 
+ 
+@@ -1180,12 +1181,15 @@ void StrategicLevelFrame::OnUnitsDisband(wxCommandEvent&)
+     int cost = GetUnitBuyCost(u.unit_id);
+     int refund = cost > 0 ? cost / 2 : 0;
+ 
++#ifndef SPELLCROSS_SILENT_REPLAY
++    // The player channel requires the explicit confirm_disband order.
+     int result = spellcross_dialog_ui::ShowThemedMessage(
+         wxString::Format("Disband this unit for %d credits?", refund),
+         "Disband", wxYES_NO | wxICON_QUESTION, this);
+ 
+     if (result != wxYES)
+         return;
++#endif
+ 
+     m_money += refund;
+ 
+@@ -1215,8 +1219,14 @@ void StrategicLevelFrame::OnUnitsDisband(wxCommandEvent&)
+     m_unitsSelectedUpgrade = (m_unitsCurrentTab == UNITS_TAB_RECRUIT) ? 1 : -1;
+     m_unitsSelectedRearmUnitId = -1;
+ 
++    RefreshAfterUnitOrder();
++}
++
++void StrategicLevelFrame::RefreshAfterUnitOrder()
++{
+     SaveStrategicState();
+     RefreshUI();
++#ifndef SPELLCROSS_SILENT_REPLAY
+     RefreshUnitsRoster();
+     RefreshUnitsShopList();
+     RefreshUnitsInfo(m_unitsSelectedUnit);
+@@ -1224,6 +1234,7 @@ void StrategicLevelFrame::OnUnitsDisband(wxCommandEvent&)
+ 
+     if (m_unitsLblMoneyValue)
+         m_unitsLblMoneyValue->SetLabel(wxString::Format("%d", m_money));
++#endif
+ }
+ 
+ void StrategicLevelFrame::CompletePendingUnitOperation(size_t unitIndex)
+diff --git a/spellcross-remaster-main/source/fs_archive.cpp b/spellcross-remaster-main/source/fs_archive.cpp
+index 3a27e517a4a6f837bab11d369d9c8df277187e5c..5a620fe26edd59bd67a9e854d09c9b36b019c1ea 100644
+--- a/spellcross-remaster-main/source/fs_archive.cpp
++++ b/spellcross-remaster-main/source/fs_archive.cpp
+@@ -79,7 +79,6 @@ static bool looks_like_spellcross_lz(const uint8_t* buf, size_t len)
+ // load entire archive file
+ FSarchive::FSarchive(wstring path, int options)
+ {
+-	m_lzw = NULL;
+ 	m_fs_name = std::filesystem::path(path).filename().string();
+ 	Append(path, options);
+ }
+@@ -87,32 +86,29 @@ FSarchive::FSarchive(wstring path, int options)
+ // load more data to FS archive object
+ void FSarchive::Append(wstring path,int options)
+ {
+-	// try to open FS archive
+-	m_file_path = path;
+-	ifstream fr(path,ios::in | ios::binary);
++	// macOS port: use native paths and validate the on-disk directory before allocating.
++	const auto archive = filesystem::absolute(filesystem::path(path));
++	ifstream fr(archive, ios::binary | ios::ate);
+ 	if(!fr)
+-		throw runtime_error(string_format("Cannot open \"%ls\"!",path.c_str()));
+-
+-	// init LZW decoder?
+-	m_options = options;
+-	if(options & Options::DELZ_ALL && !m_lzw)
+-	{
+-		m_lzw = new LZWexpand(1000000);
+-		if(!m_lzw)
+-			throw runtime_error("Cannot create LZW decoder!");
+-	}
+-
+-	// get count of files in archive
++		throw runtime_error("Cannot open archive: " + archive.string());
++	const auto bytes = fr.tellg();
++	fr.seekg(0);
+ 	uint32_t count;
+-	fr.read((char*)&count,sizeof(uint32_t));
+-
+-	// rellocate file list
+-	m_files.reserve(m_files.size() + count);
++	constexpr size_t entry_size = 13 + 2 * sizeof(uint32_t);
++	if(!fr.read(reinterpret_cast<char*>(&count), sizeof(count)) ||
++		count > (static_cast<uint64_t>(bytes) - sizeof(count)) / entry_size)
++		throw runtime_error("Invalid FS directory");
++	if((options & Options::DELZ_ALL) && !m_lzw)
++		m_lzw = std::make_unique<LZWexpand>(1000000);
++	std::vector<std::unique_ptr<FSfile>> pending;
++	pending.reserve(count);
+ 
+ 	for(uint32_t i = 0; i < count; i++)
+ 	{	
+ 		// make file record
+-		FSfile *file = new FSfile();
++		auto file = std::make_unique<FSfile>();
++		file->archive_path = archive;
++		file->options = options;
+ 		
+ 		//read file name
+ 		char name[14];
+@@ -127,6 +123,8 @@ void FSarchive::Append(wstring path,int options)
+ 		// get file len
+ 		uint32_t aflen;
+ 		fr.read((char*)&aflen,sizeof(uint32_t));
++		if(!fr || uint64_t(afofs) + aflen > static_cast<uint64_t>(bytes))
++			throw runtime_error("Invalid FS member range");
+ 
+ 		// file position and size on FS
+ 		file->file_size = aflen;
+@@ -146,7 +144,8 @@ void FSarchive::Append(wstring path,int options)
+ 			file->data.resize(aflen);
+ 			streampos next = fr.tellg();
+ 			fr.seekg(afofs);
+-			fr.read((char*)file->data.data(),aflen);
++			if(!fr.read(reinterpret_cast<char*>(file->data.data()),aflen))
++				throw runtime_error("Incomplete FS member");
+ 			fr.seekg(next);
+ 
+ 			// optional deLZ of known types
+@@ -166,7 +165,6 @@ void FSarchive::Append(wstring path,int options)
+ 						auto &dec = m_lzw->Decode(cur.data(), cur.data() + cur.size());
+ 						if(dec.empty())
+ 						{
+-							delete file;
+ 							throw std::runtime_error(string_format("DeLZ of file \"%s\" failed!",name));
+ 						}
+ 						cur = dec;
+@@ -179,11 +177,11 @@ void FSarchive::Append(wstring path,int options)
+ 		}
+ 
+ 		// store file data to list
+-		m_files.push_back(file);
++		pending.push_back(std::move(file));
+ 	}
+-
+-	// close file
+-	fr.close();
++	m_files.reserve(m_files.size() + count);
++	for(auto& file : pending)
++		m_files.push_back(file.release());
+ }
+ 
+ // load file data for given file record if not loaded before
+@@ -193,22 +191,23 @@ int FSarchive::LoadFile(FSfile *fsfile)
+ 		return(0);
+ 
+ 	// try open FS archive
+-	ifstream fr(m_file_path,ios::in | ios::binary);
++	ifstream fr(fsfile->archive_path, ios::binary);
+ 	if(!fr)
+ 		return(1);
+ 
+ 	// load file data to buffer
+ 	fsfile->data.resize(fsfile->file_size);	
+ 	fr.seekg(fsfile->file_pos);
+-	fr.read((char*)fsfile->data.data(),fsfile->file_size);
++	if(!fr.read(reinterpret_cast<char*>(fsfile->data.data()), fsfile->file_size))
++		return(1);
+ 	fr.close();
+ 	
+ 	// optional deLZ of known types
+ 	if(m_lzw)
+ 	{
+ 		std::string ext = std::filesystem::path(fsfile->name).extension().string();
+-		if(m_options & Options::DELZ_LZ && ext.compare(".LZ") == 0
+-			|| m_options & Options::DELZ_LZ0 && ext.compare(".LZ0") == 0)
++		if((fsfile->options & Options::DELZ_LZ && ext == ".LZ")
++			|| (fsfile->options & Options::DELZ_LZ0 && ext == ".LZ0"))
+ 		{
+ 			std::vector<uint8_t> cur = fsfile->data;
+ 			const int kMaxDepth = 4;
+@@ -251,7 +250,7 @@ int FSarchive::FreeFileData(const char *name)
+ {
+ 	for(auto& file : m_files)
+ 	{
+-		if(_strcmpi(file->name.c_str(),name) == 0)
++		if(iequals(file->name,name))
+ 		{
+ 			FreeFileData(file);
+ 			return(0);
+@@ -274,9 +273,6 @@ FSarchive::~FSarchive()
+ 	for(auto & file : m_files)
+ 		delete file;
+ 	m_files.clear();
+-
+-	if(m_lzw)
+-		delete m_lzw;
+ }
+ 
+ // return files count
+@@ -300,7 +296,7 @@ int FSarchive::GetFile(const char* name, uint8_t** data, int* size)
+ {
+ 	for(auto & file : m_files)
+ 	{
+-		if (_strcmpi(file->name.c_str(), name) == 0)
++		if (iequals(file->name, name))
+ 		{
+ 			if(!file->is_loaded)
+ 			{
+@@ -334,8 +330,8 @@ string FSarchive::GetFile(const char* name)
+ 	int size;
+ 	if(GetFile(name, &data, &size))
+ 		return(text);
+-	text.resize(size);
+-	memcpy(&text[0],data,size);
++	if(size)
++		text.assign(reinterpret_cast<const char*>(data), size);
+ 	return(text);
+ }
+ 
+@@ -389,8 +385,18 @@ int FSarchive::DumpToFolder(const std::filesystem::path& folder, bool skip_exist
+ {
+         try
+         {
+-                std::filesystem::create_directories(folder);
+-                std::filesystem::path archive_dir = folder / GetFSname(false);
++                // A cache is flat. Reject unsafe paths before writing or pruning anything.
++                auto safe_name = [](const std::string& name) {
++                        return !name.empty() && name != "." && name != ".." &&
++                               name.find_first_of("/\\:") == std::string::npos;
++                };
++                const auto stem = GetFSname(false);
++                if(!safe_name(stem)) return 1;
++                std::filesystem::path archive_dir = folder / stem;
++                if(std::filesystem::is_symlink(archive_dir)) return 1;
++                for(const auto* file : m_files)
++                        if(!safe_name(file->name) || std::filesystem::is_symlink(archive_dir / file->name))
++                                return 1;
+                 std::filesystem::create_directories(archive_dir);
+ 
+                 // temp/<archive> is a cache mirror, not an overlay.  When the
+diff --git a/spellcross-remaster-main/source/fs_archive.h b/spellcross-remaster-main/source/fs_archive.h
+index 6096170b6a905d16006155dd270e7a715e611c93..d8e4867a841d754dd9a85bef92370391dd8194ea 100644
+--- a/spellcross-remaster-main/source/fs_archive.h
++++ b/spellcross-remaster-main/source/fs_archive.h
+@@ -30,6 +30,7 @@
+ #include <string>
+ #include <cstdint>
+ #include <filesystem>
++#include <memory>
+ #include "LZ_spell.h"
+ 
+ class FSarchive
+@@ -49,6 +50,9 @@ class FSarchive
+ 		class FSfile
+ 		{
+ 		public:
++			// macOS port: lazy reads must reopen the owning archive, even after Append.
++			std::filesystem::path archive_path;
++			int options;
+ 			bool is_loaded;
+ 			std::streampos file_pos;
+ 			uint32_t file_size;
+@@ -63,7 +67,7 @@ class FSarchive
+ 		int GetFile(const char* name, uint8_t** data, int* size);
+ 		int GetFile(std::string &name,uint8_t** data,int* size);
+ 		int GetFile(int id, uint8_t** data, int* size, const char** name=NULL);		
+-		inline std::string GetFile(const char* name);
++		std::string GetFile(const char* name);
+ 		std::string GetFile(std::string& name);
+ 		int FreeFileData(const char* name);
+ 		int FreeFileData(std::string name);
+@@ -76,10 +80,8 @@ class FSarchive
+ 
+ 	private:			
+ 		
+-		int m_options;
+-		std::wstring m_file_path;
+ 		std::string m_fs_name;
+-		LZWexpand* m_lzw;
++		std::unique_ptr<LZWexpand> m_lzw;
+ 		std::vector<FSfile*> m_files;
+ 		int LoadFile(FSfile* fsfile);
+ 		int FreeFileData(FSfile* fsfile);
+diff --git a/spellcross-remaster-main/source/fsu_archive.cpp b/spellcross-remaster-main/source/fsu_archive.cpp
+index d641b020b98af98748f69f33985706d39a291b27..f7e4bce98133441bfce6a44abee5d2d02d827355 100644
+--- a/spellcross-remaster-main/source/fsu_archive.cpp
++++ b/spellcross-remaster-main/source/fsu_archive.cpp
+@@ -29,10 +29,13 @@
+ #undef _HAS_STD_BYTE
+ #define _HAS_STD_BYTE 0
+ 
+-#include <atomic>
++#include <algorithm>
++#include <mutex>
++#include <numbers>
+ #include "fsu_archive.h"
+ #include "advanced_rendering.h"
+-#include "sprites.h"
++#include <cmath>
++#include <future>
+ #include "LZ_spell.h"
+ #include "other.h"
+ 
+@@ -44,102 +47,77 @@
+ 
+ using namespace std;
+ 
++// macOS port: packed little-endian records and decoded rows are not aligned.
++template<typename T>
++static T readPacked(uint8_t*& src)
++{
++	T value;
++	std::memcpy(&value, src, sizeof(value));
++	src += sizeof(value);
++	return value;
++}
++
+ //---------------------------------------------------------------------------
+ // load FS archive
+ //---------------------------------------------------------------------------
+ FSUarchive::FSUarchive(std::wstring &path,std::function<void(std::string)> status_item,std::function<void(size_t,size_t)> status_progress)
+ {
+ 	// try open file
+-	ifstream fr(path, ios::in | ios::binary | ios::ate);
++	ifstream fr(filesystem::path(path), ios::binary | ios::ate);
+ 	if (!fr.is_open())
+ 		throw runtime_error("FSUarchive: failed to open archive file!");
+ 
+ 	// read to local buffer and close
+-	streampos flen = fr.tellg();
++	const streamoff flen = fr.tellg();
++	if(flen < 8) throw runtime_error("Incomplete FSU header");
+ 	fr.seekg(0);
+ 	std::vector<uint8_t> data(flen);
+-	fr.read((char*)data.data(), flen);	
+-	fr.close();
+-
+-	// read total graphic resources count
+-	uint32_t units_count = *(uint32_t*)&data[4];
+-	
+-	
+-	// --- multithreaded load (was too slow):
+-	// max cores
+-	int cores = thread::hardware_concurrency();
+-    if (cores < 1) cores = 1;
+-    std::atomic<size_t> completed{0};
+-    if (status_progress) status_progress(0, units_count);
+-    // LoadResourceGroup reports each decoded resource after LoadResource returns.
+-    auto report = [&](std::string name) {
+-        if (status_item) status_item(std::move(name));
+-        if (status_progress) status_progress(++completed, units_count);
+-    };
+-	std::vector<std::thread> threads;
+-	std::vector<std::vector<FSU_resource*>> lists(cores);
+-
+-	// load/decode:
+-	for (int k = 0; k < cores; k++)
+-		threads.emplace_back(&FSUarchive::LoadResourceGroup,this,data.data(),k,units_count,cores,&lists[k],report);
+-
+-	// wait for threads
+-	for(auto & thread : threads)
+-		thread.join();
+-
+-	// merge results
+-	for(auto & batch : lists)
+-		list.insert(list.end(),batch.begin(),batch.end());
+-
++	if(!fr.read(reinterpret_cast<char*>(data.data()), flen))
++		throw runtime_error("Incomplete FSU archive");
++	uint8_t* header = data.data() + 4;
++	const auto count = readPacked<uint32_t>(header);
++	if(!count || count > (data.size() - 8) / 9) throw runtime_error("Invalid FSU directory");
++
++	// Keep archive order independent of CPU count. Join before computing global bounds.
++	list.resize(count);
++	const auto cores = (std::min)(count, (std::max)(1u, thread::hardware_concurrency()));
++	std::mutex progress;
++	size_t completed = 0;
++	if(status_progress) status_progress(0, count);
++	std::vector<std::future<void>> workers;
++	for(unsigned first = 0; first < cores; ++first)
++		workers.push_back(std::async(std::launch::async, [&, first] {
++			LZWexpand delz(100000);
++			for(size_t k = first; k < count; k += cores)
++			{
++				auto& res = list[k];
++				res = std::make_unique<FSU_resource>();
++				if(LoadResource(data.data(), data.size(), k, res.get(), &delz))
++					throw runtime_error("Cannot decode FSU resource " + std::to_string(k));
++				std::lock_guard lock(progress);
++				if(status_item) status_item(res->name);
++				if(status_progress) status_progress(++completed, count);
++			}
++		}));
++	for(auto& worker : workers) worker.get();
++	xmin = ymin = 65536;
++	xmax = ymax = 0;
++	for(const auto& res : list)
++		for(const auto* sprite : res->list)
++		{
++			xmin = (std::min)(xmin, sprite->x_min);
++			xmax = (std::max)(xmax, sprite->x_max);
++			ymin = (std::min)(ymin, sprite->y_ofs);
++			ymax = (std::max)(ymax, sprite->y_ofs + sprite->y_size);
++		}
+ }
+ 
+-//---------------------------------------------------------------------------
+-// Close FS archive
+-//---------------------------------------------------------------------------
+-FSUarchive::~FSUarchive()
+-{
+-	for(auto item : list)
+-		delete item;
+-	list.clear();
+-}
+-
+-//---------------------------------------------------------------------------
+-// Thread that loads multiple resources
+-//---------------------------------------------------------------------------
+-int FSUarchive::LoadResourceGroup(uint8_t* data, int first, int count, int step, std::vector<FSU_resource*> *list,std::function<void(std::string)> status_item)
+-{
+-	// read total graphic resources count
+-	uint32_t max_count = *(uint32_t*)&data[4];
+-
+-	// initialize LZW decoder
+-	// note: this object should not be destroyed for each sprite otherwise ti will be slow as hell!
+-	LZWexpand delz(100000);
+-
+-	for (unsigned k = first; k < max_count; k += step)
+-	{
+-		// make new unit record
+-		FSU_resource* res = new FSU_resource();
+-		
+-		// try decode
+-		LoadResource(data, k, res, &delz);
+-
+-		if(status_item)
+-			status_item(res->name);
+-
+-		// add to list
+-		list->push_back(res);
+-
+-		if (list->size() >= (unsigned)count)
+-			break;
+-	}
+-
+-	return(0);
+-}
++FSUarchive::~FSUarchive() = default;
+ 
+ //---------------------------------------------------------------------------
+ // Load item content into list
+ //---------------------------------------------------------------------------
+-int FSUarchive::LoadResource(uint8_t *data, int rid, FSU_resource *res, LZWexpand* delz)
++int FSUarchive::LoadResource(uint8_t *data, size_t size, size_t rid, FSU_resource *res, LZWexpand* delz)
+ {
+ 	int i,j,k;
+ 
+@@ -156,23 +134,20 @@ int FSUarchive::LoadResource(uint8_t *data, int rid, FSU_resource *res, LZWexpan
+ 	}
+ 
+ 	// get unit sprite list offset in FSU data
+-	res->offset = *(uint32_t*)head;
++	res->offset = readPacked<uint32_t>(head);
++	if(res->offset > size - 2) return 1;
+ 
+ 	// go to unit sprites list
+ 	uint8_t* plist = &data[res->offset];
+ 
+ 	// read total sprites count
+-	res->tot_sprites = *(uint16_t*)plist; plist += sizeof(uint16_t);
+-			
+-	// for each sprite
+-	xmin  =65536;
+-	xmax = 0;
+-	ymin = 65536;
+-	ymax = 0;
++	res->tot_sprites = readPacked<uint16_t>(plist);
++	if(!res->tot_sprites || res->tot_sprites > (size - res->offset - 2) / 9) return 1;
++	res->list.reserve(res->tot_sprites);
+ 	for (i = 0; i < res->tot_sprites; i++)
+ 	{
+ 		// make new sprite
+-		FSU_sprite* sprite = new FSU_sprite();
++		auto sprite = std::make_unique<FSU_sprite>();
+ 
+ 		// get sprite name
+ 		std::memset((void*)sprite->name, '\0', sizeof(sprite->name));
+@@ -180,10 +155,11 @@ int FSUarchive::LoadResource(uint8_t *data, int rid, FSU_resource *res, LZWexpan
+ 		plist += 3;
+ 		
+ 		// get sprite data offset in FSU
+-		uint32_t start = *(uint32_t*)plist; plist += sizeof(uint32_t);
++		uint32_t start = readPacked<uint32_t>(plist);
+ 
+ 		// get sprite data len
+-		uint16_t len = *(uint16_t*)plist; plist += sizeof(uint16_t);
++		uint16_t len = readPacked<uint16_t>(plist);
++		if(!len || size_t(start) + len > size) return 1;
+ 
+ 		// load compressed sprite data
+ 		uint8_t* src = &data[start];
+@@ -193,31 +169,24 @@ int FSUarchive::LoadResource(uint8_t *data, int rid, FSU_resource *res, LZWexpan
+ 
+ 		// try to decode sprite archive		
+ 		auto &spr = delz->Decode(src, srce);
+-		if (spr.empty())
+-		{
+-			// something has fucked while decompressing
+-			delete sprite;
+-			return(1);
+-		}
++		if(spr.size() < 4) return 1;
+ 
+ 		// sprite data local pointer
+ 		uint8_t* sd = spr.data();
+ 		
+ 		// === decode sprite ===
+ 		// get sprite heigth
+-		sprite->y_size = *(uint16_t*)sd; sd += sizeof(uint16_t);
++		sprite->y_size = readPacked<uint16_t>(sd);
+ 
+ 		// get sprite offset
+-		sprite->y_ofs = (int)*(int16_t*)sd; sd += sizeof(int16_t);
+-		if(sprite->y_ofs < ymin)
+-			ymin = sprite->y_ofs;
++		sprite->y_ofs = readPacked<int16_t>(sd);
+ 		
+ 		// sprite data end
+ 		uint8_t *se = spr.data() + spr.size();
+ 
+ 		// alloc decoded image data (maximum possible size)
+-		uint8_t *img_data = new uint8_t[spr.size()*2];
+-		uint8_t *img = img_data;
++		std::vector<uint8_t> image(spr.size() + sprite->y_size * 2 * sizeof(int));
++		uint8_t *img = image.data();
+ 
+ 		// for each line
+ 		int lxmax = 0;
+@@ -225,16 +194,15 @@ int FSUarchive::LoadResource(uint8_t *data, int rid, FSU_resource *res, LZWexpan
+ 		for (j = 0; j < sprite->y_size; j++)
+ 		{
+ 			// check for EOF (don't know why, but some are shorter that they should be)
+-			if(sd >= (se-4))
++			if(se - sd <= 4)
+ 			{
+-				*(int*)img = 0; img += sizeof(int);
+-				*(int*)img = 0; img += sizeof(int);
++				img += 2 * sizeof(int); // zero-filled empty row
+ 				continue;
+ 			}
+ 
+ 			// get line offset
+-			int ofs = (int)*(int16_t*)sd; sd += sizeof(int16_t);
+-			*(int*)img = ofs; img += sizeof(int);
++			int ofs = readPacked<int16_t>(sd);
++			std::memcpy(img, &ofs, sizeof(ofs)); img += sizeof(ofs);
+ 			
+ 			// reserve line line item
+ 			uint8_t* llen = img; img += sizeof(int);
+@@ -244,6 +212,7 @@ int FSUarchive::LoadResource(uint8_t *data, int rid, FSU_resource *res, LZWexpan
+ 
+ 			// get partial chunks count
+ 			int par = *sd++;
++			if(se - sd < ful*4 + par*8) return 1;
+ 
+ 			// detect minimal offset
+ 			if((ful || par) && ofs<lxmin)
+@@ -259,7 +228,6 @@ int FSUarchive::LoadResource(uint8_t *data, int rid, FSU_resource *res, LZWexpan
+ 			}			
+ 			img += ful*4;
+ 			sd += ful*4;
+-			uint8_t *md = sd+4;
+ 
+ 			// read partial chunks
+ 			uint8_t *imge = img;
+@@ -268,7 +236,7 @@ int FSUarchive::LoadResource(uint8_t *data, int rid, FSU_resource *res, LZWexpan
+ 				int m;
+ 				for (m = 0; m < 4; m++)
+ 				{
+-					if(md[m])
++					if(sd[4+m])
+ 						*img++ = 0x00;
+ 					else
+ 					{
+@@ -280,7 +248,6 @@ int FSUarchive::LoadResource(uint8_t *data, int rid, FSU_resource *res, LZWexpan
+ 					}
+ 				}
+ 				sd += 8;
+-				md += 8;
+ 			}
+ 			img = imge;
+ 
+@@ -288,42 +255,19 @@ int FSUarchive::LoadResource(uint8_t *data, int rid, FSU_resource *res, LZWexpan
+ 			int xlen = (int)(imge - (llen + sizeof(int)));
+ 
+ 			// store real line len
+-			*(int*)llen = xlen;
++			std::memcpy(llen, &xlen, sizeof(xlen));
+ 
+ 			// detect maximal line len
+ 			if(ofs + xlen>lxmax)
+ 				lxmax = ofs + xlen;
+ 		}
+ 
+-		// loose LZ decoder output buffer
+-		//delete[] spr;
+-
+-		// global ymax
+-		if(sprite->y_ofs + sprite->y_size > ymax)
+-			ymax = sprite->y_ofs + sprite->y_size;
+-
+-		// store x limits
+ 		sprite->x_min = lxmin;
+ 		sprite->x_max = lxmax;
+-
+-		// global xmin
+-		if(lxmin < xmin)
+-			xmin = lxmin;
+-
+-		// global xmax
+-		if(lxmax > xmax)
+-			xmax = lxmax;
+-
+-		// store image
+-		int img_data_len = (int)(img - img_data);
+-		sprite->data = new uint8_t[img_data_len];
+-		std::memcpy((void*)sprite->data, (void*)img_data, img_data_len);
+-
+-		// loose temp image buffer
+-		delete[] img_data;		
+-
+-		// store new sprite
+-		res->list.push_back(sprite);
++		const size_t bytes = img - image.data();
++		sprite->data = new uint8_t[bytes];
++		std::memcpy(sprite->data, image.data(), bytes);
++		res->list.push_back(sprite.release());
+ 	}
+ 
+ 	/*if(strcmp(res->name,"SRANG") == 0)
+@@ -365,7 +309,7 @@ int FSUarchive::LoadResource(uint8_t *data, int rid, FSU_resource *res, LZWexpan
+ 			// frames count
+ 			res->anim.frames = i / j;
+ 			// make list of azimuths
+-			res->anim.lists = new FSU_sprite ** [res->anim.azimuths];
++			res->anim.lists = new FSU_sprite ** [res->anim.azimuths]{};
+ 			// for each azimuth:
+ 			for (int azid = 0; azid < res->anim.azimuths; azid++)
+ 			{
+@@ -403,7 +347,7 @@ int FSUarchive::LoadResource(uint8_t *data, int rid, FSU_resource *res, LZWexpan
+ 			// frames count
+ 			res->anim.frames = res->tot_sprites / 13;
+ 			// make list of azimuths
+-			res->anim.lists = new FSU_sprite * *[res->anim.slopes];
++			res->anim.lists = new FSU_sprite * *[res->anim.slopes]{};
+ 			// for each azimuth:
+ 			for(int azid = 0; azid < res->anim.slopes; azid++)
+ 			{
+@@ -425,13 +369,14 @@ int FSUarchive::LoadResource(uint8_t *data, int rid, FSU_resource *res, LZWexpan
+ 					break;
+ 
+ 			// azimuths count
++			if(j == 0) return 1;
+ 			res->anim.azimuths = j;
+ 			// slopes count
+ 			res->anim.slopes = 0;
+ 			// frames count
+ 			res->anim.frames = res->tot_sprites / j;
+ 			// make list of azimuths
+-			res->anim.lists = new FSU_sprite * *[res->anim.azimuths];
++			res->anim.lists = new FSU_sprite * *[res->anim.azimuths]{};
+ 			// for each azimuth:
+ 			for (int azid = 0; azid < res->anim.azimuths; azid++)
+ 			{
+@@ -456,6 +401,7 @@ int FSUarchive::LoadResource(uint8_t *data, int rid, FSU_resource *res, LZWexpan
+ 			res->stat.azimuths = j;
+ 			// single slope only
+ 			res->stat.slopes = res->tot_sprites / j;
++			if(res->stat.slopes > std::size(res->stat.lists)) return 1;
+ 			// make list of standing sprites, one for each azimuth		
+ 			for (int sid = 0; sid < res->stat.slopes; sid++)
+ 			{
+@@ -474,8 +420,8 @@ int FSUarchive::LoadResource(uint8_t *data, int rid, FSU_resource *res, LZWexpan
+ FSU_resource *FSUarchive::GetResource(const char* name)
+ {
+ 	for (unsigned k = 0; k < list.size(); k++)
+-		if (_strcmpi(list[k]->name, name) == 0)
+-			return(list[k]);
++		if (iequals(list[k]->name, name))
++			return list[k].get();
+ 	return(NULL);
+ }
+ 
+@@ -540,17 +486,17 @@ int FSUarchive::SaveAuxData(std::wstring path)
+ 
+ 	// close file
+ 	fw.close();
+-
+-	return(0);
++	return fw.fail() ? 1 : 0;
+ }
+ 
+ // save auxiliary data asociated to FSU archive
+-int FSUarchive::LoadAuxData(std::wstring path)
++int FSUarchive::LoadAuxData(std::wstring path) try
+ {
+ 	// create file
+ 	ifstreamext fr(path,ios::in | ios::binary);
+ 	if(!fr.is_open())
+ 		return(1);
++	fr.exceptions(ios::badbit | ios::failbit);
+ 
+ 	// store last path
+ 	aux_data_path = path;
+@@ -621,6 +567,10 @@ int FSUarchive::LoadAuxData(std::wstring path)
+ 
+ 	return(0);
+ }
++catch(const std::ios_base::failure&)
++{
++	return 1;
++}
+ 
+ 
+ 
+@@ -636,6 +586,7 @@ FSU_resource::FSU_resource()
+ 		stat.lists[k] = NULL;
+ 	stat.azimuths = 0;
+ 	stat.slopes = 0;
++	anim.slopes = 0;
+ 	anim.azimuths = 0;
+ 	anim.frames = 0;	
+ 	anim.lists = NULL;
+@@ -723,7 +674,7 @@ int FSU_resource::GetStaticFireAzim(int slope,double angle)
+ 		auto &org = origins[aid];
+ 		double dx = org.x - xy0.x;
+ 		double dy = org.y - xy0.y;
+-		double da = abs(atan2(-dy,dx)*180.0/M_PI - angle);
++		double da = abs(atan2(-dy,dx)*180.0/std::numbers::pi - angle);
+ 		if(da < angle_min)
+ 		{
+ 			angle_min = da;
+@@ -744,7 +695,7 @@ int FSU_resource::GetAnimFireAzim(double angle)
+ 		auto& org = origins[aid];
+ 		double dx = org.x - xy0.x;
+ 		double dy = org.y - xy0.y;
+-		double da = abs(atan2(-dy,dx)*180.0/M_PI - angle);
++		double da = abs(atan2(-dy,dx)*180.0/std::numbers::pi - angle);
+ 		if(da < angle_min)
+ 		{
+ 			angle_min = da;
+@@ -819,9 +770,9 @@ void FSU_sprite::Render(uint8_t* buffer, uint8_t* buf_end, int buf_x_pos, int bu
+ 	for (int y = 0; y < y_size; y++)
+ 	{
+ 		// line x-offset
+-		int offset = *(int*)data; data += sizeof(int);
++		int offset = readPacked<int>(data);
+ 		// pixels count
+-		int count = *(int*)data; data += sizeof(int);
++		int count = readPacked<int>(data);
+ 
+ 		uint8_t *line_data = data;
+ 		for(int z = 0; z < zoom; z++)
+diff --git a/spellcross-remaster-main/source/fsu_archive.h b/spellcross-remaster-main/source/fsu_archive.h
+index de60093c3d54d45eeff0b635bb493797159ddc94..90970255b8e3a318b6305a8111b16bd243851150 100644
+--- a/spellcross-remaster-main/source/fsu_archive.h
++++ b/spellcross-remaster-main/source/fsu_archive.h
+@@ -30,7 +30,8 @@
+ #define fsu_archiveH
+ //---------------------------------------------------------------------------
+ #include "LZ_spell.h"
+-#include "sprites.h"
++// macOS port: archive decoding is independent of wxWidgets previews.
++#include <memory>
+ #include <vector>
+ #include <fstream>
+ #include <string>
+@@ -118,10 +119,9 @@ public:
+ class FSUarchive{
+ 	private:
+ 		// graphics resource list
+-		std::vector<FSU_resource*> list;		
+-		
+-		int LoadResource(uint8_t* data, int rid, FSU_resource* res, LZWexpand* delz);
+-		int LoadResourceGroup(uint8_t* data, int first, int count, int step, std::vector<FSU_resource*> *list,std::function<void(std::string)> status_item=NULL);
++		std::vector<std::unique_ptr<FSU_resource>> list;
++
++		int LoadResource(uint8_t* data, size_t size, size_t rid, FSU_resource* res, LZWexpand* delz);
+ 
+ 		std::wstring aux_data_path;
+ 
+diff --git a/spellcross-remaster-main/source/game_dialogs.h b/spellcross-remaster-main/source/game_dialogs.h
+index 268174d58a4085f6686d14a0255eba47ec9224fc..3cd279209e8b68c28f0ee4f9f8ca38fe075c8674 100644
+--- a/spellcross-remaster-main/source/game_dialogs.h
++++ b/spellcross-remaster-main/source/game_dialogs.h
+@@ -62,12 +62,21 @@ namespace spellcross_dialog_ui
+         return dialog.ShowModal();
+     }
+ 
++#ifdef SPELLCROSS_SILENT_REPLAY
++    int ReplayDecision(const wxString& title, const wxString& message);
++#endif
++
+     // Styled replacement for the strategic game's standard wxMessageBox calls.
+     // Preserve wxMessageBox's wxYES / wxNO / wxOK result contract so changing
+     // the presentation cannot alter counter-attacks or end-turn decisions.
+     inline int ShowThemedMessage(const wxString& message, const wxString& title,
+         long style, wxWindow* parent)
+     {
++#ifdef SPELLCROSS_SILENT_REPLAY
++        if (style & wxCANCEL) throw std::runtime_error("unsupported cancel prompt");
++        if ((style & wxYES_NO) == wxYES_NO) return ReplayDecision(title, message);
++        return wxOK;
++#endif
+         wxDialog dialog(parent, wxID_ANY, title, wxDefaultPosition,
+             wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
+         auto* layout = new wxBoxSizer(wxVERTICAL);
+diff --git a/spellcross-remaster-main/source/main.cpp b/spellcross-remaster-main/source/main.cpp
+index 3daaff1069ebb0d7ac2dbb46f0c0dce8bb853387..78974dabf52d725cd74be9d6f5fd5f82e6b4fc51 100644
+--- a/spellcross-remaster-main/source/main.cpp
++++ b/spellcross-remaster-main/source/main.cpp
+@@ -27,6 +27,22 @@
+ // 
+ // For compilers that support precompilation, includes "wx/wx.h".
+ //#define wxMSVC_VERSION_ABI_COMPAT
++#include "tactical_rng.h"
++#ifdef SPELLCROSS_SILENT_REPLAY
++#include "strategic_generated_spawn_rules.h"
++#include "main.h"
++#include "campaign_company_identity.h"
++#include "runtime_diagnostics.h"
++#include "display_settings.h"
++#include <stdexcept>
++
++// A non-owning controller on the replay's existing map, with no created
++// window, event bindings, timer, configuration reads or desktop callbacks.
++MainFrame::MainFrame(SpellMap* map, SpellData* data)
++    : spell_data(data), canvas(nullptr), spell_map(map) {}
++MainFrame::~MainFrame() { ResetDeploymentUI(); }
++void MainFrame::SetGameDifficulty(SpellMap::GameDifficulty difficulty) { spell_map->SetGameDifficulty(difficulty); }
++#else
+ #include <wx/wxprec.h>
+ //#include <wx/msw/wx.rc>
+ #ifndef WX_PRECOMP
+@@ -421,10 +437,13 @@ static bool OpenStrategicSaveFromPath(MainFrame* main, const std::filesystem::pa
+ 
+ 
+ static wxString BuildSpellcrossWindowTitle(SpellMap* map);
++#endif
+ 
+ bool MainFrame::LoadMapFromDefPath(const std::wstring& def_path, const std::vector<LevelData::PlayerUnitAdd>& player_units)
+ {
++#ifndef SPELLCROSS_SILENT_REPLAY
+     CloseTacticalUnitInfo();
++#endif
+     const auto map_name = std::filesystem::path(def_path).filename().string();
+     spellcross_diag::Log(spellcross_diag::Level::Info, "MAP",
+         "Loading mission=%s deployed_companies=%llu", map_name.c_str(),
+@@ -441,10 +460,13 @@ bool MainFrame::LoadMapFromDefPath(const std::wstring& def_path, const std::vect
+     {
+         spellcross_diag::Log(spellcross_diag::Level::Error, "MAP",
+             "Loading failed mission=%s reason=%s", map_name.c_str(), spell_map->GetLastError().c_str());
++#ifndef SPELLCROSS_SILENT_REPLAY
+         wxMessageBox(string_format("Loading Spellcross map file failed with error:\n%s", spell_map->GetLastError().c_str()), "Error", wxOK | wxICON_ERROR, this);
++#endif
+         return false;
+     }
+ 
++#ifndef SPELLCROSS_SILENT_REPLAY
+     SetTitle(BuildSpellcrossWindowTitle(spell_map));
+     spell_map->SetGamma(spellcross_display::Current().gamma);
+ 
+@@ -452,6 +474,11 @@ bool MainFrame::LoadMapFromDefPath(const std::wstring& def_path, const std::vect
+     OnViewLayer(dummy);
+ 
+     Refresh();
++#else
++    if (spell_map->start.empty() || !spell_data->units || player_units.empty()) return false;
++    for (const auto& entry : player_units)
++        if (entry.count != 1 || !spell_data->units->GetUnit(entry.unit_id)) return false;
++#endif
+ 
+     if (player_units.empty())
+         return true;
+@@ -550,7 +577,13 @@ bool MainFrame::LoadGeneratedStrategicBattleFromDtaPath(const std::wstring& dta_
+     const std::vector<LevelData::PlayerUnitAdd>& player_units,
+     const std::vector<int>& enemy_unit_ids, int enemy_level_min, int enemy_level_max)
+ {
++#ifndef SPELLCROSS_SILENT_REPLAY
+     CloseTacticalUnitInfo();
++#else
++    if (!spell_data || !spell_data->units || player_units.empty() || enemy_unit_ids.empty()) return false;
++    for (const auto& entry : player_units)
++        if (entry.count != 1 || !spell_data->units->GetUnit(entry.unit_id)) return false;
++#endif
+     if (!spell_map || !spell_data || dta_path.empty())
+         return false;
+ 
+@@ -566,14 +599,17 @@ bool MainFrame::LoadGeneratedStrategicBattleFromDtaPath(const std::wstring& dta_
+     std::wstring path = dta_path;
+     if (spell_map->Load(path, spell_data))
+     {
++#ifndef SPELLCROSS_SILENT_REPLAY
+         wxMessageBox(string_format("Loading Spellcross map DTA file failed with error:\n%s",
+             spell_map->GetLastError().c_str()), "Launch", wxOK | wxICON_ERROR, this);
++#endif
+         return false;
+     }
+ 
+     if (spell_map->x_size <= 0 || spell_map->y_size <= 0)
+         return false;
+ 
++#ifndef SPELLCROSS_SILENT_REPLAY
+     SetTitle(BuildSpellcrossWindowTitle(spell_map));
+     spell_map->SetGamma(spellcross_display::Current().gamma);
+ 
+@@ -581,6 +617,7 @@ bool MainFrame::LoadGeneratedStrategicBattleFromDtaPath(const std::wstring& dta_
+     OnViewLayer(dummy);
+ 
+     Refresh();
++#endif
+ 
+     // DOS random/counter-attack battles use the deployment crosses authored
+     // in the battlefield DTA's L6 (Alliance counter-attack positions).
+@@ -589,9 +626,11 @@ bool MainFrame::LoadGeneratedStrategicBattleFromDtaPath(const std::wstring& dta_
+     // FinishDeployment(), while scattered crosses alter the original layout.
+     if (spell_map->counter_attack_post_player.empty())
+     {
++#ifndef SPELLCROSS_SILENT_REPLAY
+         wxMessageBox("This battlefield has no authored Alliance counter-attack "
+                      "deployment positions (DTA layer L6).",
+                      "Launch", wxOK | wxICON_ERROR, this);
++#endif
+         return false;
+     }
+     spell_map->start = spell_map->counter_attack_post_player;
+@@ -681,9 +720,11 @@ bool MainFrame::LoadGeneratedStrategicBattleFromDtaPath(const std::wstring& dta_
+ 
+     if (enemySeeds.empty())
+     {
++#ifndef SPELLCROSS_SILENT_REPLAY
+         wxMessageBox("This DTA battlefield has neither usable authored Other Side "
+                      "posts (L5) nor a legal fallback deployment area.",
+                      "Launch", wxOK | wxICON_ERROR, this);
++#endif
+         return false;
+     }
+ 
+@@ -708,7 +749,7 @@ bool MainFrame::LoadGeneratedStrategicBattleFromDtaPath(const std::wstring& dta_
+     enemy_level_min = std::clamp(enemy_level_min, 1, 12);
+     enemy_level_max = std::clamp(enemy_level_max, enemy_level_min, 12);
+     const int baseEnemyLevel = std::max(enemy_level_min,
+-        enemy_level_min + std::rand() % (enemy_level_max - enemy_level_min + 1) - 1);
++        enemy_level_min + spellcross_tactical::rng::LegacyDraw() % (enemy_level_max - enemy_level_min + 1) - 1);
+     for (int unitId : enemy_unit_ids)
+     {
+         SpellUnitRec* unitRec = spell_data->units ? spell_data->units->GetUnit(unitId) : nullptr;
+@@ -722,7 +763,7 @@ bool MainFrame::LoadGeneratedStrategicBattleFromDtaPath(const std::wstring& dta_
+         unit->behave = MapUnitType::NormalUnit;
+         unit->is_enemy = 1;
+         unit->is_active = 1;
+-        unit->InitExperience(std::min(enemy_level_max, baseEnemyLevel + std::rand() % 3));
++        unit->InitExperience(std::min(enemy_level_max, baseEnemyLevel + spellcross_tactical::rng::LegacyDraw() % 3));
+         unit->man = std::max(1, unitRec->cnt);
+         unit->wounded = 0;
+         unit->morale = 100.0;
+@@ -739,12 +780,16 @@ bool MainFrame::LoadGeneratedStrategicBattleFromDtaPath(const std::wstring& dta_
+         ++enemySeedIndex;
+     }
+ 
++#ifdef SPELLCROSS_SILENT_REPLAY
++    if (enemySeedIndex != enemy_unit_ids.size()) return false;
++#else
+     if (enemySeedIndex == 0)
+     {
+         wxMessageBox("No valid Other Side units could be created for this generated battle.",
+             "Launch", wxOK | wxICON_ERROR, this);
+         return false;
+     }
++#endif
+ 
+     // Deploy the selected permanent Alliance companies exactly the same way as
+     // normal DEF missions, including strategic UID / formation / upgrade data.
+@@ -825,6 +870,7 @@ bool MainFrame::LoadGeneratedStrategicBattleFromDtaPath(const std::wstring& dta_
+     return first_deployed_player_unit != nullptr;
+ }
+ 
++#ifndef SPELLCROSS_SILENT_REPLAY
+ // File > Load custom map: treat a user-provided DEF as a standalone tactical
+ // mission (not a strategic LEVEL_XX.DEF). The normal mission loader resolves
+ // its referenced DTA, scripts, event units and sidecar resources.
+@@ -2528,6 +2574,7 @@ void MainFrame::OnSelectUnitView(wxCommandEvent& event)
+     }
+ }
+ 
++#endif
+ void MainFrame::OnTacticalRetreat()
+ {
+     if (!spell_map || !spell_map->IsLoaded() || !spell_map->isGameMode())
+@@ -2535,9 +2582,11 @@ void MainFrame::OnTacticalRetreat()
+ 
+     if (spell_map->start.empty())
+     {
++#ifndef SPELLCROSS_SILENT_REPLAY
+         wxMessageBox(
+             "This mission has no starting cross squares, so a safe retreat cannot be resolved.",
+             "Retreat", wxOK | wxICON_ERROR, this);
++#endif
+         return;
+     }
+ 
+@@ -2565,6 +2614,7 @@ void MainFrame::OnTacticalRetreat()
+         lossNames[name]++;
+     }
+ 
++#ifndef SPELLCROSS_SILENT_REPLAY
+     wxString message =
+         "Do you really want to retreat?\n\n"
+         "Only units standing on the starting cross squares will survive.";
+@@ -2590,6 +2640,7 @@ void MainFrame::OnTacticalRetreat()
+     if (confirm.ShowModal() != wxID_YES)
+         return;
+ 
++#endif
+     // Keep retreat casualties in the tactical unit list as dead units until
+     // strategic result collection runs.  That preserves normal loss statistics
+     // and lets the existing strategic UID synchronisation remove exactly the
+@@ -2615,6 +2666,7 @@ void MainFrame::OnTacticalRetreat()
+ }
+ 
+ 
++#ifndef SPELLCROSS_SILENT_REPLAY
+ // on change of map layer view
+ void MainFrame::OnViewLayer(wxCommandEvent&)
+ {
+@@ -2933,3 +2985,4 @@ bool MainFrame::CheckMessageState()
+ // tool page selected
+ 
+ // fill toolset ribbon
++#endif
+diff --git a/spellcross-remaster-main/source/main.h b/spellcross-remaster-main/source/main.h
+index 0bac7126f578bdbb6184857d8b3e2c05856fe49d..c157a507e33f757c12858d8b998c9b4498092a90 100644
+--- a/spellcross-remaster-main/source/main.h
++++ b/spellcross-remaster-main/source/main.h
+@@ -28,7 +28,10 @@
+ #ifndef MAIN_H
+ #define MAIN_H
+ 
+-#include "simpleini.h"
++#ifdef SPELLCROSS_SILENT_REPLAY
++#define SI_NO_CONVERSION // Only CSimpleIniA is used by the controller declarations.
++#endif
++#include "SimpleIni.h"
+ #include "spellcross.h"
+ #include "map.h"
+ #include "tactical_zoom.h"
+@@ -230,6 +233,9 @@ private:
+     int m_deployment_blink_ticks = 0;
+     void ResetDeploymentUI();
+     void SelectDeploymentUnit(size_t index);
++    enum class Placement { Blocked, Select, Swap, Place };
++    struct PlacementChoice { Placement action = Placement::Blocked; size_t other = 0; };
++    PlacementChoice ResolvePlacement(MapXY tile, bool swap) const;
+     void PlaceDeploymentUnit(MapXY tile, bool swap = false);
+     void FinishDeployment();
+     bool AutoDeployUnits();
+@@ -377,8 +383,12 @@ private:
+ 
+     // (ShowMessage / CheckMessageState moved to public section)
+ 
++#ifdef SPELLCROSS_SILENT_REPLAY
++    friend class CampaignSession;
++#else
+     // tick timer
+     wxTimer m_timer;
++#endif
+ 
+     // sub-forms
+     FormUnitOpts *form_unit_opts = NULL;
+diff --git a/spellcross-remaster-main/source/map.cpp b/spellcross-remaster-main/source/map.cpp
+index 09bc5c6da04e8b5b68a8c58c8c038b04bcd67b5e..f061db57e5707b1799557623c606ccdb74a21344 100644
+--- a/spellcross-remaster-main/source/map.cpp
++++ b/spellcross-remaster-main/source/map.cpp
+@@ -372,7 +372,7 @@ void MapSprite::SetL1(Sprite* sprite, int elev)
+ 			// The old random range sometimes returned exactly 0 HP, leaving
+ 			// a visible wall that subsequent DamageTarget() refused to hit.
+ 			const int halfHp = (std::max)(1, max_hp / 2);
+-			hp = (std::max)(1, (std::max)((10 * max_hp) / 100, rand() % halfHp));
++			hp = (std::max)(1, (std::max)((10 * max_hp) / 100, spellcross_tactical::rng::LegacyDraw() % halfHp));
+ 		}
+ 		else if (L1->is_destructed)
+ 			hp = 0;
+@@ -390,7 +390,7 @@ void MapSprite::SetL2(Sprite* sprite, int flags)
+ 		// init hit points
+ 		int max_hp = L2->destructible->hp;
+ 		if (L2->two_stage_desctruct && L2->is_destructed)
+-			hp = (std::max)((10 * max_hp) / 100, rand() % (max_hp / 2));
++			hp = (std::max)((10 * max_hp) / 100, spellcross_tactical::rng::LegacyDraw() % (max_hp / 2));
+ 		else if (L2->is_destructed)
+ 			hp = 0;
+ 		else
+@@ -786,7 +786,7 @@ void SpellMap::AdjustEnemyExperienceForDifficulty(MapUnit* enemy)
+ 	// distribution but clamp the representable result to rank 11.
+ 	base_rank = (std::clamp)(base_rank, 0, 12);
+ 
+-	int candidate_rank = base_rank + (std::rand() % 3);
++	int candidate_rank = base_rank + (spellcross_tactical::rng::LegacyDraw() % 3);
+ 	candidate_rank = (std::min)(candidate_rank, base_rank + 1);
+ 	candidate_rank = (std::clamp)(candidate_rank, 0, 11);
+ 	const int candidate_level = candidate_rank + 1;
+@@ -1002,7 +1002,7 @@ MapSound* SpellMap::GetRandomSound(double* left, double* right)
+ 		return(NULL);
+ 
+ 	// get random sound
+-	auto sound = list[rand() % list.size()];
++	auto sound = list[spellcross_tactical::rng::LegacyDraw() % list.size()];
+ 	auto pos = sound->GetPosition();
+ 
+ 	// relative sound position normalized to +-1.0
+diff --git a/spellcross-remaster-main/source/map.h b/spellcross-remaster-main/source/map.h
+index 69760cfd28ec5e7d1486ac0a82d76919d6c34cf4..58c7358c7f9b8600bfffbedf5fc28dc2ef1e385a 100644
+--- a/spellcross-remaster-main/source/map.h
++++ b/spellcross-remaster-main/source/map.h
+@@ -261,9 +261,12 @@ class SpellMap
+ {
+     friend struct SpellMapRestorationTestAccess;
+     friend struct TacticalReplayAccess;
++    int RenderSurface(wxBitmap* bitmap, std::vector<uint8_t>* bgr, int width, int height,
++        TScroll* scroll, SpellTool* tool, std::function<void()> hud_buttons_cb, int zoom, int scale);
+     // Diagnostic-only state, never serialized and disabled in normal play.
+     bool m_headless_replay = false;
+     unsigned m_replay_reaction_started = 0;
++    unsigned m_replay_tick = 0; // cumulative campaign clock, including resumed battles
+ public:
+ 	enum class GameDifficulty : int
+ 	{
+@@ -617,6 +620,8 @@ public:
+ 		
+ 		// current HUD buttons list
+ 		vector<SpellBtnHUD*> hud_buttons;
++		struct ReplayButton { int x, y; wxImage image; };
++		std::vector<ReplayButton> replay_buttons;
+ 		int hud_enabled;
+ 
+ 
+@@ -1135,10 +1140,13 @@ public:
+ 		int IvalidateTiles(vector<MapXY> tiles,std::function<void(std::string)> status_cb=NULL);
+ 		int RenderPrepare(TScroll* scroll=NULL);
+ 		vector<MapXY> GetVisibleTiles();
++		vector<MapXY> GetPlayerGoalMarkers() const;
+ 		tuple<int,int> GetMapSurfaceSize();
+ 		int isRenderSurfModified();
+ 		int CommitRenderSurfModified();		
+ 		int Render(wxBitmap &bmp, TScroll* scroll=NULL,SpellTool* tool=NULL,std::function<void(void)> hud_buttons_cb=NULL,int zoom_percent=100,int display_scale_percent=100);
++		// Packed, top-down BGR for a silent tactical replay. No window or display required.
++		int Render(std::vector<uint8_t>& bgr, int width, int height, int zoom_percent, int display_scale_percent);
+ 		int GetRender(uint8_t* buf, int x_size, int y_size, int x_pos, int y_pos);
+ 		void SetDefaultRenderFilter(uint8_t* filter);
+ 		void SetRenderFilter(uint8_t* filter);
+diff --git a/spellcross-remaster-main/source/other.cpp b/spellcross-remaster-main/source/other.cpp
+index c09c157c25847128dc75f577945a6fd77a045904..8d4ac2d89696edc37d78172caaf77f5e1f8d4d9e 100644
+--- a/spellcross-remaster-main/source/other.cpp
++++ b/spellcross-remaster-main/source/other.cpp
+@@ -29,14 +29,47 @@
+ #include <regex>
+ #include <limits>
+ #include <stdexcept>
++#include <algorithm>
++#include <chrono>
++#include <cmath>
++#include <cctype>
++#ifdef _WIN32
+ #include <Windows.h>
+-
++#else
++#include <bit>
++#include <iconv.h>
++
++// macOS port: wide strings are UTF-32, not the UTF-16 used by Win32.
++// Convert explicit byte counts so embedded NULs survive wide-to-UTF-8 conversion.
++static_assert(sizeof(wchar_t) == 4 && std::endian::native == std::endian::little);
++template<class String>
++static String transcode(const char* from, const char* to, const void* input, size_t bytes, size_t capacity)
++{
++    String result(capacity, 0);
++    iconv_t converter = iconv_open(to, from);
++    if (converter == (iconv_t)-1)
++        throw std::runtime_error("Unicode converter unavailable");
++    char* src = const_cast<char*>(static_cast<const char*>(input));
++    char* dst = reinterpret_cast<char*>(result.data());
++    size_t remaining = capacity * sizeof(typename String::value_type);
++    const auto errors = iconv(converter, &src, &bytes, &dst, &remaining);
++    iconv_close(converter);
++    if (errors != 0 || bytes != 0)
++        throw std::range_error("Invalid Unicode string");
++    result.resize(capacity - remaining / sizeof(typename String::value_type));
++    return result;
++}
++#endif
+ 
+ // Windows wchar_t uses UTF-16. Replace deprecated codecvt with strict conversions.
+ std::wstring char2wstring(const char* str)
+ {
+     if (!str)
+         throw std::invalid_argument("Null UTF-8 string");
++#ifndef _WIN32
++    const auto size = std::strlen(str);
++    return transcode<std::wstring>("UTF-8", "UTF-32LE", str, size, size);
++#else
+     const int required = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, str, -1, nullptr, 0);
+     if (required == 0)
+         throw std::range_error("Invalid UTF-8 string");
+@@ -46,6 +79,7 @@ std::wstring char2wstring(const char* str)
+         throw std::range_error("UTF-8 to UTF-16 conversion failed");
+     result.pop_back(); // Exclude the terminating NUL included by -1.
+     return result;
++#endif
+ }
+ 
+ std::wstring string2wstring(std::string str)
+@@ -61,6 +95,10 @@ std::string wstring2string(const std::wstring& str)
+     if (str.size() > static_cast<size_t>(std::numeric_limits<int>::max()))
+         throw std::length_error("UTF-16 string exceeds Windows API length limit");
+ 
++#ifndef _WIN32
++    const auto bytes = str.size() * sizeof(wchar_t);
++    return transcode<std::string>("UTF-32LE", "UTF-8", str.data(), bytes, bytes);
++#else
+     const int chars = static_cast<int>(str.size());
+     const int required = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS,
+         str.data(), chars, nullptr, 0, nullptr, nullptr);
+@@ -72,6 +110,7 @@ std::string wstring2string(const std::wstring& str)
+         str.data(), chars, result.data(), required, nullptr, nullptr) == 0)
+         throw std::range_error("UTF-16 to UTF-8 conversion failed");
+     return result;
++#endif
+ }
+ 
+ // Original Polish language tables use Windows-1250, not UTF-8.
+@@ -292,7 +331,7 @@ bool iequals(const std::string& a,const std::string& b)
+ {
+     return std::equal(a.begin(),a.end(),
+         b.begin(),b.end(),
+-        [](char a,char b) {
++        [](unsigned char a,unsigned char b) {
+             return std::tolower(a) == std::tolower(b);
+         });
+ }
+diff --git a/spellcross-remaster-main/source/other.h b/spellcross-remaster-main/source/other.h
+index f4a70c37fc66606683aabd06c3d005690b526c94..89c0920ebc1b4d256140380b000a000a1ad882ed 100644
+--- a/spellcross-remaster-main/source/other.h
++++ b/spellcross-remaster-main/source/other.h
+@@ -24,6 +24,9 @@
+ #ifndef other_H
+ #define other_H
+ 
++// macOS port: pass native filesystem paths to the binary stream constructors.
++#include <cstdint>
++#include <cstring>
+ #include <string>
+ #include <filesystem>
+ #include <fstream>
+@@ -93,7 +96,7 @@ public:
+     ofstreamext(std::string name,int options)
+         : std::ofstream(name,options) {};
+     ofstreamext(std::wstring name,int options)
+-        : std::ofstream(name,options) {};
++        : std::ofstream(std::filesystem::path(name),options) {};
+     ~ofstreamext() = default;
+     
+     int write(const char *data, long size) {
+@@ -161,7 +164,7 @@ public:
+     ifstreamext(std::string name,int options)
+         : std::ifstream(name,options) {};
+     ifstreamext(std::wstring name,int options)
+-        : std::ifstream(name,options) {};
++        : std::ifstream(std::filesystem::path(name),options) {};
+     ~ifstreamext() = default;
+ 
+     uint32_t read_u32(){
+@@ -177,7 +180,7 @@ public:
+     };
+ 
+     uint16_t read_u16() {
+-        uint16_t val;
++        uint16_t val{};
+         std::ifstream::read((char*)&val,sizeof(uint16_t));
+         return(val);
+     };
+@@ -204,9 +207,13 @@ public:
+     std::string read_str_p16()
+     {
+         uint16_t len = read_u16();
++        if(!*this || !len) {
++            setstate(std::ios::failbit);
++            return {};
++        }
+         std::string str(len,'\0');
+         std::ifstream::read(str.data(),len);
+-        str.resize(len-1);
++        str.pop_back();
+         return(str);
+     }
+ 
+diff --git a/spellcross-remaster-main/source/spell_filter.cpp b/spellcross-remaster-main/source/spell_filter.cpp
+index 9dd119bb335a66894c003bdab2e493fb6b7d5ac4..7ab5874c06b44599e47e4585aa906e9800159b87 100644
+--- a/spellcross-remaster-main/source/spell_filter.cpp
++++ b/spellcross-remaster-main/source/spell_filter.cpp
+@@ -23,7 +23,7 @@
+ 
+ #include "spell_filter.h"
+ 
+-//#include <filesystem>
++#include <filesystem>
+ #include <fstream>
+ #include <algorithm>
+ 
+@@ -87,7 +87,7 @@ void SpellFilterRec::SetFilter(uint8_t* pal,string name,double red,double green,
+ // save filter to Spellcross filter file (256 bytes long)
+ int SpellFilterRec::SaveFilter(wstring& path)
+ {
+-	ofstream fw(path,ios::out | ios::binary);
++	ofstream fw(std::filesystem::path(path),ios::out | ios::binary);
+ 	if(!fw.is_open())
+ 		return(1);
+ 	fw.write((char*)filter, sizeof(filter));
+diff --git a/spellcross-remaster-main/source/spell_font.cpp b/spellcross-remaster-main/source/spell_font.cpp
+index dbe6dc9e2423ad55868c79bb2be1d29a05d81dbb..9f7e3c23934bf4ef1d189952d5bf0f686cc6ca65 100644
+--- a/spellcross-remaster-main/source/spell_font.cpp
++++ b/spellcross-remaster-main/source/spell_font.cpp
+@@ -30,6 +30,7 @@
+ #include <vector>
+ #include <fstream>
+ #include <stdexcept>
++#include <filesystem>
+ #include <algorithm>
+ #include <limits>
+ 
+@@ -72,12 +73,12 @@ SpellFontSymbol::SpellFontSymbol(uint8_t** buf,uint8_t* buf_end,int sym_h)
+ 		name = get_string_null(buf,buf_end);
+ 
+ 		if(*buf >= buf_end)
+-			throw std::exception("Ivalid data in SimpleFont2.0 symbol!");
++			throw std::runtime_error("Invalid data in SimpleFont2.0 symbol!");
+ 		int sym_w = (int)(unsigned)**buf;(*buf)++;
+ 
+ 		// check data consistency
+-		if(*buf + 32*32 >= buf_end)
+-			throw std::exception("Ivalid data in SimpleFont2.0 symbol!");
++		if(buf_end - *buf <= 32*32)
++			throw std::runtime_error("Invalid data in SimpleFont2.0 symbol!");
+ 
+ 		// load pixels
+ 		pixels.resize(sym_h);
+@@ -103,16 +104,16 @@ SpellFontSymbol::SpellFontSymbol(uint8_t** buf,uint8_t* buf_end,int sym_h)
+ 
+ 		// get symbol size
+ 		if(*buf >= buf_end)
+-			throw std::exception("Ivalid data in FONT_001.FNT!");
++			throw std::runtime_error("Invalid data in FONT_001.FNT!");
+ 		int sym_w = (int)(unsigned)**buf;(*buf)++;
+ 		if(*buf >= buf_end)
+-			throw std::exception("Ivalid data in FONT_001.FNT!");
++			throw std::runtime_error("Invalid data in FONT_001.FNT!");
+ 		int sym_h = (int)(unsigned)**buf;(*buf)++;
+ 
+ 		// check data integrity
+ 		int sym_size = (sym_w/8 + (sym_w%8)?1:0)*sym_h;
+-		if(*buf + sym_size > buf_end)
+-			throw std::exception("Ivalid data in FONT_001.FNT!");
++		if(buf_end - *buf < sym_size)
++			throw std::runtime_error("Invalid data in FONT_001.FNT!");
+ 
+ 		// decode symbol pixels
+ 		name = "";
+@@ -165,7 +166,7 @@ SpellFont::SpellFont(uint8_t* data, int len)
+ 	
+ 	// get chars count
+ 	if(len < 1)
+-		throw std::exception("Ivalid data in FONT_001.FNT!");
++		throw std::runtime_error("Invalid data in FONT_001.FNT!");
+ 	int count = (int)((unsigned)data[0]);
+ 
+ 	// store font name
+@@ -176,7 +177,7 @@ SpellFont::SpellFont(uint8_t* data, int len)
+ 	m_max_x = 0;
+ 
+ 	if(3 > len)
+-		throw std::exception("Ivalid data in FONT_001.FNT!");
++		throw std::runtime_error("Invalid data in FONT_001.FNT!");
+ 	int sym_w = (int)(unsigned)data[1];
+ 	int sym_h = (int)(unsigned)data[2];
+ 
+@@ -216,7 +217,7 @@ SpellFont::SpellFont(uint8_t* data, int len)
+ SpellFont::SpellFont(std::wstring font_path)
+ {
+ 	// try open file
+-	ifstream fr(font_path.c_str(), ios::in | ios::binary | ios::ate);
++	ifstream fr(std::filesystem::path(font_path), ios::in | ios::binary | ios::ate);
+ 	if(!fr.is_open())
+ 		throw runtime_error("Cannot open font file!");
+ 
+@@ -234,7 +235,7 @@ SpellFont::SpellFont(std::wstring font_path)
+ 	const char *simple_font_mark = "SMfont_generV2.0";
+ 	const size_t mark_len = strlen(simple_font_mark);
+ 	if(data.size() < mark_len)
+-		throw std::exception("Ivalid data in font file!");
++		throw std::runtime_error("Invalid data in font file!");
+ 	int is_simple_font20 = memcmp(data.data(), simple_font_mark, mark_len) == 0;
+ 
+ 	if(!is_simple_font20)
+diff --git a/spellcross-remaster-main/source/spell_graphics.cpp b/spellcross-remaster-main/source/spell_graphics.cpp
+index b9ea1050510172682f047a6871444c2a10d8167c..9ba7ff2d378464c38434eb496e1a173cc7030f65 100644
+--- a/spellcross-remaster-main/source/spell_graphics.cpp
++++ b/spellcross-remaster-main/source/spell_graphics.cpp
+@@ -34,6 +34,7 @@
+ #include "wx/dcgraph.h"
+ #include "wx/dcbuffer.h"
+ #include <wx/rawbmp.h>
++#include <stdexcept>
+ #include <algorithm>
+ #include <cstring>
+ 
+@@ -591,7 +592,7 @@ SpellProjectile::SpellProjectile(SpellGraphicItem& glyph)
+ 	// identify projectile direction
+ 	int direction = hex2num(glyph.name[2]);
+ 	if(direction < 0 || direction > 15)
+-		throw std::exception("Invalid name of projection GFK file!");
++		throw std::runtime_error("Invalid name of projection GFK file!");
+ 
+ 	// init glyphs
+ 	for(int k = 0; k < 16; k++)
+diff --git a/spellcross-remaster-main/source/spell_map_event.cpp b/spellcross-remaster-main/source/spell_map_event.cpp
+index b3509f2a9ffc8a613bf61649c5b2071abea04f61..e077f77a626b40ada5e302a78ceffaa9f3224c37 100644
+--- a/spellcross-remaster-main/source/spell_map_event.cpp
++++ b/spellcross-remaster-main/source/spell_map_event.cpp
+@@ -24,6 +24,7 @@
+ #include "spell_map_event.h"
+ #include "spell_units.h"
+ #include "map.h"
++#include "tactical_rng.h"
+ #include "other.h"
+ #include <stdexcept>
+ #include <tuple>
+@@ -1005,7 +1006,7 @@ void SpellMapEvents::ResetEvents()
+ 	{
+ 		evt->is_done = false;
+ 		evt->next = NULL;
+-		evt->hide = evt->probability < rand()%101;
++		evt->hide = evt->probability < spellcross_tactical::rng::LegacyDraw() % 101;
+ 		for(auto & text : evt->texts)
+ 			text.is_done = false;
+ 		for(auto& unit : evt->units)
+diff --git a/spellcross-remaster-main/source/spell_midi.cpp b/spellcross-remaster-main/source/spell_midi.cpp
+index ead0eb9974ba291b70a690041082caabba1e9e8f..aba4623538fbbb4d6548a75b44f6768ef8f37682 100644
+--- a/spellcross-remaster-main/source/spell_midi.cpp
++++ b/spellcross-remaster-main/source/spell_midi.cpp
+@@ -179,7 +179,7 @@ int SpellMIDIfile::SaveAs(std::wstring path)
+ {
+     if(m_raw.empty())
+         return(1);
+-    ofstream fw(path,ios::out | ios::binary);
++    ofstream fw(std::filesystem::path(path),ios::out | ios::binary);
+     if(!fw)
+         return(1);
+     fw.write((char*)m_raw.data(),m_raw.size());
+@@ -322,7 +322,7 @@ int SpellMIDI::Play(std::string name)
+ int SpellMIDI::Play(std::wstring path)
+ {
+     // read file local buffer and close
+-    ifstream fr(path,ios::in | ios::binary | ios::ate);
++    ifstream fr(std::filesystem::path(path),ios::in | ios::binary | ios::ate);
+     if(!fr)
+         return(1);
+     streampos flen = fr.tellg();
+diff --git a/spellcross-remaster-main/source/spell_units.cpp b/spellcross-remaster-main/source/spell_units.cpp
+index 9b39228e6c522882409ecd874fdaffe8a1e5ffaf..e6164c5b009a5ae0c8d1a263975bb6254f2bca70 100644
+--- a/spellcross-remaster-main/source/spell_units.cpp
++++ b/spellcross-remaster-main/source/spell_units.cpp
+@@ -36,6 +36,7 @@
+ #include "spellcross.h"
+ #include "spell_map_event.h"
+ #include "map.h"
++#include "tactical_rng.h"
+ #include <sstream>
+ #include <vector>
+ #include <stdexcept>
+@@ -1519,7 +1520,7 @@ int MapUnit::InitExperience(int level)
+ 	int lev_a = unit->GetExperiencePts(experience_level);
+ 	int lev_b = unit->GetNextExperiencePts(experience_level);
+ 	int half_interval = (lev_b - lev_a)/2;
+-	experience = lev_a + (half_interval > 0 ? rand()%half_interval : 0);
++	experience = lev_a + (half_interval > 0 ? spellcross_tactical::rng::LegacyDraw() % half_interval : 0);
+ 
+ 	return(experience);
+ }
+@@ -2182,7 +2183,7 @@ MapUnit::AttackResult MapUnit::DamageTarget(MapUnit* target)
+ 
+ 	auto rnd = [](int exclusive) -> int
+ 	{
+-		return exclusive > 0 ? (std::rand() % exclusive) : 0;
++		return exclusive > 0 ? (spellcross_tactical::rng::LegacyDraw() % exclusive) : 0;
+ 	};
+ 	auto rank_of = [](const MapUnit* u) -> int
+ 	{
+diff --git a/spellcross-remaster-main/source/spell_video.cpp b/spellcross-remaster-main/source/spell_video.cpp
+index c2be3bc85bea7e1be1dd110ea201f8bcdd198b55..f564881ef122a2f1da918211ad47d3b8cd6a9e6c 100644
+--- a/spellcross-remaster-main/source/spell_video.cpp
++++ b/spellcross-remaster-main/source/spell_video.cpp
+@@ -130,7 +130,7 @@ std::vector<std::string> SpellVideoResources::GetNames(std::string wild)
+ SpellVideo::SpellVideo(std::wstring path)
+ {
+ 	// try open file
+-	ifstream fr(path.c_str(),ios::in | ios::binary | ios::ate);
++	ifstream fr(std::filesystem::path(path),ios::in | ios::binary | ios::ate);
+ 	if(!fr.is_open())
+ 		throw runtime_error("Cannot open video file!");
+ 
+@@ -160,7 +160,7 @@ SpellVideo::SpellVideo(std::wstring path)
+ 	{		
+ 		// try open complement wave file
+ 		std::wstring wave_path = std::filesystem::path(path).replace_extension("").wstring();
+-		ifstream frw(wave_path.c_str(),ios::in | ios::binary | ios::ate);
++		ifstream frw(std::filesystem::path(wave_path),ios::in | ios::binary | ios::ate);
+ 		if(!frw.is_open())
+ 			throw runtime_error("Cannot open complement wave file!");
+ 
+@@ -197,7 +197,7 @@ SpellVideo::SpellVideo(FSarchive* fs,std::string name)
+ 	uint8_t *v_data;
+ 	int v_size;
+ 	if(fs->GetFile(name, &v_data, &v_size))
+-		throw runtime_error(string_format("Loading video file: video file \"%s\" not found in archive!",name));
++		throw runtime_error(string_format("Loading video file: video file \"%s\" not found in archive!",name.c_str()));
+ 	
+ 	std::string ext = std::filesystem::path(name).extension().string();
+ 	std::transform(ext.begin(), ext.end(), ext.begin(), ::toupper);
+@@ -219,7 +219,7 @@ SpellVideo::SpellVideo(FSarchive* fs,std::string name)
+ 		{
+ 			std::string audio_name = std::filesystem::path(name).replace_extension("").string();
+ 			if(fs->GetFile(audio_name,&a_data,&a_size))
+-				throw runtime_error(string_format("Loading video file: complement audio file \"%s\" not found in archive!",audio_name));
++				throw runtime_error(string_format("Loading video file: complement audio file \"%s\" not found in archive!",audio_name.c_str()));
+ 		}
+ 
+ 		// try decode
+@@ -646,7 +646,7 @@ int SpellVideo::SaveFrames(std::wstring folder_path)
+ 		auto frame = &frames[fid];
+ 
+ 		// frame path
+-		wstring path = std::filesystem::path(folder_path) / std::filesystem::path(string_format("frame_%04d.raw",fid));
++		const auto path = std::filesystem::path(folder_path) / string_format("frame_%04d.raw",fid);
+ 
+ 		// store frame file
+ 		ofstream fw(path,ios::out | ios::binary);
+@@ -657,7 +657,7 @@ int SpellVideo::SaveFrames(std::wstring folder_path)
+ 	}
+ 
+ 	// store frame file
+-	wstring path = std::filesystem::path(folder_path) / std::filesystem::path("audio.raw");
++	const auto path = std::filesystem::path(folder_path) / "audio.raw";
+ 	ofstream fw(path,ios::out | ios::binary);
+ 	if(!fw.is_open())
+ 		return(1);
+diff --git a/spellcross-remaster-main/source/spellcross.cpp b/spellcross-remaster-main/source/spellcross.cpp
+index 22079aec48b4945c2ecf29660b90647b1144ad10..012934c16aec49d8055f753beb233126f8aaf32c 100644
+--- a/spellcross-remaster-main/source/spellcross.cpp
++++ b/spellcross-remaster-main/source/spellcross.cpp
+@@ -106,7 +106,7 @@ vector<SpellDefCmd*>& SpellDefSection::GetData()
+ SpellDEF::SpellDEF(wstring &path)
+ {
+ 	// try open file
+-	ifstream fr(path.c_str(), ios::in | ios::binary | ios::ate);
++	ifstream fr(std::filesystem::path(path), ios::in | ios::binary | ios::ate);
+ 	if (!fr.is_open())
+ 		throw runtime_error("Cannot open DEF file!");
+ 
+@@ -654,11 +654,14 @@ SpellData::SpellData(const SpellDataFiles& files,wstring& spec_path,std::functio
+ 			this->~SpellData();
+ 			if(status_list)
+ 				status_list("   - failed!");
+-			throw runtime_error(string_format("Loading \"%ls\" archive failed (%s)!",path,error.what()));
++			throw runtime_error(string_format("Loading \"%ls\" archive failed (%s)!",path.c_str(),error.what()));
+ 		}
+ 
+ 		// try load aux FS data
+-		wstring aux_path = std::filesystem::path(spec_path) / std::filesystem::path(name);
++		auto overlay = std::filesystem::path(spec_path) / name;
++		// Reloaded ships PUST.fs and DEVAST.fs alongside T11.FS.
++		if (!std::filesystem::exists(overlay)) overlay.replace_extension(".fs");
++		wstring aux_path = overlay.wstring();
+ 		try{			
+ 			terrain_fs->Append(aux_path);
+ 		}catch(...){
+@@ -989,14 +992,13 @@ SpellData::~SpellData()
+ // auto build sprite context from all available spellcross maps
+ int SpellData::BuildSpriteContextOfMaps(wstring folder, string terrain_name,std::function<void(std::string)> status_cb)
+ {
+-	// for each file in given folder:
+ 	int count = 0;
+ 	for(const auto& entry : std::filesystem::directory_iterator(folder))
+-	{		
+-		if(wildcmp("*.DTA",wstring2string(entry.path().filename()).c_str()))
++	{
++		const auto name = wstring2string(entry.path().filename().wstring());
++		if(wildcmp("*.DTA",name.c_str()))
+ 		{
+-			// this seems to be a map data file
+-			wstring map_path = entry.path();
++			wstring map_path = entry.path().wstring();
+ 			
+ 			// try to load map
+ 			SpellMap map;				
+@@ -1010,7 +1012,6 @@ int SpellData::BuildSpriteContextOfMaps(wstring folder, string terrain_name,std:
+ 				continue;
+ 			}
+ 
+-			string name = wstring2string(entry.path().filename());
+ 			string status = string_format("Processing map #%d: %s",++count, name.c_str());
+ 			if(status_cb)
+ 				status_cb(status);
+@@ -1033,14 +1034,13 @@ int SpellData::BuildSpriteContextOfMaps(wstring folder, string terrain_name,std:
+ // auto build house objects (DMAx_xxx tiles) from all available spellcross maps
+ int SpellData::BuildHouseObjectsOfMaps(wstring folder,string terrain_name,std::function<void(std::string)> status_cb)
+ {
+-	// for each file in given folder:
+ 	int count = 0;
+ 	for(const auto& entry : std::filesystem::directory_iterator(folder))
+ 	{
+-		if(wildcmp("*.DTA",wstring2string(entry.path().filename()).c_str()))
++		const auto name = wstring2string(entry.path().filename().wstring());
++		if(wildcmp("*.DTA",name.c_str()))
+ 		{
+-			// this seems to be a map data file
+-			wstring map_path = entry.path();
++			wstring map_path = entry.path().wstring();
+ 
+ 			// try to load map
+ 			SpellMap map;
+@@ -1054,7 +1054,6 @@ int SpellData::BuildHouseObjectsOfMaps(wstring folder,string terrain_name,std::f
+ 				continue;
+ 			}
+ 
+-			string name = wstring2string(entry.path().filename());
+ 			string status = string_format("Processing map #%d: %s",++count,name.c_str());
+ 			if(status_cb)
+ 				status_cb(status);
+diff --git a/spellcross-remaster-main/source/spellcross.h b/spellcross-remaster-main/source/spellcross.h
+index af8c23d9169ee36afabaac0314503c9d06648d38..f35cd8f7d42baae4b0722b8a2bf401571c797ad4 100644
+--- a/spellcross-remaster-main/source/spellcross.h
++++ b/spellcross-remaster-main/source/spellcross.h
+@@ -25,7 +25,9 @@
+ 
+ #pragma once
+ 
++#ifdef _WIN32
+ #include "windows.h"
++#endif
+ #include "cstdint"
+ #include <vector>
+ #include <list>
+diff --git a/spellcross-remaster-main/source/sprites.cpp b/spellcross-remaster-main/source/sprites.cpp
+index e498b6eba76af6d45c37324325854841309db933..30c88c13538dd6da696a59f137c64532aa6e10e9 100644
+--- a/spellcross-remaster-main/source/sprites.cpp
++++ b/spellcross-remaster-main/source/sprites.cpp
+@@ -35,9 +35,9 @@
+ #include "fsu_archive.h"
+ #include "map_types.h"
+ #include "map.h"
++#include "tactical_rng.h"
+ #include "spellcross.h"
+ 
+-#include "simpleini.h"
+ #include <string>
+ #include <vector>
+ #include <stdexcept>
+@@ -1277,7 +1277,7 @@ int Sprite::ShuffleContext()
+ 				int lsize = list.size();
+ 				if(lsize > 1)
+ 				{
+-					int id = rand() % lsize;
++					int id = spellcross_tactical::rng::LegacyDraw() % lsize;
+ 					auto temp = list[0];
+ 					list[0] = list[id];
+ 					list[id] = temp;
+@@ -1956,7 +1956,7 @@ Sprite* Terrain::GetSpriteWild(const char* wild, WildMode mode)
+ 			if(wildcmp(wild,sprites[k]->name.c_str()))
+ 				list[count++] = sprites[k];
+ 		if(count)
+-			ret = list[rand()%count];
++			ret = list[spellcross_tactical::rng::LegacyDraw() % count];
+ 		delete[] list;
+ 		return(ret);
+ 	}
+@@ -2370,7 +2370,7 @@ int Terrain::UpdateSpriteContext(std::function<void(std::string)> status_cb)
+ 		ref->ClearContext(2);
+ 		ref->ClearContext(3);*/
+ 
+-		string status = string_format("Processing sprite #%d: %s", ref->GetIndex(), ref->name);
++		string status = string_format("Processing sprite #%d: %s", ref->GetIndex(), ref->name.c_str());
+ 		if(status_cb)
+ 			status_cb(status);
+ 		
+@@ -2398,7 +2398,7 @@ int Terrain::UpdateSpriteContext(std::function<void(std::string)> status_cb)
+ 	// for each sprite:
+ 	for(auto const& ref : sprites)
+ 	{						
+-		string status = string_format("Verifying context for sprite #%d: %s",ref->GetIndex(),ref->name);
++		string status = string_format("Verifying context for sprite #%d: %s",ref->GetIndex(),ref->name.c_str());
+ 		if(status_cb)
+ 			status_cb(status);
+ 
+diff --git a/spellcross-remaster-main/source/tactical/map_ai_groups.cpp b/spellcross-remaster-main/source/tactical/map_ai_groups.cpp
+index 63d1f46c2cdfa209cc1f7c6f20b3fd4397f9db45..171b02daf80ad9e91ee9e38dc3cb24187c2e6b3f 100644
+--- a/spellcross-remaster-main/source/tactical/map_ai_groups.cpp
++++ b/spellcross-remaster-main/source/tactical/map_ai_groups.cpp
+@@ -26,6 +26,7 @@
+ 
+ 
+ #include "../map.h"
++#include "../tactical_rng.h"
+ #include "../runtime_diagnostics.h"
+ #include "../tactical_navigation_rules.h"
+ #include "../tactical_ai_group_rules.h"
+@@ -1782,7 +1783,7 @@ MapXY SpellMap::PrepareEnemyScoutGoal(AITacticalGroup& group)
+     const auto reachable = unit_range->FindScoutRange(leader);
+     const auto frontier = spellcross_tactical::AIScoutFrontier(reachable, leader->coor);
+     if (!frontier.empty())
+-        group.target_pos = frontier[static_cast<std::size_t>(rand()) % frontier.size()];
++        group.target_pos = frontier[static_cast<std::size_t>(spellcross_tactical::rng::LegacyDraw()) % frontier.size()];
+     return group.target_pos;
+ }
+ 
+@@ -1840,7 +1841,7 @@ MapXY SpellMap::ResolveEnemyGroupGoal(AITacticalGroup& group)
+             // Legacy order 1 chooses its own exploratory destination.  Do not
+             // reuse the DTA counter-attack-position layer as patrol waypoints.
+             if (x_size > 2 && y_size > 2)
+-                group.target_pos = MapXY(1 + rand() % (x_size - 2), 1 + rand() % (y_size - 2));
++                group.target_pos = MapXY(1 + spellcross_tactical::rng::LegacyDraw() % (x_size - 2), 1 + spellcross_tactical::rng::LegacyDraw() % (y_size - 2));
+         }
+         return group.target_pos;
+     }
+@@ -1909,9 +1910,9 @@ MapUnit* SpellMap::SelectGroupAttackTarget(MapUnit* enemy, const AITacticalGroup
+         {
+             // 0xAB7C1..0xAB857: one 0..5 roll with the difficulty/side sign.
+             if (GetGameDifficulty() == GameDifficulty::HARD)
+-                effect.difficulty_adjustment = std::rand() % 6;
++                effect.difficulty_adjustment = spellcross_tactical::rng::LegacyDraw() % 6;
+             else if (GetGameDifficulty() == GameDifficulty::EASY)
+-                effect.difficulty_adjustment = -(std::rand() % 6);
++                effect.difficulty_adjustment = -(spellcross_tactical::rng::LegacyDraw() % 6);
+         }
+         const int base_effect = retail::WeaponEffect(effect);
+         if (base_effect <= 0)
+@@ -2372,7 +2373,7 @@ bool SpellMap::MoveEnemyRandomly(MapUnit* enemy, const AITacticalGroup& group)
+     }
+     while (!candidates.empty())
+     {
+-        size_t idx = (size_t)(rand() % candidates.size());
++        size_t idx = (size_t)(spellcross_tactical::rng::LegacyDraw() % candidates.size());
+         MapXY t = candidates[idx];
+         candidates.erase(candidates.begin() + idx);
+         if (StartMove_NoRangeCheck(enemy, t))
+diff --git a/spellcross-remaster-main/source/tactical/map_ai_turn.cpp b/spellcross-remaster-main/source/tactical/map_ai_turn.cpp
+index 0fae275418bf061f4b924893da7a689c77f31ec2..e4e3a1804797b36ac5dde711c482d5bc0946b1ef 100644
+--- a/spellcross-remaster-main/source/tactical/map_ai_turn.cpp
++++ b/spellcross-remaster-main/source/tactical/map_ai_turn.cpp
+@@ -406,7 +406,7 @@ bool SpellMap::PanicTurnStep()
+ 		};
+ 
+ 		// Try to move as far as possible in a random direction. Use StartMove_NoRangeCheck (sync) to respect AP/path rules.
+-		int start_angle = rand() & 7;
++		int start_angle = spellcross_tactical::rng::LegacyDraw() & 7;
+ 		bool moved = false;
+ 		for (int pass = 0; pass < 8 && !moved; pass++)
+ 		{
+@@ -449,7 +449,7 @@ bool SpellMap::PanicTurnStep()
+ 			unit_range->ResultLock(true);
+ 
+ 			static const int dirs[8][2] = { {1,0},{-1,0},{0,1},{0,-1},{1,1},{-1,-1},{1,-1},{-1,1} };
+-			int did = rand() & 7;
++			int did = spellcross_tactical::rng::LegacyDraw() & 7;
+ 			int dirx = dirs[did][0];
+ 			int diry = dirs[did][1];
+ 
+diff --git a/spellcross-remaster-main/source/tactical/map_combat.cpp b/spellcross-remaster-main/source/tactical/map_combat.cpp
+index f48f8674de0fb8626f6e2bdebcbdab5193b64a25..80635ec4606be8a6e9ba7d04e9fac87771dfb679 100644
+--- a/spellcross-remaster-main/source/tactical/map_combat.cpp
++++ b/spellcross-remaster-main/source/tactical/map_combat.cpp
+@@ -213,7 +213,7 @@ static int _dos_morale_jitter(int base)
+ 	if (base <= 0) return 0;
+ 	const int low = (3 * base) / 4;
+ 	const int span = 2 * (base - low);
+-	return low + (span > 0 ? (std::rand() % span) : 0);
++	return low + (span > 0 ? (spellcross_tactical::rng::LegacyDraw() % span) : 0);
+ }
+ 
+ static int _morale_rank(const MapUnit* unit)
+@@ -293,12 +293,12 @@ void SpellMap::ApplyMoraleSpecialAction(MapUnit* caster)
+ 				(difficulty == GameDifficulty::EASY && !caster->is_enemy);
+ 			const bool penalized = (difficulty == GameDifficulty::HARD && !caster->is_enemy) ||
+ 				(difficulty == GameDifficulty::EASY && caster->is_enemy);
+-			const int chance_bonus = favored ? std::rand() % 16 : 0;
+-			if (std::rand() % 100 > spellcross_tactical::predator_blast::HitChance(attack, defence, chance_bonus))
++			const int chance_bonus = favored ? spellcross_tactical::rng::LegacyDraw() % 16 : 0;
++			if (spellcross_tactical::rng::LegacyDraw() % 100 > spellcross_tactical::predator_blast::HitChance(attack, defence, chance_bonus))
+ 				continue;
+-			const int attack_roll = std::rand() % 6;
+-			const int defence_roll = std::rand() % 6;
+-			const int effect_bonus = favored ? std::rand() % 6 : penalized ? -(std::rand() % 6) : 0;
++			const int attack_roll = spellcross_tactical::rng::LegacyDraw() % 6;
++			const int defence_roll = spellcross_tactical::rng::LegacyDraw() % 6;
++			const int effect_bonus = favored ? spellcross_tactical::rng::LegacyDraw() % 6 : penalized ? -(spellcross_tactical::rng::LegacyDraw() % 6) : 0;
+ 			const int effect = spellcross_tactical::predator_blast::Lethality(attack, defence, attack_roll, defence_roll, effect_bonus);
+ 			const auto damage = spellcross_tactical::predator_blast::Apply(target->man, target->unit->cnt, target->damage_remainder,
+ 				effect, target->unit->die_action_params[2] != 0);
+@@ -337,7 +337,7 @@ void SpellMap::ApplyMoraleSpecialAction(MapUnit* caster)
+ 		// Original special-effect resistance: experience rank reduces the 90%
+ 		// base chance, but every target always retains at least a 10% chance.
+ 		const int chance = (std::max)(10, 90 - _morale_rank(target) * resistance_step);
+-		if ((std::rand() % 100) >= chance)
++		if ((spellcross_tactical::rng::LegacyDraw() % 100) >= chance)
+ 			continue;
+ 
+ 		// Action 14 (Breorn) is not a morale debuff at all.  The original
+diff --git a/spellcross-remaster-main/source/tactical/map_editor.cpp b/spellcross-remaster-main/source/tactical/map_editor.cpp
+index 3068d5fcd0d6ee668928075a30dd4a05e525cf3e..31f440ff57370bf069db94ecfa7030310e03c9b1 100644
+--- a/spellcross-remaster-main/source/tactical/map_editor.cpp
++++ b/spellcross-remaster-main/source/tactical/map_editor.cpp
+@@ -611,8 +611,10 @@ vector<MapXY>& SpellMap::GetSelections(TScroll* scroll)
+ 						int sla = 0;
+ 						for (i = 0; i < sy; i++)
+ 						{
+-							unsigned char oo = *((unsigned int*)seld); seld += 4;
+-							unsigned char nn = *((unsigned int*)seld); seld += 4;
++							// These spans use the low byte of each little-endian field;
++							// the preceding variable-length row need not be aligned.
++							unsigned char oo = *seld; seld += 4;
++							unsigned char nn = *seld; seld += 4;
+ 							if (nn == 0)
+ 								continue;
+ 							if ((yref - ymn) == i && (xref - xmn) >= oo && (xref - xmn) < (oo + nn) &&
+diff --git a/spellcross-remaster-main/source/tactical/map_hud.cpp b/spellcross-remaster-main/source/tactical/map_hud.cpp
+index 3bf29f59e3b6160a3c1baa6d9ed057f151178271..df05285fa444a2eb6587fd012b1925dfbe61d3ae 100644
+--- a/spellcross-remaster-main/source/tactical/map_hud.cpp
++++ b/spellcross-remaster-main/source/tactical/map_hud.cpp
+@@ -112,7 +112,8 @@ int SpellMap::RenderHUD(uint8_t* buf, uint8_t* buf_end, int buf_x_size, MapXY* c
+ 	// The DOS game deliberately hid all unit/AP/action details during this phase.
+ 	// Placement always owns the HUD until the player confirms all START
+     // squares. Never replace its finish button with the AI-only LISTA_1.
+-    const bool enemy_turn_hud = isGameMode() && enemy_turn_running && !deployment_mode;
++    const bool enemy_turn_hud = isGameMode() && !deployment_mode &&
++        (enemy_turn_running || (m_headless_replay && unit_selection && unit_selection->is_enemy));
+ 	img = (enemy_turn_hud && gres.wm_hud_enemy) ? gres.wm_hud_enemy : gres.wm_hud;
+ 	x_ofs = surf_x_origin + (std::max)(0, (surf_x - img->x_size) / 2);
+ 	y_ofs = surf_y_origin + (std::max)(0, surf_y - img->y_size);
+@@ -415,7 +416,7 @@ int SpellMap::RenderHUD(uint8_t* buf, uint8_t* buf_end, int buf_x_size, MapXY* c
+ 	int state_changed = isRenderSurfModified() || cursor_unit != last_cursor_unit || hud_selected_unit != last_selected_unit || hud_enabled != last_hud_state ||
+ 		last_can_heal != can_heal || last_destructible != destructible;
+ 
+-	if (state_changed && hud_buttons_cb)
++	if (m_headless_replay || (state_changed && hud_buttons_cb))
+ 	{
+ 		t_xypos btn_top[4] = { {246,26},{246 + 36,26},{246 + 36 * 2,26},{246 + 36 * 3,26} };
+ 		t_xypos btn_right[8] = { {413,29},{449,29},{485,29},{534,29}, {413,63},{449,63},{485,63},{534,63} };
+@@ -485,7 +486,7 @@ int SpellMap::RenderHUD(uint8_t* buf, uint8_t* buf_end, int buf_x_size, MapXY* c
+ 		CleanupInvalidHUDbuttons();
+ 
+ 		// update GUI buttons
+-		hud_buttons_cb();
++		if (hud_buttons_cb) hud_buttons_cb();
+ 	}
+ 
+ 	// store last units for change detection
+@@ -854,16 +855,17 @@ SpellBtnHUD* SpellMap::CreateHUDbutton(SpellGraphicItem* glyph, t_xypos& hud_pos
+ 	// for each button state:
+ 	int x_size;
+ 	int y_size;
++	std::vector<uint8_t> storage[3];
+ 	uint8_t* surf[3];
+-	for (int sid = 0; sid < 3; sid++)
++	for (int sid = 0; sid < (m_headless_replay ? 1 : 3); sid++)
+ 	{
+ 		auto* grb = btn_gr_states[sid];
+ 		x_size = grb->x_size + grb->x_ofs;
+ 		y_size = grb->y_size + grb->y_ofs;
+ 
+ 		// make button background from current surface (wxWidgets cannot render semitransparents)
+-		surf[sid] = new uint8_t[x_size * y_size];
+-		std::memset(surf[sid], 0, x_size * y_size);
++		storage[sid].resize(x_size * y_size);
++		surf[sid] = storage[sid].data();
+ 		const int height = static_cast<int>((buf_end - buf) / buf_x_size);
+ 		const int first_x = (std::max)(0, x_pos);
+ 		const int last_x = (std::min)(buf_x_size, x_pos + x_size);
+@@ -886,6 +888,21 @@ SpellBtnHUD* SpellMap::CreateHUDbutton(SpellGraphicItem* glyph, t_xypos& hud_pos
+ 	spellcross_night::Palette night_button_palette;
+ 	const auto* button_palette = spellcross_night::SelectPalette(terrain->pal, night_button_palette, params.is_night);
+ 
++	// The GUI paints controls as independently scaled child windows, using
++	// the bitmap palette rather than the gamma-corrected battlefield palette.
++	if (m_headless_replay)
++	{
++		using namespace spellcross_display;
++		wxImage image(x_size, y_size, false);
++		auto* rgb = image.GetData();
++		for (int i = 0; i < x_size * y_size; ++i)
++			std::memcpy(rgb + i * 3, button_palette[surf[0][i]], 3);
++		const int x = ToDevice(x_pos), y = ToDevice(y_pos);
++		replay_buttons.push_back({x, y, image.Scale(ToDevice(x_pos + x_size) - x,
++			ToDevice(y_pos + y_size) - y, ResizeQuality())});
++		return nullptr;
++	}
++
+ 	// try to find old button with matching position so we can override it
+ 	SpellBtnHUD* btn = NULL;
+ 	for (auto& cbtn : hud_buttons)
+@@ -905,10 +922,6 @@ SpellBtnHUD* SpellMap::CreateHUDbutton(SpellGraphicItem* glyph, t_xypos& hud_pos
+ 	// store enabled/disabled state to block button press
+ 	btn->is_disabled = disabled_glyph;
+ 
+-	// loose buffers
+-	for (int sid = 0; sid < 3; sid++)
+-		delete[] surf[sid];
+-
+ 	return(btn);
+ }
+ 
+diff --git a/spellcross-remaster-main/source/tactical/map_io.cpp b/spellcross-remaster-main/source/tactical/map_io.cpp
+index 095a1e0f46b6e3ef8d41ac82f807a93166bc3e13..bc650f760a8db3b2e32bb3ac566c98bb4badab50 100644
+--- a/spellcross-remaster-main/source/tactical/map_io.cpp
++++ b/spellcross-remaster-main/source/tactical/map_io.cpp
+@@ -436,7 +436,7 @@ int SpellMap::Load(wstring& path, SpellData* spelldata)
+ 
+ 	// --- Load MAP file to buffer
+ 	// try open file
+-	ifstream fr(map_path, ios::in | ios::binary | ios::ate);
++	ifstream fr(std::filesystem::path(map_path), ios::in | ios::binary | ios::ate);
+ 	if (!fr.is_open())
+ 	{
+ 		last_error = string_format("Loading map DTA file '%ls' failed!", map_path.c_str());
+@@ -447,22 +447,42 @@ int SpellMap::Load(wstring& path, SpellData* spelldata)
+ 	}
+ 
+ 	// read to local buffer and close
+-	streampos flen = fr.tellg();
++	auto corrupted = [&]() {
++		last_error = "Possibly corrupted map DTA file '" + wstring2string(map_path) + "'!";
++		delete def;
++		Close();
++		return 1;
++	};
++	const streamoff flen = fr.tellg();
++	if (flen < 26) return corrupted();
+ 	fr.seekg(0);
+ 	vector<uint8_t> map_buffer(flen);
+-	fr.read((char*)map_buffer.data(), flen);
++	if (!fr.read(reinterpret_cast<char*>(map_buffer.data()), flen)) return corrupted();
+ 	fr.close();
+-	unsigned char* data = map_buffer.data();
+-	unsigned char* dend = map_buffer.data() + map_buffer.size();
+-
+-
+-	// get L1 data offset
+-	//int L1_offset = *(int32_t*)data;
+-	data += 4;
+-
+-	// get L1 sprites list size
+-	int L1_count = *(int32_t*)data;
+-	data += 4;
++	auto* data = map_buffer.data() + 4; // skip L1 offset
++	const auto* dend = map_buffer.data() + map_buffer.size();
++
++	// Windows and Apple Silicon are little endian. DTA records have no alignment padding.
++	// Verify each complete table before allocating or walking its packed records.
++	auto read16 = [&]() {
++		uint16_t value;
++		std::memcpy(&value, data, sizeof(value));
++		data += sizeof(value);
++		return value;
++	};
++	auto read32 = [&]() {
++		int32_t value;
++		std::memcpy(&value, data, sizeof(value));
++		data += sizeof(value);
++		return value;
++	};
++	auto tableCount = [&](size_t stride) -> int {
++		if (dend - data < 4) return -1;
++		const int count = read32();
++		return count >= 0 && size_t(count) <= size_t(dend - data) / stride ? count : -1;
++	};
++	const int L1_count = read32();
++	if (L1_count < 0) return corrupted();
+ 	if (L1_count > 4095)
+ 	{
+ 		last_error = string_format("More than %d sprites in terrain layer!", L1_count);
+@@ -483,10 +503,11 @@ int SpellMap::Load(wstring& path, SpellData* spelldata)
+ 	}
+ 
+ 	// get map size
+-	this->x_size = *(int16_t*)data;
+-	data += 2;
+-	this->y_size = *(int16_t*)data;
+-	data += 2;
++	this->x_size = static_cast<int16_t>(read16());
++	this->y_size = static_cast<int16_t>(read16());
++	if (x_size <= 0 || y_size <= 0) return corrupted();
++	const size_t cells = size_t(x_size) * y_size;
++	if (13 + L1_count * 8 + cells * 2 > size_t(dend - data)) return corrupted();
+ 
+ 	// get map terrain name
+ 	std::memset((void*)this->terrain_name, '\0', sizeof(this->terrain_name));
+@@ -541,8 +562,7 @@ int SpellMap::Load(wstring& path, SpellData* spelldata)
+ 	for (auto& tile : tiles)
+ 	{
+ 		// get cell code
+-		int16_t code = *(int16_t*)data;
+-		data += 2;
++		int16_t code = static_cast<int16_t>(read16());
+ 
+ 		// extract sprite index
+ 		int sid = code & 0x0FFF;
+@@ -579,13 +599,9 @@ int SpellMap::Load(wstring& path, SpellData* spelldata)
+ 	//////////////
+ 
+ 	// read count of L2 sprites
+-	int L2_count = *(int32_t*)data;
+-	data += 4;
+-	if (L2_count > 255)
+-	{
+-		Close();
+-		return(1);
+-	}
++	const int L2_count = tableCount(8);
++	if (L2_count < 0 || L2_count > 255 || L2_count * 8 + cells * 2 > size_t(dend - data))
++		return corrupted();
+ 
+ 	// load list of used L2 sprites
+ 	sprites.assign(L2_count, NULL);
+@@ -636,7 +652,8 @@ int SpellMap::Load(wstring& path, SpellData* spelldata)
+ 	//////////////////////////////
+ 
+ 	// read count of ANM used
+-	int L3_count = *(int32_t*)data; data += 4;
++	const int L3_count = tableCount(8);
++	if (L3_count < 0) return corrupted();
+ 
+ 	// load list of used L3 sprites
+ 	if (L3_count)
+@@ -667,7 +684,8 @@ int SpellMap::Load(wstring& path, SpellData* spelldata)
+ 		if (L3_count)
+ 		{
+ 			// get total ANM items count
+-			int L3_items = *(int32_t*)data; data += 4;
++			const int L3_items = tableCount(9);
++			if (L3_items < 0) return corrupted();
+ 
+ 			// for each item:
+ 			L3.reserve(L3_items);
+@@ -677,12 +695,12 @@ int SpellMap::Load(wstring& path, SpellData* spelldata)
+ 				int frame_ofs = *data++;
+ 				// frames count limit, ###note: this may be actually frames count from offset???
+ 				// ###todo: findout why frame offset is byte and frames count word??? Maybe it is byte limit, and another byte of whatever?
+-				int frame_limit = *(int16_t*)data; data += 2;
++				int frame_limit = static_cast<int16_t>(read16());
+ 				// x,y position in map
+-				int x_pos = *(int16_t*)data; data += 2;
+-				int y_pos = *(int16_t*)data; data += 2;
++				int x_pos = static_cast<int16_t>(read16());
++				int y_pos = static_cast<int16_t>(read16());
+ 				// animation ID
+-				int aid = *(int16_t*)data; data += 2;
++				int aid = read16();
+ 				if (aid >= L3_count)
+ 				{
+ 					last_error = string_format("Map DTA ANM layer animation index %d out of range!", aid);
+@@ -707,7 +725,8 @@ int SpellMap::Load(wstring& path, SpellData* spelldata)
+ 	//////////////////////////////
+ 
+ 	// read count of L4 animations
+-	int L4_count = *(int32_t*)data; data += 4;
++	const int L4_count = tableCount(8);
++	if (L4_count < 0) return corrupted();
+ 
+ 	// load list of used L3 sprites
+ 	vector<AnimPNM*> pnims(L4_count);
+@@ -736,7 +755,8 @@ int SpellMap::Load(wstring& path, SpellData* spelldata)
+ 	if (L4_count)
+ 	{
+ 		// get total PNM items count
+-		int L4_items = *(int32_t*)data; data += 4;
++		const int L4_items = tableCount(17);
++		if (L4_items < 0) return corrupted();
+ 
+ 		// for each item:
+ 		for (int k = 0; k < L4_items; k++)
+@@ -747,16 +767,16 @@ int SpellMap::Load(wstring& path, SpellData* spelldata)
+ 			int frame_ofs = *data++;
+ 			// frames count limit, ###note: this may be actually frames count from offset???
+ 			// ###todo: findout why frame offset is byte and frames count word??? Maybe it is byte limit, and another byte of whatever?
+-			int frame_limit = *(uint16_t*)data; data += 2;
++			int frame_limit = read16();
+ 			// x,y position in map
+-			int x_pos = *(uint16_t*)data; data += 2;
+-			int y_pos = *(uint16_t*)data; data += 2;
++			int x_pos = read16();
++			int y_pos = read16();
+ 			// animation ID
+-			int pid = *(uint16_t*)data; data += 2;
++			int pid = read16();
+ 			// origin shift in pixels, ###todo: really 4-byte integers??? Seems strange waste of memory
+ 			// ###note: the coordinates seem to be in y,x order for whatever reason
+-			int y_ofs = *(int32_t*)data; data += 4;
+-			int x_ofs = *(int32_t*)data; data += 4;
++			int y_ofs = read32();
++			int x_ofs = read32();
+ 			if (pid >= L4_count)
+ 			{
+ 				last_error = string_format("Map DTA PNM layer animation index %d out of range!", pid);
+@@ -777,26 +797,13 @@ int SpellMap::Load(wstring& path, SpellData* spelldata)
+ 	///// L5 - Other Side counter-attack posts /////
+ 	////////////////////////////////////////////////
+ 
+-	if (data + sizeof(uint32_t) > dend)
+-	{
+-		last_error = string_format("Possibly corrupted map DTA file '%s'!", map_path);
+-		if (def) delete def;
+-		Close();
+-		return(1);
+-	}
+-	int L5_count = *(int32_t*)data; data += 4;
+-	if (L5_count < 0 || data + (size_t)L5_count * sizeof(uint16_t) > dend)
+-	{
+-		last_error = string_format("Possibly corrupted map DTA file '%s'!", map_path);
+-		if (def) delete def;
+-		Close();
+-		return(1);
+-	}
++	const int L5_count = tableCount(2);
++	if (L5_count < 0) return corrupted();
+ 	counter_attack_post_enemy.clear();
+ 	counter_attack_post_enemy.reserve(L5_count);
+ 	for (int k = 0; k < L5_count; k++)
+ 	{
+-		int pxy = *(uint16_t*)data; data += 2;
++		int pxy = read16();
+ 		counter_attack_post_enemy.push_back(MapXY(pxy % x_size, pxy / x_size));
+ 	}
+ 
+@@ -804,26 +811,13 @@ int SpellMap::Load(wstring& path, SpellData* spelldata)
+ 	///// L6 - Alliance counter-attack posts /////
+ 	/////////////////////////////////////////////
+ 
+-	if (data + sizeof(uint32_t) > dend)
+-	{
+-		last_error = string_format("Possibly corrupted map DTA file '%s'!", map_path);
+-		if (def) delete def;
+-		Close();
+-		return(1);
+-	}
+-	int L6_count = *(int32_t*)data; data += 4;
+-	if (L6_count < 0 || data + (size_t)L6_count * sizeof(uint16_t) > dend)
+-	{
+-		last_error = string_format("Possibly corrupted map DTA file '%s'!", map_path);
+-		if (def) delete def;
+-		Close();
+-		return(1);
+-	}
++	const int L6_count = tableCount(2);
++	if (L6_count < 0) return corrupted();
+ 	counter_attack_post_player.clear();
+ 	counter_attack_post_player.reserve(L6_count);
+ 	for (int k = 0; k < L6_count; k++)
+ 	{
+-		int pxy = *(uint16_t*)data; data += 2;
++		int pxy = read16();
+ 		counter_attack_post_player.push_back(MapXY(pxy % x_size, pxy / x_size));
+ 	}
+ 
+@@ -833,15 +827,20 @@ int SpellMap::Load(wstring& path, SpellData* spelldata)
+ 
+ 	std::vector<SpellSample*> L7_list;
+ 	sounds = new MapSounds(spelldata, x_size, y_size);
+-	int L7_names_count = *(int32_t*)data; data += 4;
++	auto soundName = [&]() -> const char* {
++		auto* limit = data + std::min<std::ptrdiff_t>(9, dend - data);
++		auto* end = std::find(data, limit, 0);
++		if (end == limit) return nullptr;
++		const auto* name = reinterpret_cast<const char*>(data);
++		data = end + 1;
++		return name;
++	};
++	const int L7_names_count = tableCount(1);
++	if (L7_names_count < 0) return corrupted();
+ 	for (int k = 0; k < L7_names_count; k++)
+ 	{
+-		char name[9];
+-		char* pstr = name;
+-		while (*data)
+-			*pstr++ = *data++;
+-		data++;
+-		*pstr = '\0';
++		const auto* name = soundName();
++		if (!name) return corrupted();
+ 		auto snd_ref = spelldata->sounds->GetSample(name);
+ 		if (!snd_ref && spelldata->sounds->GetSamplesCount() > 0)
+ 		{
+@@ -855,10 +854,11 @@ int SpellMap::Load(wstring& path, SpellData* spelldata)
+ 		/*auto sound = new SpellSound(spelldata->sounds->channels,snd_ref);
+ 		sounds->list.push_back(sound);*/
+ 	}
+-	int L7_count = *(int32_t*)data; data += 4;
++	const int L7_count = tableCount(3);
++	if (L7_count < 0) return corrupted();
+ 	for (int k = 0; k < L7_count; k++)
+ 	{
+-		int pxy = *(uint16_t*)data; data += 2;
++		int pxy = read16();
+ 		int sid = (int)*data; data++;
+ 		if (sid >= L7_names_count)
+ 		{
+@@ -877,16 +877,13 @@ int SpellMap::Load(wstring& path, SpellData* spelldata)
+ 	///// L8 - Sounds #2 /////
+ 	//////////////////////////
+ 
+-	int L8_names_count = *(int32_t*)data; data += 4;
++	const int L8_names_count = tableCount(1);
++	if (L8_names_count < 0) return corrupted();
+ 	vector<SpellSample*> L8_sounds;
+ 	for (int k = 0; k < L8_names_count; k++)
+ 	{
+-		char name[9];
+-		char* pstr = name;
+-		while (*data)
+-			*pstr++ = *data++;
+-		data++;
+-		*pstr = '\0';
++		const auto* name = soundName();
++		if (!name) return corrupted();
+ 		auto snd_ref = spelldata->sounds->GetSample(name);
+ 		if (!snd_ref && spelldata->sounds->GetSamplesCount() > 0)
+ 		{
+@@ -898,10 +895,11 @@ int SpellMap::Load(wstring& path, SpellData* spelldata)
+ 		}
+ 		L8_sounds.push_back(snd_ref); // nullptr is valid in intentional silent mode
+ 	}
+-	int L8_count = *(int32_t*)data; data += 4;
++	const int L8_count = tableCount(3);
++	if (L8_count < 0) return corrupted();
+ 	for (int k = 0; k < L8_count; k++)
+ 	{
+-		int pxy = *(uint16_t*)data; data += 2;
++		int pxy = read16();
+ 		int sid = (int)*data; data++;
+ 		if (sid >= L8_names_count)
+ 		{
+@@ -1636,7 +1634,7 @@ int SpellMap::SaveDEF(std::wstring path)
+ 	std::string mission_data = "MissionData {\n";
+ 
+ 	// MissionMap()
+-	auto map_name = wstring2string(std::wstring(filesystem::path(map_path).stem()));
++	auto map_name = wstring2string(filesystem::path(map_path).stem().wstring());
+ 	mission_data += "    MissionMap(" + map_name + ")\n";
+ 
+ 	// list of static enemy units
+@@ -1756,7 +1754,7 @@ int SpellMap::SaveDEF(std::wstring path)
+ 	std::string def_data = mission_data + event_data + mission_params;
+ 
+ 	// try open file
+-	ofstream fw(path, ios::out | ios::trunc);
++	ofstream fw(std::filesystem::path(path), ios::out | ios::trunc);
+ 	if (!fw.is_open())
+ 		return(1);
+ 
+diff --git a/spellcross-remaster-main/source/tactical/map_render.cpp b/spellcross-remaster-main/source/tactical/map_render.cpp
+index cfda6c372ea00d666a00fc73c514b220cca1f829..d25823018585c18fae2bde0df9cb6a9112d40fb5 100644
+--- a/spellcross-remaster-main/source/tactical/map_render.cpp
++++ b/spellcross-remaster-main/source/tactical/map_render.cpp
+@@ -254,14 +254,45 @@ double SpellMap::GetGamma()
+     return spellcross_display::Current().gamma;
+ }
+ 
++// Same red crosses as the tactical map and minimap (wSTCI, sid != 0).
++// Never include deployment squares, event triggers or the underlying terrain.
++vector<MapXY> SpellMap::GetPlayerGoalMarkers() const
++{
++    vector<MapXY> result;
++    if (!game_mode || deployment_mode || !wSTCI) return result;
++    const auto append = [&](const vector<MapXY>& positions) {
++        for (auto pos : positions)
++            if (pos.x >= 0 && pos.x < x_size && pos.y >= 0 && pos.y < y_size)
++                result.push_back(pos);
++    };
++    if (escape_sprite) append(escape);
++    if (target_sprite) append(target);
++    return result;
++}
++
+ // render frame
+ int SpellMap::Render(wxBitmap& bmp, TScroll* scroll, SpellTool* tool, std::function<void(void)> hud_buttons_cb, int zoom_percent, int display_scale_percent)
++{
++    if (!bmp.IsOk() || bmp.GetWidth() <= 0 || bmp.GetHeight() <= 0) return 1;
++    return RenderSurface(&bmp, nullptr, bmp.GetWidth(), bmp.GetHeight(), scroll, tool,
++        hud_buttons_cb, zoom_percent, display_scale_percent);
++}
++
++int SpellMap::Render(std::vector<uint8_t>& bgr, int width, int height, int zoom, int scale)
++{
++    if (!m_headless_replay || !isGameMode() || show_map_cheat || !unit_view ||
++        width < 800 || height < 600 || width > 4096 || height > 2160 ||
++        zoom < 50 || zoom > 300 || scale != spellcross_display::Current().scale_percent) return 1;
++    replay_buttons.clear();
++    return RenderSurface(nullptr, &bgr, width, height, nullptr, nullptr, {}, zoom, scale);
++}
++
++int SpellMap::RenderSurface(wxBitmap* bitmap, std::vector<uint8_t>* bgr, int physical_width, int physical_height,
++    TScroll* scroll, SpellTool* tool, std::function<void()> hud_buttons_cb, int zoom_percent, int display_scale_percent)
+ {
+     auto& perf=spellcross_perf::Current();
+     const bool profiling=perf.enabled && !scroll;
+     const auto perfStart=profiling?spellcross_perf::Clock::now():spellcross_perf::Stamp{};
+-	if (!bmp.IsOk() || bmp.GetWidth() <= 0 || bmp.GetHeight() <= 0)
+-		return 1;
+ 	int i;
+ 	int m, n;
+ 
+@@ -271,12 +302,9 @@ int SpellMap::Render(wxBitmap& bmp, TScroll* scroll, SpellTool* tool, std::funct
+ 
+ 	// rescale scroller surface if needed
+ 	zoom_percent = std::clamp(zoom_percent, 50, 300);
+-    // Render terrain + HUD to a logical (unscaled) indexed surface. Expand
+-    // final RGB pixels by nearest-neighbour when writing the physical bitmap:
+-    // no bilinear filtering and no change in authored tile/HUD coordinates.
++    // Render to a logical indexed surface; the RGB scaler applies display
++    // scaling and optional smoothing without changing tile/HUD coordinates.
+     display_scale_percent = display_scale_percent == 125 ? 125 : 100;
+-    const int physical_width = bmp.GetWidth();
+-    const int physical_height = bmp.GetHeight();
+     const int screen_width = (physical_width * 100 + display_scale_percent - 1) / display_scale_percent;
+     const int screen_height = (physical_height * 100 + display_scale_percent - 1) / display_scale_percent;
+ 	scroll->SetSurface(spellcross_tactical::MapExtent(screen_width, zoom_percent),
+@@ -321,6 +349,13 @@ int SpellMap::Render(wxBitmap& bmp, TScroll* scroll, SpellTool* tool, std::funct
+ 	LockMap();
+ 	unit_range->ResultLock(true);
+ 	unit_view->ResultLock(true);
++	if (bgr && unit_view->view.size() != static_cast<size_t>(x_size) * y_size)
++	{
++		unit_view->ResultLock(false);
++		unit_range->ResultLock(false);
++		ReleaseMap();
++		return 1;
++	}
+ 	// The shared worker can last have published an AI or reaction unit. Only
+ 	// colour MOVE tiles when the completed range still matches this unit's AP
+ 	// and position. Both results are protected by the range result lock here.
+@@ -408,7 +443,8 @@ int SpellMap::Render(wxBitmap& bmp, TScroll* scroll, SpellTool* tool, std::funct
+ 				break;
+ 			}
+ 		}
+-		if (!any_visible)
++		// Never reveal unexplored terrain to a replay spectator on an empty mask.
++		if (!any_visible && !bgr)
+ 			use_view_mask = 0;
+ 	}
+ 
+@@ -904,7 +940,7 @@ int SpellMap::Render(wxBitmap& bmp, TScroll* scroll, SpellTool* tool, std::funct
+ 					}
+ 					if ((pass == 0 && unit->unit->isAir()) || pass == 2)
+ 					{
+-						if (unit->is_visible < 2 && use_view_mask)
++						if ((unit->is_visible < 2 && use_view_mask) || (bgr && unit->hide))
+ 						{
+ 							unit = unit->next;
+ 							continue;
+@@ -969,7 +1005,7 @@ int SpellMap::Render(wxBitmap& bmp, TScroll* scroll, SpellTool* tool, std::funct
+ 						}
+ 
+ 						// render selection pointer for selected unit
+-						if (unit_selection && unit_selection == unit)
++						if (unit_selection && unit_selection == unit && !(bgr && unit->is_enemy))
+ 						{
+ 							Sprite* frame = pnm_sipka.anim ? pnm_frame_rules::get(pnm_sipka.anim->frames, pnm_sipka.frame_ofs) : nullptr;
+ 							if (frame)
+@@ -1523,11 +1559,13 @@ int SpellMap::Render(wxBitmap& bmp, TScroll* scroll, SpellTool* tool, std::funct
+     spellcross_night::Palette night_palette;
+     const auto* output_pal = spellcross_night::SelectPalette(pal, night_palette, is_night);
+ 
++    if (bgr && (enhancedGround || spriteUpscale || newFilters)) return 1;
++
+ #ifdef _WIN32
+     // Compute the existing visual effects on hardware, retaining the wx bitmap
+     // presentation path. If creation, shader compilation, or readback fails,
+     // execute the unmodified CPU renderer with the same options.
+-    if(gpuCandidate && !nativeArt.empty())
++    if(bitmap && gpuCandidate && !nativeArt.empty())
+     {
+         static thread_local spellcross_gpu::Backend gpu;
+         static thread_local std::vector<int> gpuHud;
+@@ -1546,7 +1584,7 @@ int SpellMap::Render(wxBitmap& bmp, TScroll* scroll, SpellTool* tool, std::funct
+             postprocess?settings.post_vignette:0,postprocess?settings.post_grain:0};
+         bool completed=false;
+         {
+-            wxNativePixelData pixels(bmp);
++            wxNativePixelData pixels(*bitmap);
+             if(pixels)
+             {
+                 wxNativePixelData::Iterator row(pixels);
+@@ -1596,14 +1634,36 @@ int SpellMap::Render(wxBitmap& bmp, TScroll* scroll, SpellTool* tool, std::funct
+     // texture maps or per-pixel feature checks when no effect is active.
+     if(!enhancedGround && !spriteUpscale && !newFilters)
+     {
++        static thread_local spellcross_legacy_rgb::Scaler legacy;
++        legacy.Prepare(screen_pixels.data(),output_pal,screen_width,screen_height,
++            physical_width,physical_height,display_scale_percent,
++            display_scale_percent==125 && settings.smooth_scaling);
++        if (bgr)
++        {
++            // Cocoa native pixels do not have the Windows bitmap layout.
++            bgr->resize(static_cast<size_t>(physical_width) * physical_height * 3);
++            for (int y = 0; y < physical_height; ++y)
++                legacy.Write(y, bgr->data() + static_cast<size_t>(y) * physical_width * 3);
++            const auto& lut = spellcross_display::Tables().bitmap;
++            for (const auto& button : replay_buttons)
++            {
++                const int w = button.image.GetWidth(), h = button.image.GetHeight();
++                if (button.x < 0 || button.y < 0 || button.x + w > physical_width ||
++                    button.y + h > physical_height) return 1;
++                const auto* src = button.image.GetData();
++                for (int y = 0; y < h; ++y)
++                {
++                    auto* dst = bgr->data() + ((button.y + y) * physical_width + button.x) * 3;
++                    for (int x = 0; x < w; ++x, src += 3)
++                        for (int c = 2; c >= 0; --c) *dst++ = lut[c][src[c]];
++                }
++            }
++        }
++        else
+         {
+-            wxNativePixelData data(bmp);
++            wxNativePixelData data(*bitmap);
+             if(!data) return 1;
+             wxNativePixelData::Iterator pixel(data);
+-            static thread_local spellcross_legacy_rgb::Scaler legacy;
+-            legacy.Prepare(screen_pixels.data(),output_pal,screen_width,screen_height,
+-                physical_width,physical_height,display_scale_percent,
+-                display_scale_percent==125 && settings.smooth_scaling);
+             for(int y=0;y<physical_height;++y)
+             {
+                 legacy.Write(y,pixel.m_ptr);
+@@ -1838,7 +1898,7 @@ int SpellMap::Render(wxBitmap& bmp, TScroll* scroll, SpellTool* tool, std::funct
+         return PreserveLighting(color,result,raw);
+     };
+ 
+-    wxNativePixelData data(bmp);
++    wxNativePixelData data(*bitmap);
+     if (!data)
+         return 1;
+     wxNativePixelData::Iterator p(data);
+diff --git a/spellcross-remaster-main/source/tactical/map_save.cpp b/spellcross-remaster-main/source/tactical/map_save.cpp
+index 55c01dd59082310c8f6b9abfd4bb3394f03e483e..1644aeef6e9e608db8395fb4032979740ed96952 100644
+--- a/spellcross-remaster-main/source/tactical/map_save.cpp
++++ b/spellcross-remaster-main/source/tactical/map_save.cpp
+@@ -656,6 +656,23 @@ int SpellMap::LoadGameStateFromFile(const std::wstring& path)
+ 		return 3;
+ 	}
+ 
++#ifdef SPELLCROSS_SILENT_REPLAY
++	// Windows saves contain literal backslashes. Resolve only the basename in
++	// the fresh replay cache, never an absolute path from another installation.
++	const auto leaf = map_path_s.substr(map_path_s.find_last_of("/\\") + 1);
++	if (leaf.empty() || leaf == "." || leaf == ".." || leaf.find('\0') != std::string::npos)
++	{
++		last_error = "Invalid saved map name.";
++		return 3;
++	}
++	const auto cached = std::filesystem::current_path() / "temp" / "COMMON" / leaf;
++	if (!std::filesystem::is_regular_file(cached))
++	{
++		last_error = "Saved map missing from COMMON cache.";
++		return 4;
++	}
++	std::wstring map_path_w = cached.wstring();
++#else
+ 	std::wstring map_path_w(map_path_s.begin(), map_path_s.end());
+ 	// Older *.scsave files persist an absolute development/install path.
+ 	// In a portable release the same map may be extracted under temp/COMMON
+@@ -693,6 +710,7 @@ int SpellMap::LoadGameStateFromFile(const std::wstring& path)
+ 			}
+ 		}
+ 	}
++#endif
+ 	spellcross_diag::Log(spellcross_diag::Level::Info, "SAVE",
+ 		"Tactical load stage: reloading base map");
+ 	if (Load(map_path_w, spelldata))
+diff --git a/spellcross-remaster-main/source/tactical/map_tick.cpp b/spellcross-remaster-main/source/tactical/map_tick.cpp
+index 2ba0fb36d3515d036ef1d56784878a03d4498d1e..91fc763c00c483c8343575ae07c520f9d54c2d3c 100644
+--- a/spellcross-remaster-main/source/tactical/map_tick.cpp
++++ b/spellcross-remaster-main/source/tactical/map_tick.cpp
+@@ -110,29 +110,16 @@ int SpellMap::Tick()
+         update = true;
+     }
+ 
+-	static int tick_250ms_div;
+-	tick_250ms_div++;
+-	if (tick_250ms_div >= 25)
+-		tick_250ms_div = 0;
+-	int tick_250ms = (tick_250ms_div == 0);
+-
+-	static int tick_100ms_div;
+-	tick_100ms_div++;
+-	if (tick_100ms_div >= 10)
+-		tick_100ms_div = 0;
+-	int tick_100ms = (tick_100ms_div == 0);
+-
+-	static int tick_40ms_div;
+-	tick_40ms_div++;
+-	if (tick_40ms_div >= 4)
+-		tick_40ms_div = 0;
+-	int tick_40ms = (tick_40ms_div == 0);
+-
+-	static int tick_30ms_div;
+-	tick_30ms_div++;
+-	if (tick_30ms_div >= 3)
+-		tick_30ms_div = 0;
+-	int tick_30ms = (tick_30ms_div == 0);
++	// Keep the four 10 ms dividers in phase across map changes. The GUI
++	// clock is process-wide as before; a resumed replay supplies its own
++	// elapsed ticks. All four periods repeat after 300 ticks.
++	static unsigned applicationTick = 0;
++	auto& phase = m_headless_replay ? m_replay_tick : applicationTick;
++	phase = (phase + 1) % 300;
++	const bool tick_250ms = phase % 25 == 0;
++	const bool tick_100ms = phase % 10 == 0;
++	const bool tick_40ms = phase % 4 == 0;
++	const bool tick_30ms = phase % 3 == 0;
+ 
+ 	if (tick_250ms)
+ 	{
+@@ -950,7 +937,7 @@ int SpellMap::Tick()
+ 				unit->PlayMove();
+ 
+ 		}
+-		else if (unit->attack_state == MapUnit::ATTACK_STATE::TURN && tick_40ms_div)
++		else if (unit->attack_state == MapUnit::ATTACK_STATE::TURN && !tick_40ms)
+ 		{
+ 			// turning unit or turret to direction:
+ 
+@@ -1385,7 +1372,7 @@ int SpellMap::Tick()
+ 		}
+ 
+ 	}
+-	else if (unit->action_state != MapUnit::ACTION_STATE::IDLE && tick_30ms_div)
++	else if (unit->action_state != MapUnit::ACTION_STATE::IDLE && !tick_30ms)
+ 	{
+ 		// === Special action ===
+ 
+diff --git a/spellcross-remaster-main/source/tactical_replay.cpp b/spellcross-remaster-main/source/tactical_replay.cpp
+index 20329add80abd64a98eb57e50b225f38b3e78f81..278c4c490278ea91587ebd019248672f7dbc3d22 100644
+--- a/spellcross-remaster-main/source/tactical_replay.cpp
++++ b/spellcross-remaster-main/source/tactical_replay.cpp
+@@ -34,10 +34,18 @@
+ #include <limits>
+ #include <wx/log.h>
+ 
++// Format 1 was emitted by Windows text streams. Write those exact bytes on every OS.
++static constexpr char ReplayEol[] = "\r\n";
++
+ // Access is restricted to this diagnostic runner; no game save schema changes.
+ struct TacticalReplayAccess
+ {
+-    static void Enable(SpellMap& map) { map.m_headless_replay = true; }
++    static void Enable(SpellMap& map, const ReplayProgress& progress) {
++        map.m_headless_replay = true;
++        map.m_replay_reaction_started = progress.reactions;
++        map.m_replay_tick = progress.tick;
++    }
++    static unsigned Reactions(const SpellMap& map) { return map.m_replay_reaction_started; }
+ 
+     static std::string Snapshot(SpellMap& map, unsigned messages)
+     {
+@@ -57,7 +65,7 @@ struct TacticalReplayAccess
+             << " messages=" << messages
+             << " mission_pending=" << map.m_mission_end_req.pending
+             << " mission_success=" << map.m_mission_end_req.success
+-            << " campaign_defeat=" << map.m_mission_end_req.campaign_defeat << '\n';
++            << " campaign_defeat=" << map.m_mission_end_req.campaign_defeat << ReplayEol;
+         const auto liveId = [&](const MapUnit* unit)
+         {
+             if (!unit || std::find(map.units.begin(), map.units.end(), unit) == map.units.end())
+@@ -66,7 +74,7 @@ struct TacticalReplayAccess
+         };
+         for (const auto& shot : map.reaction_fire_queue)
+             out << "queued " << liveId(shot.shooter)
+-                << ' ' << liveId(shot.target) << ' ' << shot.priority << '\n';
++                << ' ' << liveId(shot.target) << ' ' << shot.priority << ReplayEol;
+ 
+         std::vector<const MapUnit*> units;
+         for (const auto* unit : map.units)
+@@ -87,7 +95,7 @@ struct TacticalReplayAccess
+                 << " seen=" << u->was_seen << " dig=" << u->dig_level
+                 << " morale=" << std::setprecision(std::numeric_limits<double>::max_digits10) << u->morale
+                 << " panic=" << u->panic_turns << " frozen=" << u->freeze_turns
+-                << " paralyzed=" << u->paralyze_turns << " healing=" << u->healing << '\n';
++                << " paralyzed=" << u->paralyze_turns << " healing=" << u->healing << ReplayEol;
+         }
+         if (map.events)
+         {
+@@ -96,7 +104,7 @@ struct TacticalReplayAccess
+             {
+                 if (evt && evt->is_objective)
+                     out << "objective " << index << " type=" << evt->evt_type
+-                        << " done=" << evt->is_done << " trigger=" << evt->trig_unit_id << '\n';
++                        << " done=" << evt->is_done << " trigger=" << evt->trig_unit_id << ReplayEol;
+                 ++index;
+             }
+         }
+@@ -145,7 +153,8 @@ namespace
+     };
+ }
+ 
+-int RunTacticalReplay(const std::vector<std::wstring>& args)
++int RunTacticalReplay(const std::vector<std::wstring>& args, ReplayFrame frame, ReplaySession session,
++    ReplayProgress* campaign)
+ {
+     // SAVE DATA CD AUX NEW_SCRATCH SEED MAX_TICKS original|enhanced
+     if (args.size() != 8) return 2;
+@@ -164,10 +173,10 @@ int RunTacticalReplay(const std::vector<std::wstring>& args)
+         // Never reuse a previous run's extracted cache or write into a
+         // pre-existing directory. All inputs are resolved before changing cwd.
+         if (!fs::create_directory(scratch)) return 2;
+-        report.open(scratch / "replay.txt", std::ios::out | std::ios::trunc);
++        report.open(scratch / "replay.txt", std::ios::binary | std::ios::out | std::ios::trunc);
+         if (!report) return 2;
+         report.imbue(std::locale::classic());
+-        report << "format=1 seed=" << seed << " mode=" << (enhanced ? "enhanced" : "original") << '\n';
++        report << "format=1 seed=" << seed << " mode=" << (enhanced ? "enhanced" : "original") << ReplayEol;
+         report.flush();
+         WorkingDirectory cwd(scratch);
+         delete wxLog::SetActiveTarget(new wxLogStderr());
+@@ -176,7 +185,7 @@ int RunTacticalReplay(const std::vector<std::wstring>& args)
+         // A fresh process is required for each replay: Tick and legacy helper
+         // RNGs still have process-lifetime state. The seeded seam currently
+         // covers reaction initiative; seed the remaining legacy CRT stream too.
+-        std::srand(seed);
++        spellcross_tactical::rng::SeedLegacy(seed);
+         spellcross_tactical::rng::ScopedSeed scopedSeed(seed);
+         spellcross_tactical::movement::Set(false, spellcross_tactical::movement::Mode::Jump);
+         spellcross_tactical::movement::Set(true, spellcross_tactical::movement::Mode::Jump);
+@@ -186,9 +195,14 @@ int RunTacticalReplay(const std::vector<std::wstring>& args)
+ 
+         SpellData resources(ReplayDataFiles(data, cd), aux);
+         SpellMap map;
+-        TacticalReplayAccess::Enable(map);
++        ReplayProgress standalone;
++        auto& progress = campaign ? *campaign : standalone;
++        if (progress.tick > maxTicks || (progress.resume && (!session || frame)))
++            throw std::runtime_error("invalid campaign replay context");
++        TacticalReplayAccess::Enable(map, progress);
+         map.spelldata = &resources;
+-        unsigned messages = 0;
++        auto& messages = progress.messages;
++        auto& tick = progress.tick;
+         bool unexpectedInteraction = false;
+         map.SetMessageInterface(
+             [&](SpellTextRec*, bool yesNo, std::function<void(bool)> callback)
+@@ -198,52 +212,99 @@ int RunTacticalReplay(const std::vector<std::wstring>& args)
+             },
+             [] { return false; });
+ 
+-        const int loadResult = map.LoadGameStateFromFile(save.wstring());
+-        if (loadResult)
+-            throw std::runtime_error("load failed (" + std::to_string(loadResult) + "): " + map.GetLastError());
++        std::string previous;
++        if (!progress.resume)
++        {
++            const int loadResult = map.LoadGameStateFromFile(save.wstring());
++            if (loadResult)
++                throw std::runtime_error("load failed (" + std::to_string(loadResult) + "): " + map.GetLastError());
++            if (!map.IsLoaded() || !map.isGameMode() || map.IsDeploymentMode() ||
++                !map.CanSavePausedBattle() || map.m_mission_end_req.pending || unexpectedInteraction)
++                throw std::runtime_error("fixture is not an idle live tactical battle");
++        }
+         map.SetReactionFireMode(enhanced ? spellcross_tactical::ReactionFireMode::Enhanced
+                                          : spellcross_tactical::ReactionFireMode::Original);
+-        if (!map.IsLoaded() || !map.isGameMode() || map.IsDeploymentMode() ||
+-            !map.CanSavePausedBattle() || map.m_mission_end_req.pending || unexpectedInteraction)
+-            throw std::runtime_error("fixture is not an idle live tactical battle");
+-
+-        auto previous = TacticalReplayAccess::Snapshot(map, messages);
+-        report << "before\n" << previous;
++        if (!progress.resume) previous = TacticalReplayAccess::Snapshot(map, messages);
++        if (frame)
++        {
++            frame(map, 0);
++            if (previous != TacticalReplayAccess::Snapshot(map, messages))
++                throw std::runtime_error("render changed initial tactical state");
++        }
++        if (progress.resume) report << "resume=" << tick << ReplayEol;
++        else report << "before" << ReplayEol << previous;
+         report.flush();
+-        const int initialRound = map.GetTacticalRound();
+-        map.OnHUDswitchEndTurn();
+-        if (!map.IsEnemyTurnRunning())
+-            throw std::runtime_error("end-turn command was not accepted");
+-
+-        for (unsigned tick = 1; tick <= maxTicks; ++tick)
++        const char* result = progress.resume ? "mission_end" : "idle";
++        const auto advance = [&](ReplayAction action)
+         {
+-            map.Tick();
+-            if (unexpectedInteraction)
+-                throw std::runtime_error("unexpected interactive tactical message");
+-            auto current = TacticalReplayAccess::Snapshot(map, messages);
+-            if (current != previous)
++            if (action == ReplayAction::Boundary)
+             {
+-                report << "tick=" << tick << '\n' << current;
++                // Deployment and confirmed retreat are synchronous. Record
++                // their actual states without inventing a simulation tick.
++                if (unexpectedInteraction) throw std::runtime_error("unexpected tactical prompt at transition");
++                previous = TacticalReplayAccess::Snapshot(map, messages);
++                report << "boundary=" << tick << ReplayEol << previous;
+                 report.flush();
+-                previous = std::move(current);
++                if (!report) throw std::runtime_error("cannot write battle boundary");
++                result = map.m_mission_end_req.pending ? "mission_end" : "deployed";
++                return;
+             }
+-            if (!report) throw std::runtime_error("cannot write replay report");
+-            if (map.m_mission_end_req.pending ||
+-                (!map.IsEnemyTurnRunning() && map.CanSavePausedBattle() &&
+-                 map.GetTacticalRound() != initialRound))
++            const bool endTurn = action == ReplayAction::EndTurn;
++            const int initialRound = map.GetTacticalRound();
++            if (endTurn)
+             {
+-                report << "result=" << (map.m_mission_end_req.pending ? "mission_end" : "round_complete")
+-                    << " ticks=" << tick << '\n';
+-                report.flush();
+-                spellcross_diag::CleanExit();
+-                return report ? 0 : 1;
++                map.OnHUDswitchEndTurn();
++                if (!map.IsEnemyTurnRunning())
++                    throw std::runtime_error("end-turn command was not accepted");
++            }
++            while (tick < maxTicks)
++            {
++                ++tick;
++                map.Tick();
++                if (unexpectedInteraction)
++                    throw std::runtime_error("unexpected interactive tactical message");
++                auto current = TacticalReplayAccess::Snapshot(map, messages);
++                if (current != previous)
++                {
++                    report << "tick=" << tick << ReplayEol << current;
++                    report.flush();
++                    previous = std::move(current);
++                }
++                if (!report) throw std::runtime_error("cannot write replay report");
++                const bool finished = map.m_mission_end_req.pending ||
++                    (map.CanSavePausedBattle() && (!endTurn || map.GetTacticalRound() != initialRound));
++                if (session && frame && (finished || tick % 4 == 0))
++                {
++                    frame(map, tick);
++                    if (previous != TacticalReplayAccess::Snapshot(map, messages))
++                        throw std::runtime_error("spectator changed tactical state");
++                }
++                if (finished)
++                {
++                    progress.reactions = TacticalReplayAccess::Reactions(map);
++                    result = map.m_mission_end_req.pending ? "mission_end" :
++                        endTurn ? "round_complete" : "action_complete";
++                    return;
++                }
+             }
++            throw std::runtime_error("tick budget exhausted before round or mission completion");
++        };
++        if (session) session(map, advance);
++        else advance(ReplayAction::EndTurn);
++        if (frame && !session)
++        {
++            frame(map, tick);
++            if (previous != TacticalReplayAccess::Snapshot(map, messages))
++                throw std::runtime_error("render changed final tactical state");
+         }
+-        throw std::runtime_error("tick budget exhausted before round or mission completion");
++        report << "result=" << result << " ticks=" << tick << ReplayEol;
++        report.flush();
++        spellcross_diag::CleanExit();
++        return report ? 0 : 1;
+     }
+     catch (const std::exception& error)
+     {
+-        if (report) { report << "error=" << error.what() << '\n'; report.flush(); }
++        if (report) { report << "error=" << error.what() << ReplayEol; report.flush(); }
+         return 1;
+     }
+ }
+diff --git a/spellcross-remaster-main/source/tactical_replay.h b/spellcross-remaster-main/source/tactical_replay.h
+index 4981cbdce05bc41ea619be8704f8537b7044bc3a..ef787adf63c79963f0d805341602c11b45d124d9 100644
+--- a/spellcross-remaster-main/source/tactical_replay.h
++++ b/spellcross-remaster-main/source/tactical_replay.h
+@@ -15,8 +15,22 @@
+  */
+ 
+ #pragma once
++#include <functional>
+ #include <string>
+ #include <vector>
+ 
+ // Explicit diagnostic entry point; no normal UI/config initialization.
+-int RunTacticalReplay(const std::vector<std::wstring>& args);
++class SpellMap;
++using ReplayFrame = std::function<void(SpellMap&, unsigned tick)>;
++// Optional controller for the same disposable fixture. Only the replay driver
++// advances simulation and writes the private, full-state diagnostic trace.
++enum class ReplayAction { Unit, EndTurn, Boundary };
++using ReplayAdvance = std::function<void(ReplayAction)>;
++using ReplaySession = std::function<void(SpellMap&, const ReplayAdvance&)>;
++struct ReplayProgress
++{
++    bool resume = false;
++    unsigned tick = 0, messages = 0, reactions = 0;
++};
++int RunTacticalReplay(const std::vector<std::wstring>& args, ReplayFrame frame = {},
++    ReplaySession session = {}, ReplayProgress* campaign = nullptr);
+diff --git a/spellcross-remaster-main/source/tactical_rng.cpp b/spellcross-remaster-main/source/tactical_rng.cpp
+index 08fc74c8c6007a07e69636b4bf3cebf2ae1f22bc..c3206310d9e1e1bcad254586d5410a506eb7e0cc 100644
+--- a/spellcross-remaster-main/source/tactical_rng.cpp
++++ b/spellcross-remaster-main/source/tactical_rng.cpp
+@@ -16,6 +16,10 @@
+ 
+ #include "tactical_rng.h"
+ #include <cstdlib>
++#ifdef SPELLCROSS_SILENT_REPLAY
++#include <sstream>
++#include <stdexcept>
++#endif
+ 
+ namespace spellcross_tactical::rng
+ {
+@@ -24,12 +28,46 @@ namespace spellcross_tactical::rng
+         thread_local std::mt19937* test_engine = nullptr;
+     }
+ 
++#ifdef SPELLCROSS_SILENT_REPLAY
++    // MSVC's CRT rand uses per-thread 32-bit state and a 15-bit result.
++    // An unsigned multiply wraps in exactly the same way on ARM64.
++    static thread_local std::uint32_t legacy = 1;
++    void SeedLegacy(std::uint32_t seed) { legacy = seed; }
++    std::string CaptureStreams()
++    {
++        if (!test_engine) throw std::logic_error("unseeded replay");
++        std::ostringstream out;
++        out.imbue(std::locale::classic());
++        out << legacy << ' ' << *test_engine;
++        return out.str();
++    }
++    void RestoreStreams(const std::string& state)
++    {
++        std::istringstream in(state);
++        in.imbue(std::locale::classic());
++        std::uint32_t saved;
++        std::mt19937 engine;
++        if (!test_engine || !(in >> saved >> engine) || in.peek() != std::char_traits<char>::eof())
++            throw std::runtime_error("invalid campaign random streams");
++        legacy = saved;
++        *test_engine = engine;
++    }
++    int LegacyDraw()
++    {
++        legacy = legacy * 214013u + 2531011u;
++        return static_cast<int>((legacy >> 16) & 0x7fffu);
++    }
++#else
++    void SeedLegacy(std::uint32_t seed) { std::srand(seed); }
++    int LegacyDraw() { return std::rand(); }
++#endif
++
+     int Roll(int exclusive)
+     {
+         if (exclusive <= 0)
+             return 0;
+         if (!test_engine)
+-            return std::rand() % exclusive;
++            return LegacyDraw() % exclusive;
+         return static_cast<int>((*test_engine)() % static_cast<std::uint32_t>(exclusive));
+     }
+ 
+diff --git a/spellcross-remaster-main/source/tactical_rng.h b/spellcross-remaster-main/source/tactical_rng.h
+index 6699735d35abae92f4b13bbda2954d09a389b6a6..817732c71821e0cd67d4dba0386223d5e4ca4f26 100644
+--- a/spellcross-remaster-main/source/tactical_rng.h
++++ b/spellcross-remaster-main/source/tactical_rng.h
+@@ -16,6 +16,7 @@
+ 
+ #pragma once
+ #include <random>
++#include <string>
+ #include <cstdint>
+ 
+ namespace spellcross_tactical::rng
+@@ -24,6 +25,15 @@ namespace spellcross_tactical::rng
+     // each positive bound, with unchanged modulo semantics.
+     int Roll(int exclusive);
+ 
++    // Separate from reaction initiative: combat, AI and load-time draws share
++    // the Windows CRT sequence in the native diagnostic runner.
++    void SeedLegacy(std::uint32_t seed);
++    int LegacyDraw();
++#ifdef SPELLCROSS_SILENT_REPLAY
++    std::string CaptureStreams();
++    void RestoreStreams(const std::string& state);
++#endif
++
+     // Test-only override for the calling thread. Lexically nested scopes
+     // restore their predecessor; never moves or seeds the production CRT RNG.
+     // This is not a full-engine determinism guarantee (workers are separate).

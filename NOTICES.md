@@ -10,11 +10,17 @@ Original Spellcross Map Editor portions: Copyright (c) 2021-2025 Stanislav Masla
 
 The Windows reference workflow adapts the [upstream build](https://github.com/luboshorak/spellcross-reloaded/blob/e97755288d40e976cbfd3beb3eef41ae4a576e25/.github/workflows/windows-game-build.yml) for manual builds, diagnostics and source packaging. It compiles the unmodified upstream game. Each artifact includes the corresponding engine source, dependency notices and rebuild instructions. [CPAL-1.0](https://github.com/luboshorak/spellcross-reloaded/blob/e97755288d40e976cbfd3beb3eef41ae4a576e25/LICENSE) applies to designated restoration contributions; inherited and third-party code retain [their respective terms](https://github.com/luboshorak/spellcross-reloaded/tree/e97755288d40e976cbfd3beb3eef41ae4a576e25/docs/legal). This is an independent project. No rights to original commercial assets or trademarks are granted.
 
-## Converter patch
+## Native archive and tactical replay patch
 
-`ffmpeg9.patch` includes excerpts of the [Spellcross Asset Converter](https://github.com/luboshorak/spellcross-asset-converter/tree/25f6861b6ea31b7b6ef32868616c55d0ccbbc010). The following notice applies to those excerpts.
+`native/reloaded-macos.patch` derives from [Spellcross Reloaded by Initial Developer Luboš Horák](https://github.com/luboshorak/spellcross-reloaded/tree/e97755288d40e976cbfd3beb3eef41ae4a576e25). The patch includes a dated change entry in `docs/legal/CHANGES.md`. Changes to Covered Code are under [CPAL-1.0](native/licenses/CPAL-1.0.txt). Retain the original headers, [Map Editor MIT notice](native/licenses/MIT-Maslan.txt) and [legacy MIT notice](native/licenses/MIT-legacy.txt). See [WORKSPACE.md](WORKSPACE.md#native-component-checks) for source and build instructions. The replay target also links wxWidgets and libpng and compiles upstream third-party code, including RtAudio, cxxmidi, stb_vorbis and libsmacker. Keep the upstream dependency notices, licenses, corresponding source and any required relinking materials with any binary distribution. No native binary is included here.
+
+## MIT excerpts
+
+The following terms apply to the cxxmidi header excerpts in `native/reloaded-macos.patch` (Copyright (c) 2018 Stan Chlebicki) and the [Spellcross Asset Converter](https://github.com/luboshorak/spellcross-asset-converter/tree/25f6861b6ea31b7b6ef32868616c55d0ccbbc010) excerpts in `ffmpeg9.patch` (Copyright (c) 2026 Lubos Horak).
 
 MIT License
+
+Copyright (c) 2018 Stan Chlebicki
 
 Copyright (c) 2026 Lubos Horak
 
