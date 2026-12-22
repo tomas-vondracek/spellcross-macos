@@ -1,5 +1,12 @@
 name: Windows reference
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      campaign:
+        description: Build the patched strategic console instead of the upstream game
+        type: boolean
+        default: false
+run-name: ${{ inputs.campaign && 'Windows campaign diagnostic' || 'Windows upstream reference' }}
 permissions:
   contents: read
 
@@ -18,6 +25,12 @@ jobs:
         with:
           repository: luboshorak/spellcross-reloaded
           ref: ${{ env.ENGINE_SHA }}
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: inputs.campaign
+        with:
+          path: port
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Identify source and compiler dependencies
         id: deps
@@ -48,7 +61,27 @@ jobs:
         with:
           path: ${{ runner.temp }}/packages
           key: ${{ steps.cache.outputs.cache-primary-key }}
-      - name: Build upstream game and stage only executable and dependencies
+      - name: Prepare the diagnostic project and corresponding source tree
+        if: inputs.campaign
+        run: |
+          git config core.autocrlf false
+          git apply --cached --whitespace=nowarn port/native/reloaded-macos.patch
+          if ($LASTEXITCODE -ne 0) { throw 'Campaign patch failed' }
+          git checkout-index --force --all
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot materialize patched tree' }
+          New-Item -ItemType Directory native | Out-Null
+          Copy-Item port/native/licenses, port/NOTICES.md, port/native/windows-campaign.targets native -Recurse
+          foreach ($unit in 'campaign.cpp','campaign_save.cpp','campaign_save.h','campaign_hierarchy.cpp','campaign_hierarchy.h','replay_main.cpp','replay_frames.cpp','player.cpp','player.h','windows_gui_guards.cpp') {
+            Copy-Item "port/native/$unit" native
+          }
+          $project = 'spellcross-remaster-main/source/spellcross_map_editor.vcxproj'
+          $xml = Get-Content $project -Raw
+          $anchor = '<Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />'
+          if (!$xml.Contains($anchor)) { throw 'Cannot locate MSBuild import' }
+          $xml.Replace($anchor, '<Import Project="..\..\native\windows-campaign.targets" />' + $anchor) | Set-Content $project -Encoding utf8
+          git add -f -- native $project
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot stage diagnostic sources' }
+      - name: Build Release x64 and stage only executable and dependencies
         run: |
           $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio/Installer/vswhere.exe'
           $msbuild = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -find 'MSBuild/Current/Bin/MSBuild.exe' | Select-Object -First 1
@@ -69,6 +102,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Package inventory failed' }
           [ordered]@{
             source = $env:ENGINE_SHA; workflow = $env:GITHUB_SHA; run = $env:GITHUB_RUN_ID
+            campaign = ('${{ inputs.campaign }}' -eq 'true')
             image = $env:ImageVersion; vcpkg = '${{ steps.deps.outputs.revision }}'
             tools = ($tools | Out-String | ConvertFrom-Json).Properties; packages = $packages
             project = $project; projectSHA256 = (Get-FileHash $project).Hash; options = $options
@@ -81,7 +115,13 @@ jobs:
             'third_party', 'spellcross-remaster-main/LICENSE', 'spellcross-remaster-main/data/font.ttf',
             'spellcross-remaster-main/source', ':(exclude)spellcross-remaster-main/source/spellcross_ui_coordinate_catalog',
             ':(exclude)spellcross-remaster-main/source/resources')
-          git archive --format=zip "--output=$stage/source.zip" $env:ENGINE_SHA -- @inputs
+          $tree = $env:ENGINE_SHA
+          if ('${{ inputs.campaign }}' -eq 'true') {
+            $inputs += 'native'
+            $tree = git write-tree
+            if ($LASTEXITCODE -ne 0) { throw 'Cannot identify diagnostic tree' }
+          }
+          git archive --format=zip "--output=$stage/source.zip" $tree -- @inputs
           if ($LASTEXITCODE -ne 0) { throw 'Source export failed' }
           Copy-Item LICENSE, docs/legal/NOTICE.md, packaging/SOURCE-AND-RELINKING.txt $stage
           Add-Content "$stage/SOURCE-AND-RELINKING.txt" @"
@@ -92,6 +132,14 @@ jobs:
           For a full rebuild including the post-build copy step, use the upstream checkout at that revision.
           See build.json for the toolchain and flags. Dependency notices are in dependency-licenses.zip.
           "@
+          if ('${{ inputs.campaign }}' -eq 'true') {
+            Add-Content "$stage/SOURCE-AND-RELINKING.txt" @"
+          This is the modified campaign console, not an unmodified upstream reference.
+          source.zip includes the patched project and driver. Use this build workflow at:
+          https://github.com/$env:GITHUB_REPOSITORY/tree/$env:GITHUB_SHA
+          Select campaign=true in Windows reference to repeat the build.
+          "@
+          }
           $share = Join-Path $env:VCPKG_INSTALLATION_ROOT 'installed/x64-windows/share'
           $notices = New-Item -ItemType Directory -Path "$env:RUNNER_TEMP/notices"
           Get-ChildItem "$share/*/copyright" -File | ForEach-Object {
@@ -108,7 +156,8 @@ jobs:
           $start.WorkingDirectory = $stage
           $start.UseShellExecute = $false
           $start.Environment['PATH'] = "$env:SystemRoot\System32;$env:SystemRoot"
-          foreach ($arg in @('--tactical-replay', "$env:RUNNER_TEMP/missing.scsave", $stage, $stage, $stage, $scratch, '197', '10', 'original')) {
+          $mode = if ('${{ inputs.campaign }}' -eq 'true') { '--campaign' } else { '--tactical-replay' }
+          foreach ($arg in @($mode, "$env:RUNNER_TEMP/missing.scsave", $stage, $stage, $stage, $scratch, '197', '10', 'original')) {
             $start.ArgumentList.Add($arg)
           }
           $process = [System.Diagnostics.Process]::Start($start)
@@ -124,7 +173,7 @@ jobs:
           } | Set-Content "$stage/SHA256SUMS" -Encoding ascii
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: spellcross-windows-${{ env.ENGINE_SHA }}
+          name: spellcross-windows-${{ inputs.campaign && format('campaign-{0}', github.sha) || env.ENGINE_SHA }}
           path: |
             ${{ runner.temp }}/reference/Spellcross.exe
             ${{ runner.temp }}/reference/*.dll

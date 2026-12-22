@@ -1,0 +1,21 @@
+<Project xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <!-- Imported immediately before Microsoft.Cpp.targets in the pinned game
+       project. Keep its Release x64 toolchain, wx configuration and engine
+       list; match the controller subset used in native/CMakeLists.txt. -->
+  <ItemGroup>
+    <ClCompile Remove="forms\*.cpp;application\*.cpp" />
+    <ClCompile Include="forms\form_level.cpp;application\main_deployment.cpp" />
+    <ClCompile Include="..\..\native\replay_main.cpp;..\..\native\replay_frames.cpp;..\..\native\player.cpp;..\..\native\campaign.cpp;..\..\native\campaign_save.cpp;..\..\native\campaign_hierarchy.cpp" />
+    <ClCompile Include="..\..\native\windows_gui_guards.cpp" />
+    <ResourceCompile Remove="resources.rc" />
+  </ItemGroup>
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <PreprocessorDefinitions>SPELLCROSS_SILENT_REPLAY;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalOptions>/bigobj %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <Link>
+      <SubSystem>Console</SubSystem>
+    </Link>
+  </ItemDefinitionGroup>
+</Project>

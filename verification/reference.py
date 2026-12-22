@@ -44,17 +44,20 @@ def sums(path):
     return entries
 
 
-def stage(base, bundle):
+def stage(base, bundle, *, campaign_build=None):
     spec = json.loads((base / 'czturn001.json').read_text())
     require(isinstance(spec, dict), 'invalid fixture metadata')
-    win = base / 'windows'
+    win = campaign_build or base / 'windows'
     build = json.loads((win / 'build.json').read_text())
     require(spec['scenario'] == 'cz-turn-001' and spec['mission'] == 'M01_01A', 'wrong scenario')
     require(build['source'] == spec['source'], 'wrong engine revision')
     require(spec['edition'] == 'Czech retail, unpatched', 'wrong edition')
     binaries = sums(win / 'SHA256SUMS')
     require(digest(win / 'build.json') == binaries['build.json'], 'build metadata changed')
-    require(binaries['Spellcross.exe'] == spec['executableSHA256'], 'wrong executable')
+    if campaign_build is None:
+        require(binaries['Spellcross.exe'] == spec['executableSHA256'], 'wrong executable')
+    else:
+        require(build.get('campaign') is True and 'Spellcross.exe' in binaries, 'wrong diagnostic build')
     hashes = {}
     with tarfile.open(fileobj=bundle, mode='w') as archive:
         def add(source, name, expected):
@@ -77,7 +80,7 @@ def stage(base, bundle):
                 require(Path(name).name == name, 'invalid binary name')
                 add(win / name, name, sha)
         retail = sums(base / 'retail.sha256')
-        for file in RETAIL:
+        for file in RETAIL + (('RESEARCH.FS',) if campaign_build else ()):
             name = 'game_data/cz/' + file
             add(ROOT / 'local/reloaded' / name, name, retail[name])
         aux = sums(base / 'aux.sha256')
@@ -86,8 +89,11 @@ def stage(base, bundle):
             require(name.startswith('data/') and '..' not in Path(name).parts and str(Path(name)) == name,
                     'invalid auxiliary path')
             add(ENGINE / name, name, sha)
-    return dict(scenario=spec['scenario'], mission=spec['mission'], edition=spec['edition'],
-                build=build, files=hashes, command=COMMAND, timeoutSeconds=TIMEOUT)
+    inputs = dict(scenario=spec['scenario'], mission=spec['mission'], edition=spec['edition'],
+                  build=build, files=hashes, command=COMMAND, timeoutSeconds=TIMEOUT)
+    if campaign_build:
+        inputs.update(scenario='cz-campaign', command=[*COMMAND[:2], '--campaign', *COMMAND[3:]], timeoutSeconds=360)
+    return inputs
 
 
 def docker_client():
@@ -99,7 +105,7 @@ def docker_client():
     return ['docker', '--host', endpoint]
 
 
-def replay(docker, image, bundle, folder):
+def replay(docker, image, bundle, folder, *, campaign=None):
     folder.mkdir()
     log = folder / 'console.txt'
     report = folder / 'replay.txt'
@@ -117,8 +123,17 @@ def replay(docker, image, bundle, folder):
             run('exec', cid, 'timeout', '15', 'sh', '-c',
                 'until xdpyinfo >/dev/null 2>&1; do sleep 0.2; done', stdout=console)
             try:
-                run('exec', cid, 'timeout', str(TIMEOUT), *COMMAND,
-                    timeout=TIMEOUT + 10, stdout=console)
+                if campaign is None:
+                    run('exec', cid, 'timeout', str(TIMEOUT), *COMMAND,
+                        timeout=TIMEOUT + 10, stdout=console)
+                else:
+                    inputs, orders = campaign
+                    limit = inputs['timeoutSeconds']
+                    with (folder / 'responses.jsonl').open('wb') as replies:
+                        run('exec', '-i', cid, 'timeout', str(limit), *inputs['command'],
+                            input=orders, timeout=limit + 10, stdout=replies)
+                    with (folder / 'strategy.tar').open('wb') as state:
+                        run('exec', cid, 'tar', '-cf', '-', 'scratch/strategy', 'scratch/contacts.jsonl', stdout=state)
             finally:
                 # Preserve even a partial report on timeout or engine error.
                 with report.open('wb') as output:

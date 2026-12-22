@@ -291,6 +291,24 @@ The `shop` and `officers` arrays supply one-based rows for `buy N` and `hire N`.
 
 `python3 -B -m mission.play --campaign --headless` runs one sortie (default limit 1,200). After the opening, a fresh sandbox runs `mission/patrol.py`, banks four turns of income, sends all ready companies to the first advertised territory and searches the fog. This is a regression policy for the Czech opening and first conquest, not a general campaign player. The conquest check runs the same two isolated pilots twice and pins their combined order digest. It requires `sandbox-exec` and the Python runtime described above.
 
+### Windows campaign comparison
+
+Use the separate [campaign build](https://github.com/tomas-vondracek/spellcross-macos/actions/runs/51084632901) from `ci/windows-campaign`. It uses the same pinned engine and patch as the native build. MSVC links the headless console; Windows-only guards fail on calls to unused graphical functions. This is a different executable from the unmodified tactical reference. No retail data goes to CI.
+
+```sh
+# Extract the verified campaign artifact into a new private directory.
+run=51084632901
+win=local/reference/$run/windows
+gh run download "$run" -n spellcross-windows-campaign-adee03df9ded6eaf6910ca7390a769c7b0edab7a -D "$win"
+(cd "$win" && tr -d '\r' < SHA256SUMS | shasum -a 256 -c -)
+
+# Pass the parent directories printed by the two verification.campaign runs.
+python3 -B -m verification.windows_campaign "$win" "$economy_run"
+python3 -B -m verification.windows_campaign "$win" "$conquest_run" --army
+```
+
+The verifier pins the workflow revision, package checksum list, fixture and command hashes. It requires the private opening fixture and a passing, paired ARM64 manifest for the selected scenario. Each comparison starts two fresh offline Wine containers using `spellcross-agent:local`, sends the verified orders, then compares responses, contacts, traces and private strategic saves. Reports stay in `local/reference/runs/campaign-wine-*/`. Run the two checks sequentially. For a new artifact, dispatch `gh workflow run windows-reference.yml --ref ci/windows-campaign -f campaign=true`, verify its provenance and reviewed source changes, and update the package pins. Actions artifacts expire after seven days; retain the verified package locally.
+
 ### Blind play with NemoChonk
 
 Use the same build and Czech fixture. Requires Pi on `PATH` with the `sushi` provider configured for `nemochonk-flash-422b-a24b`. If present, `~/.pi/agent/extensions/local-openai-discovery.ts` is explicitly loaded; it must be trusted. Check the provider points to your intended model server before sending game observations. Pi's `--offline` disables automatic updates, not model requests.

@@ -205,7 +205,7 @@ Observation observe(SpellMap& map, bool allowRetreat, bool afterAttack = false) 
 // Independent, verifier-only inputs to the contact rule, captured at the
 // same settled decisions as stdout, including selections and rejections.
 void recordContacts(SpellMap& map) {
-    std::ofstream file("contacts.jsonl", std::ios::app);
+    std::ofstream file("contacts.jsonl", std::ios::app | std::ios::binary);
     file << '[';
     bool first = true;
     for (const auto* unit : map.units) {

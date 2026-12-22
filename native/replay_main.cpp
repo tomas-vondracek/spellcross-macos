@@ -4,11 +4,19 @@
 #include <clocale>
 #include <filesystem>
 #include <iostream>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 void RenderReplayFrames(SpellMap&, unsigned tick);
 void RenderLiveFrame(SpellMap&, unsigned tick);
 
 int main(int argc, char** argv) try {
+#ifdef _WIN32
+    // Keep the JSON protocol byte-identical to the ARM64 process.
+    if (_setmode(_fileno(stdout), _O_BINARY) == -1) return 1;
+#endif
     const std::string_view mode = argc == 10 ? argv[1] : "";
     const bool campaign = mode == "--campaign" || mode == "--resume-campaign";
     if (mode != "--player" && !campaign && mode != "--spectate" && mode != "--render-replay" && mode != "--tactical-replay") {
@@ -24,7 +32,12 @@ int main(int argc, char** argv) try {
         namespace fs = std::filesystem;
         // wxString::Format uses the C character locale for wide Czech prompts.
         // Leave numeric parsing and the replay's decimal format unchanged.
-        if (!std::setlocale(LC_CTYPE, "en_US.UTF-8")) throw std::runtime_error("UTF-8 character locale unavailable");
+#ifdef _WIN32
+        constexpr auto utf8 = ".UTF8";
+#else
+        constexpr auto utf8 = "en_US.UTF-8";
+#endif
+        if (!std::setlocale(LC_CTYPE, utf8)) throw std::runtime_error("UTF-8 character locale unavailable");
         CampaignSave slot;
         slot.seed = args[5];
         slot.mode = args[7];
