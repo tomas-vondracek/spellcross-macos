@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from . import army, conquest, equipment, hierarchy, mission, reference as ref, resume
+from . import army, chapters, conquest, equipment, hierarchy, mission, reference as ref, resume
 from .player import check_contacts, check_view
 from .trace import require, snapshots as tactical_snapshots
 
@@ -39,12 +39,12 @@ def check_transition(previous, reply, command, before, after):
         require(reply == expected and before == after, f'non-mutating order changed campaign: {command}')
 
 
-def check_strategy(state, save):
+def check_strategy(state, save, *, chapter=2):
     require(set(state) == {'phase', 'chapter', 'turn', 'rank', 'money', 'income', 'allocation', 'lastBattle',
                            'territories', 'companies', 'messages', 'projects', 'officers', 'commanders', 'shop',
                            'formations', 'actions'} and
-            state['phase'] == 'strategy' and state['chapter'] == 2, 'unexpected strategic state')
-    require(save['level_def'] == 'temp/COMMON/LEVEL_02.DEF' and save['game_mode'] is True and
+            state['phase'] == 'strategy' and state['chapter'] == chapter, 'unexpected strategic state')
+    require(save['level_def'] == f'temp/COMMON/LEVEL_{chapter:02d}.DEF' and save['game_mode'] is True and
             (save['turn'], save['money'], save['research'], save['player']['rank']) ==
             (state['turn'], state['money'], state['allocation'], state['rank']), 'status differs from save')
     require(len(state['companies']) == len(save['units']), 'missing company')
@@ -341,6 +341,8 @@ def verify(exe, opening, out, record, *, patrol=False):
         resume.verify_surrender(exe, args, out, snapshots)
         hierarchy.verify(exe, args, out, snapshots, check_strategy)
         record.update(depletion='PASS', surrender='PASS', hierarchy='PASS')
+        record['chapterSlotHashes'] = chapters.verify(exe, args, out, snapshots, canonical, check_strategy)
+        record.update(chapterTransfers='PASS', campaignCompletion='NOT RUN')
     else:
         equipment.verify(exe, args, out, snapshots, check_strategy)
         record.update(equipment='PASS')

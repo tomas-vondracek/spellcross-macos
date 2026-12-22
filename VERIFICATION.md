@@ -49,7 +49,13 @@ The conquest check also replays the winning orders in two more fresh processes. 
 
 [Windows campaign comparison](WORKSPACE.md#windows-campaign-comparison): [MSVC x64 build 51084632901](https://github.com/tomas-vondracek/spellcross-macos/actions/runs/51084632901) ran each of the two main scenarios twice in fresh offline Wine containers. The economy/manual deployment scenario matched ARM64 for 399 responses, 7,012 ticks and 25 strategic checkpoints. The conquest/army/counterattack scenario matched for 909 responses, 17,857 ticks and 33 checkpoints. Responses, contact records and tactical traces must match byte-for-byte. Compare parsed checkpoint objects without wall-clock `timestamp`, allowing only path separator differences in `level_def`; preserve array order and reject duplicate fields.
 
-This checks the patched controllers across platforms. The additional resume, hierarchy, equipment and surrender branches have native coverage only. Windows desktop play, independent DOS gameplay approval and later chapters remain unverified.
+This checks the patched controllers across platforms. The additional resume, hierarchy, equipment, surrender and chapter checks have native coverage only. Windows desktop play and independent DOS gameplay approval remain unverified.
+
+### Chapter progression
+
+[Chapter component checks](WORKSPACE.md#chapter-transfer-diagnostics) exercise all eight transfers from chapter 2 through 10. Verify the starting sectors, research and resource allocation, permanent roster and formations, replacement of temporary companies, Czech names, scripted events and chapter 5’s immediate attack. Reload every destination in a new process and compare the engine state and native slot metadata, including random streams and identity counters. Launch and retreat from `M03_02A` on a restored fixture and verify the next turn.
+
+Separate controller fixtures supply synthetic successful mission results. Check the exact rewards and successor for each final territory, including the two-stage endings in chapters 7 and 10. These checks do not establish that the patrol can win those battles or complete the campaign.
 
 Keep Czech and English scenarios separate. Replay fixed actions for comparisons; record exploratory agent decisions for later replay. Preserve a private run report before cleanup: revision, edition, patch, input hashes, settings, seed, tick limit, actions, logs and evidence hashes. Trace unit IDs, positions, action points, health, visibility, turn, phase, attacks, objectives and result.
 

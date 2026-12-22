@@ -18,9 +18,9 @@ int main(int argc, char** argv) try {
     if (_setmode(_fileno(stdout), _O_BINARY) == -1) return 1;
 #endif
     const std::string_view mode = argc == 10 ? argv[1] : "";
-    const bool campaign = mode == "--campaign" || mode == "--resume-campaign";
+    const bool campaign = mode == "--campaign" || mode == "--resume-campaign" || mode == "--check-chapters";
     if (mode != "--player" && !campaign && mode != "--spectate" && mode != "--render-replay" && mode != "--tactical-replay") {
-        std::cerr << "usage: tactical_replay --player|--campaign|--resume-campaign|--spectate|--tactical-replay|--render-replay SAVE DATA CD AUX NEW_SCRATCH SEED MAX_TICKS original|enhanced\n";
+        std::cerr << "usage: tactical_replay --player|--campaign|--resume-campaign|--check-chapters|--spectate|--tactical-replay|--render-replay SAVE DATA CD AUX NEW_SCRATCH SEED MAX_TICKS original|enhanced\n";
         return 2;
     }
     std::vector<std::wstring> args;
@@ -41,14 +41,15 @@ int main(int argc, char** argv) try {
         CampaignSave slot;
         slot.seed = args[5];
         slot.mode = args[7];
-        if (mode == "--resume-campaign") slot.load(args[0]);
+        if (mode != "--campaign") slot.load(args[0]);
         const auto aux = fs::absolute(args[3]);
         return RunTacticalReplay(args, {}, [&](SpellMap& map, const ReplayAdvance& advance) {
             // Legacy strategy readers expect a data directory beside the game.
             fs::create_directory("data");
             for (const auto* name : {"C_NAMES.DEF", "units.json"})
                 fs::copy_file(aux / name, fs::path("data") / name);
-            PlayCampaign(map, advance, slot);
+            if (mode == "--check-chapters") CheckChapterTransfers(map, advance, slot);
+            else PlayCampaign(map, advance, slot);
         }, &slot.progress);
     }
     return RunTacticalReplay(args, mode == "--render-replay" ? RenderReplayFrames : nullptr);

@@ -1,10 +1,12 @@
 diff --git a/docs/legal/CHANGES.md b/docs/legal/CHANGES.md
-index 8df9e48c906868ab4a02cf1e735c29a0e90c603e..6b64b256ef13a627736a92a4d5fa7a0c5bfff50e 100644
+index 8df9e48c906868ab4a02cf1e735c29a0e90c603e..d558a47d117328ec3747854a3b9b8a2b890179c5 100644
 --- a/docs/legal/CHANGES.md
 +++ b/docs/legal/CHANGES.md
-@@ -1,5 +1,27 @@
+@@ -1,5 +1,29 @@
  # Changes to Covered Code
  
++- 2026-12-22: Independent macOS chapter diagnostic derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Share chapter state transfer and deferred events with the windowless session, preserve identity counters and research allocation across chapters, clamp allocation on surrender, and copy UTF-8 company names before releasing the source string. Update chapter and hierarchy source checks for the shared transfer method.
++
 +- 2026-12-22: Independent macOS formation diagnostic derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Share officer rank and formation activation checks, separate hierarchy updates from optional widget labels support querying availability with a filtered roster and serialize completed research IDs in a stable order.
 +
 +- 2026-12-22: Independent macOS continuation diagnostic derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Support strategic loading without windows, restore the campaign clock and random streams, and keep new officer IDs, purchase levels and research limits consistent across loading. No change to the engine save schema.
@@ -359,6 +361,22 @@ index fc46d657eef91bd696f513d24ebdb4f10f031417..fe8ef2f24a6abaeefdebe655b112bc40
  
              // A strategic frame is usable only when it actually launched this
              // tactical mission.  Direct mission loads and New Game can otherwise
+diff --git a/spellcross-remaster-main/source/campaign_company_identity.h b/spellcross-remaster-main/source/campaign_company_identity.h
+index 4e68748f714f17f33106dd13af97a5ac82c3437f..594335a2801c44ac53a9d723da52cc8bf7d8aa81 100644
+--- a/spellcross-remaster-main/source/campaign_company_identity.h
++++ b/spellcross-remaster-main/source/campaign_company_identity.h
+@@ -26,8 +26,9 @@ namespace spellcross_company
+     // Original DEF/tactical names are CP895; strategic JSON/UI names are UTF-8.
+     inline std::string OriginalNameToUtf8(const std::string& value)
+     {
+-        const wxScopedCharBuffer utf8 = wxString(char2wstringCP895(value.c_str())).ToUTF8();
+-        return utf8 ? std::string(utf8.data()) : std::string();
++        // A scoped UTF-8 buffer may borrow storage from its wxString. Copy
++        // while the string is still alive, including on UTF-8 wx builds.
++        return wxString(char2wstringCP895(value.c_str())).ToStdString(wxConvUTF8);
+     }
+ 
+     inline std::string NormalizeStoredName(const std::string& value)
 diff --git a/spellcross-remaster-main/source/cxxmidi/file.hpp b/spellcross-remaster-main/source/cxxmidi/file.hpp
 index da0118150e898e4cacfc542adc0706cd3d7b296c..a9fd876dd2d98188240ed20c93b812aae4898b6c 100644
 --- a/spellcross-remaster-main/source/cxxmidi/file.hpp
@@ -523,10 +541,18 @@ index 5eb8fddbb9fdfeeff9bd91557badc395c7446cd5..ac91e6887040a1c3c740d820830a36be
  }
  
 diff --git a/spellcross-remaster-main/source/forms/form_level.h b/spellcross-remaster-main/source/forms/form_level.h
-index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..280959da3278fda0960a0fe9b54414bd9a66ec9d 100644
+index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..d7d1900a138d9a8033f1e4e0ebd658a1cd7091be 100644
 --- a/spellcross-remaster-main/source/forms/form_level.h
 +++ b/spellcross-remaster-main/source/forms/form_level.h
-@@ -45,6 +45,13 @@ class StrategicLevelFrame : public wxFrame
+@@ -16,6 +16,7 @@
+ 
+ #pragma once
+ 
++#include <memory>
+ #include <unordered_map>
+ #include <unordered_set>
+ #include <set>
+@@ -45,6 +46,13 @@ class StrategicLevelFrame : public wxFrame
  {
  public:
      StrategicLevelFrame(MainFrame* parent, const LevelData& level, bool skipAutosave = false);
@@ -540,7 +566,7 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..280959da3278fda0960a0fe9b54414bd
  
      void BuildUI();
      void RefreshUI();
-@@ -107,6 +114,7 @@ public:
+@@ -107,6 +115,7 @@ public:
      void RefreshUnitsActionButton();
      void OnUnitsAction(wxCommandEvent& ev);
      void OnUnitsDisband(wxCommandEvent& ev);
@@ -548,7 +574,7 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..280959da3278fda0960a0fe9b54414bd
      void OnUnitsTabChange(int tab);
      void ApplyUnitsCooldownTick();  // Called at end of turn
      void CompletePendingUnitOperation(size_t unitIndex);
-@@ -235,6 +243,7 @@ public:
+@@ -235,6 +244,7 @@ public:
      wxString GetGeneratedBattleBriefing(int territory_id) const;
      std::wstring ResolveMapDefPathForMissionToken(const std::string& mission_token) const;
      std::wstring ResolveMapDtaPathForMissionToken(const std::string& mission_token) const;
@@ -556,7 +582,7 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..280959da3278fda0960a0fe9b54414bd
      const LevelMission* FindMissionByNameUpper(const std::string& name_upper) const;
  
      // ============================================================
-@@ -265,6 +274,9 @@ public:
+@@ -265,6 +275,9 @@ public:
          // authoritative identity for hierarchy/commander loss tracking.
          std::vector<size_t> sent_unit_indices;
          std::vector<uint32_t> sent_unit_uids;
@@ -566,7 +592,20 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..280959da3278fda0960a0fe9b54414bd
      };
      
      // Counter-attack state for owned territories
-@@ -453,6 +465,7 @@ private:
+@@ -368,6 +381,12 @@ public:
+     
+     // Advance to next level (load next DEF)
+     void AdvanceToNextLevel();
++    void TransferCampaignTo(StrategicLevelFrame& destination);
++#ifdef SPELLCROSS_SILENT_REPLAY
++    // The session replaces the frame only after HandleMissionResult returns.
++    std::unique_ptr<LevelData> m_nextChapter;
++    bool m_campaignCompleted = false;
++#endif
+     
+     // Get remaining turns until timeout for territory (-1 if no timeout)
+     int GetTerritoryTimeoutRemaining(int territory_id) const;
+@@ -453,6 +472,7 @@ private:
      };
  
      std::vector<OriginalBuyRow> BuildOriginalBuyRows();
@@ -574,7 +613,7 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..280959da3278fda0960a0fe9b54414bd
      void GetOriginalBuyLimits(int& maxUnits, int& maxCommanders);
  
      // stats page helpers (integrated from former form_strategic.*)
-@@ -486,6 +499,7 @@ public:
+@@ -486,6 +506,7 @@ public:
      void ChooseUnitForHierarchySlot(const std::string& unitSlotId);
      void ChooseCommanderForHierarchySlot(const std::string& commanderSlotId);
      void ChooseAssignedUnitForCommanderAssignmentSlot(const std::string& assignmentSlotId);
@@ -582,7 +621,7 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..280959da3278fda0960a0fe9b54414bd
      bool AssignCommanderToHierarchySlot(const std::string& commanderSlotId,
          uint32_t commanderUid,
          int rank,
-@@ -520,6 +534,10 @@ public:
+@@ -520,6 +541,10 @@ public:
      wxString FindHodnostiDefPath() const;
      wxString FindStrategicStatsPath() const;
  
@@ -593,7 +632,7 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..280959da3278fda0960a0fe9b54414bd
      MainFrame* m_main = nullptr;
      SpellData* m_spellData = nullptr;
      LevelData m_level;
-@@ -836,7 +854,8 @@ public:
+@@ -836,7 +861,8 @@ public:
      std::vector<uint32_t> GetUnitsUnderCommander(uint32_t commander_uid) const;
      HierarchyBattleMeta GetHierarchyBattleMeta(uint32_t unit_uid,
          const std::unordered_set<uint32_t>& participating_units) const;
@@ -603,7 +642,7 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..280959da3278fda0960a0fe9b54414bd
      std::vector<uint32_t> GetActiveFormationCommanderUids() const;
      void ToggleCommanderFormationForMission(uint32_t commander_uid);
      void RemoveCommandersHostedByDeadUnits(const std::unordered_set<uint32_t>& dead_uids);
-@@ -935,7 +954,9 @@ public:
+@@ -935,7 +961,9 @@ public:
  
      // Native strategic-map interaction/animation state. These values are only
      // used by the reconstructed 640x480 branch and never affect legacy wx UI.
@@ -889,7 +928,7 @@ index db15e42aaf2f926a4e8c6ef2bb73dec91c1222bf..61299ffb898fad78567b73709b5f89ea
      m_cmdGenCountInWindow += 1;
  }
 diff --git a/spellcross-remaster-main/source/forms/strategic/level_campaign.cpp b/spellcross-remaster-main/source/forms/strategic/level_campaign.cpp
-index 8bbcfd33f8cdf2f76dd4953981949bc3111d2a7b..60e3854696e3566efbe1cba3985a73f39e3465c1 100644
+index 8bbcfd33f8cdf2f76dd4953981949bc3111d2a7b..a4ff54ce931f864385c4cbdbc171709bc3b20a78 100644
 --- a/spellcross-remaster-main/source/forms/strategic/level_campaign.cpp
 +++ b/spellcross-remaster-main/source/forms/strategic/level_campaign.cpp
 @@ -15,6 +15,7 @@
@@ -900,7 +939,17 @@ index 8bbcfd33f8cdf2f76dd4953981949bc3111d2a7b..60e3854696e3566efbe1cba3985a73f3
  #include "level_internal.h"
  #include "../../game_menu_bar.h"
  #include "../../game_controls.h"
-@@ -516,7 +517,9 @@ void StrategicLevelFrame::SurrenderCounterAttack(CounterAttackState& attack)
+@@ -496,6 +497,9 @@ void StrategicLevelFrame::SurrenderCounterAttack(CounterAttackState& attack)
+     if (it != m_ownedTerritories.end())
+     {
+         m_ownedTerritories.erase(it);
++        // An intro attack can be refused outside OnEndTurn. Clamp before
++        // the next decision and autosave, just as on a failed defence.
++        SetGlobalResearchAllocation(m_resourcesGlobalResearch);
+         ++m_stats.territories_lost;
+     }
+     attack.triggered = true;
+@@ -516,7 +520,9 @@ void StrategicLevelFrame::SurrenderCounterAttack(CounterAttackState& attack)
      {
          SaveMissionStats();
          SaveStrategicState();
@@ -910,7 +959,7 @@ index 8bbcfd33f8cdf2f76dd4953981949bc3111d2a7b..60e3854696e3566efbe1cba3985a73f3
      }
  }
  
-@@ -595,13 +598,13 @@ void StrategicLevelFrame::ProcessRandomCounterAttack()
+@@ -595,13 +601,13 @@ void StrategicLevelFrame::ProcessRandomCounterAttack()
          m_level.attack_flags.size() < 4)
          return;
  
@@ -926,7 +975,7 @@ index 8bbcfd33f8cdf2f76dd4953981949bc3111d2a7b..60e3854696e3566efbe1cba3985a73f3
      };
      std::vector<int> enemyForce = spellcross_strategy::BuildRandomCounterAttackForce(
          m_level.attack_units, m_level.attack_special_units,
-@@ -889,7 +892,7 @@ void StrategicLevelFrame::ProcessLevelEvents()
+@@ -889,7 +895,7 @@ void StrategicLevelFrame::ProcessLevelEvents()
                  wxLogDebug("[STRATEGY] Army event %d deferred: no eligible sector.", eid);
                  continue;
              }
@@ -935,7 +984,7 @@ index 8bbcfd33f8cdf2f76dd4953981949bc3111d2a7b..60e3854696e3566efbe1cba3985a73f3
          }
  
          m_triggeredLevelEvents.insert(eid);
-@@ -1104,6 +1107,9 @@ int StrategicLevelFrame::GetTerritoryTimeoutRemaining(int territory_id) const
+@@ -1104,6 +1110,9 @@ int StrategicLevelFrame::GetTerritoryTimeoutRemaining(int territory_id) const
  
  void StrategicLevelFrame::ShowPendingStrategicEventMessages()
  {
@@ -945,24 +994,199 @@ index 8bbcfd33f8cdf2f76dd4953981949bc3111d2a7b..60e3854696e3566efbe1cba3985a73f3
      // Event actions still run exactly once when due. Only their presentation
      // waits for the strategic frame: mission results and StartFreshGameMode()
      // can process EventText while the tactical window is still on screen.
-@@ -1150,6 +1156,9 @@ void StrategicLevelFrame::RunDeferredChapterIntroEvents()
- 
- void StrategicLevelFrame::AdvanceToNextLevel()
+@@ -1135,7 +1144,9 @@ void StrategicLevelFrame::RunDeferredChapterIntroEvents()
  {
-+#ifdef SPELLCROSS_SILENT_REPLAY
-+    throw std::runtime_error("chapter transition outside replay");
-+#else
-     std::string nextDef;
-     
-     if (!m_level.next_level_def.empty() && m_level.next_level_def != "none")
-@@ -1378,6 +1387,7 @@ void StrategicLevelFrame::AdvanceToNextLevel()
-     // their own intro events now, but never against the old chapter frame.
-     if (!m_main || !m_main->HasPendingStrategicCutscenes())
-         newWin->RunDeferredChapterIntroEvents();
+     // Also drain ordinary post-battle messages when a cutscene queue finishes
+     // without introducing a new chapter (Show() may be a no-op in this case).
++#ifndef SPELLCROSS_SILENT_REPLAY
+     CallAfter(&StrategicLevelFrame::ShowPendingStrategicEventMessages);
 +#endif
+     if (!m_deferredChapterIntroEvents)
+         return;
  
-     Destroy();
+@@ -1166,6 +1177,7 @@ void StrategicLevelFrame::AdvanceToNextLevel()
+         }
+     }
+     
++#ifndef SPELLCROSS_SILENT_REPLAY
+     // Play every authored chapter ending in original LevelInit order.
+     // Prefer the ordered script commands over the old single-video fields;
+     // the latter discarded BRANA and LEVEL5_2 or chose only RUJNY_T (#150).
+@@ -1195,8 +1207,16 @@ void StrategicLevelFrame::AdvanceToNextLevel()
+         );
+         return;
+     }
++#endif
+     namespace fs = std::filesystem;
+     fs::path base = fs::path(m_level.source_path).parent_path();
++#ifdef SPELLCROSS_SILENT_REPLAY
++    // Resolve only retail chapter names inside the fresh COMMON cache.
++    nextDef = to_upper(nextDef);
++    if (!std::regex_match(nextDef, std::regex(R"(LEVEL_(0[2-9]|10|11)\.DEF)")))
++        throw std::runtime_error("invalid next chapter name");
++    const std::vector<fs::path> searchPaths = {base / nextDef};
++#else
+     
+     std::vector<fs::path> searchPaths = {
+         base / nextDef,
+@@ -1204,6 +1224,7 @@ void StrategicLevelFrame::AdvanceToNextLevel()
+         base / ".." / nextDef,
+         base / ".." / to_upper(nextDef)
+     };
++#endif
+     
+     std::string defPath;
+     for (const auto& p : searchPaths)
+@@ -1211,7 +1232,7 @@ void StrategicLevelFrame::AdvanceToNextLevel()
+         std::error_code ec;
+         if (fs::exists(p, ec))
+         {
+-            defPath = p.string();
++            defPath = p.generic_string();
+             break;
+         }
+     }
+@@ -1242,11 +1263,18 @@ void StrategicLevelFrame::AdvanceToNextLevel()
+             // returned to an exhausted strategic map with nowhere to go.
+             m_pendingMission.valid = false;
+             SaveStrategicState();
++#ifdef SPELLCROSS_SILENT_REPLAY
++            m_campaignCompleted = true;
++#else
+             if (m_main)
+                 m_main->CompleteCampaignAfterCutscenes();
++#endif
+             return;
+         }
+ 
++#ifdef SPELLCROSS_SILENT_REPLAY
++        throw std::runtime_error("missing next chapter: " + nextDef);
++#else
+         spellcross_dialog_ui::ShowThemedMessage(
+             wxString::Format("Next level DEF not found: %s", nextDef.c_str()),
+             "Error",
+@@ -1254,13 +1282,17 @@ void StrategicLevelFrame::AdvanceToNextLevel()
+             this
+         );
+         return;
++#endif
+     }
+-    
++
+     LevelData lvl;
+     std::string err;
+     LevelLoader loader;
+     if (!loader.LoadLevelDef(defPath, lvl, &err))
+     {
++#ifdef SPELLCROSS_SILENT_REPLAY
++        throw std::runtime_error("cannot load next chapter: " + err);
++#else
+         spellcross_dialog_ui::ShowThemedMessage(
+             wxString::Format("Failed to load next level:\n%s", err.c_str()),
+             "Error",
+@@ -1268,16 +1300,49 @@ void StrategicLevelFrame::AdvanceToNextLevel()
+             this
+         );
+         return;
++#endif
+     }
+-    
++#ifdef SPELLCROSS_SILENT_REPLAY
++    m_nextChapter = std::make_unique<LevelData>(std::move(lvl));
++    m_pendingMission.valid = false;
++#else
+     auto* newWin = new StrategicLevelFrame(m_main, lvl, /*skipAutosave=*/true);
++    TransferCampaignTo(*newWin);
++
++    if (m_main)
++        m_main->m_strategicLevel = newWin;
++
++    // Queue every authored chapter intro in order (#150).
++    if (!lvl.intro_videos.empty())
++    {
++        for (const auto& clip : lvl.intro_videos)
++            if (!clip.empty() && clip != "none")
++                newWin->PlayVideo(clip);
++    }
++    else if (!lvl.intro_video.empty() && lvl.intro_video != "none")
++        newWin->PlayVideo(lvl.intro_video);
++
++    newWin->Show();
++    newWin->Raise();
++    if (!m_main || !m_main->HasPendingStrategicCutscenes())
++        newWin->RunDeferredChapterIntroEvents();
++    Destroy();
++#endif
++}
++
++void StrategicLevelFrame::TransferCampaignTo(StrategicLevelFrame& destination)
++{
++    auto* newWin = &destination;
++    const auto& lvl = destination.m_level;
+ 
+     // Transfer player progress to next level. Rank is derived from XP, so
+     // normalize it on the destination frame as well.
+     newWin->m_player = m_player;
+     newWin->RecomputePlayerRank();
+     newWin->m_money = m_money;
+-    newWin->m_research = m_research;
++    // Do not reuse the identities of retired companies or lost officers.
++    newWin->m_nextRosterUid = m_nextRosterUid;
++    newWin->m_nextCommanderUid = m_nextCommanderUid;
+     newWin->m_playerUnits.clear();
+     newWin->m_unitStates.clear();
+     for (size_t i = 0; i < m_playerUnits.size(); ++i)
+@@ -1305,13 +1370,17 @@ void StrategicLevelFrame::AdvanceToNextLevel()
+     newWin->m_campaignOwnershipInitialized = true;
+     if (newWin->m_ownedTerritories.empty() && !lvl.territories.empty())
+         newWin->m_ownedTerritories.push_back(lvl.territories.front().id);
++    // Carry the actual allocation, bounded by the new starting income. Keep
++    // the status value and the resource meta record in sync for resume.
++    newWin->SetGlobalResearchAllocation(m_resourcesGlobalResearch);
+ 
++#ifndef SPELLCROSS_SILENT_REPLAY
+     if (spellcross_menu::Model(newWin))
+     {
+         auto* item = spellcross_menu::Model(newWin)->FindItem(ID_MENU_GAME_MODE_TOGGLE);
+         if (item) item->Check(newWin->m_gameModeEnabled);
+     }
+-
++#endif
+     // Merge start_units from the new level (bonus units the player receives at level start)
+     for (const auto& su : lvl.start_units)
+     {
+@@ -1354,31 +1423,5 @@ void StrategicLevelFrame::AdvanceToNextLevel()
+ 
+     // Persist the transferred state immediately so it survives restarts
+     newWin->SaveStrategicState();
+-
+-    // Update parent reference
+-    if (m_main)
+-        m_main->m_strategicLevel = newWin;
+-
+-    // Queue every authored chapter intro (CAN, Delta and Speaker DP2),
+-    // preserving its original order. L_06 and L_08 are not replaceable by
+-    // later story clips KEFTACI/MAG; all are LevelInit commands (#150).
+-    if (!lvl.intro_videos.empty())
+-    {
+-        for (const auto& clip : lvl.intro_videos)
+-            if (!clip.empty() && clip != "none")
+-                newWin->PlayVideo(clip);
+-    }
+-    else if (!lvl.intro_video.empty() && lvl.intro_video != "none")
+-        newWin->PlayVideo(lvl.intro_video);
+-
+-    newWin->Show();
+-    newWin->Raise();
+-
+-    // Levels without transition movies have no completion callback: execute
+-    // their own intro events now, but never against the old chapter frame.
+-    if (!m_main || !m_main->HasPendingStrategicCutscenes())
+-        newWin->RunDeferredChapterIntroEvents();
+-
+-    Destroy();
  }
+ 
 diff --git a/spellcross-remaster-main/source/forms/strategic/level_hierarchy.cpp b/spellcross-remaster-main/source/forms/strategic/level_hierarchy.cpp
 index 58b2c5714991406fd4a2d07ab5caa43009933c5c..d437f75f357c595ce1e1c8107180349b275f7b10 100644
 --- a/spellcross-remaster-main/source/forms/strategic/level_hierarchy.cpp
@@ -4210,3 +4434,46 @@ index 6699735d35abae92f4b13bbda2954d09a389b6a6..817732c71821e0cd67d4dba0386223d5
      // Test-only override for the calling thread. Lexically nested scopes
      // restore their predecessor; never moves or seeds the production CRT RNG.
      // This is not a full-engine determinism guarantee (workers are separate).
+diff --git a/spellcross-remaster-main/tests/test_chapter_completion_event_order.py b/spellcross-remaster-main/tests/test_chapter_completion_event_order.py
+index a0defa99df294fde999108ad3d75a49c99758c6a..0fa7e02977c419520ec5413384e810dff8571bbd 100644
+--- a/spellcross-remaster-main/tests/test_chapter_completion_event_order.py
++++ b/spellcross-remaster-main/tests/test_chapter_completion_event_order.py
+@@ -43,8 +43,11 @@ class ChapterCompletionEventOrderTest(unittest.TestCase):
+ 
+     def test_next_chapter_intro_events_are_after_complete_cutscene_queue(self):
+         transition = definition("void StrategicLevelFrame::AdvanceToNextLevel()", strategic_sources())
+-        self.assertIn("newWin->m_deferredChapterIntroEvents = newWin->m_gameModeEnabled", transition)
+-        self.assertNotIn("newWin->ProcessLevelEvents();", transition)
++        transfer = definition("void StrategicLevelFrame::TransferCampaignTo(", strategic_sources())
++        self.assertLess(transition.index("TransferCampaignTo(*newWin);"),
++                        transition.index("newWin->RunDeferredChapterIntroEvents();"))
++        self.assertIn("newWin->m_deferredChapterIntroEvents = newWin->m_gameModeEnabled", transfer)
++        self.assertNotIn("newWin->ProcessLevelEvents();", transition + transfer)
+         self.assertIn("newWin->RunDeferredChapterIntroEvents();", transition)
+         self.assertIn("!m_main->HasPendingStrategicCutscenes()", transition)
+         run_intro = definition("void StrategicLevelFrame::RunDeferredChapterIntroEvents()", strategic_sources())
+diff --git a/spellcross-remaster-main/tests/test_issue_180_hierarchy_transition.py b/spellcross-remaster-main/tests/test_issue_180_hierarchy_transition.py
+index ced1ef9a37d73cea2a50842abb06113a098415a6..6ad99f26646dc4bff66e485d4d89c27e879b4353 100644
+--- a/spellcross-remaster-main/tests/test_issue_180_hierarchy_transition.py
++++ b/spellcross-remaster-main/tests/test_issue_180_hierarchy_transition.py
+@@ -23,8 +23,9 @@ CODE = (Path(__file__).resolve().parents[1] /
+ 
+ class HierarchyTransitionRegression(unittest.TestCase):
+     def test_chapter_transition_restores_uid_based_hierarchy_before_save(self):
+-        transition = definition("void StrategicLevelFrame::AdvanceToNextLevel()", strategic_sources())
+-        transition = transition.split("\n    Destroy();", 1)[0]
++        advance = definition("void StrategicLevelFrame::AdvanceToNextLevel()", strategic_sources())
++        self.assertLess(advance.index("TransferCampaignTo(*newWin);"), advance.index("Destroy();"))
++        transition = definition("void StrategicLevelFrame::TransferCampaignTo(", strategic_sources())
+ 
+         self.assertIn("newWin->RestoreHierarchyAssignments(CaptureHierarchyAssignments());",
+                       transition)
+@@ -36,7 +37,7 @@ class HierarchyTransitionRegression(unittest.TestCase):
+                         transition.index("newWin->SaveStrategicState();"))
+ 
+     def test_removed_temporary_units_are_not_reintroduced(self):
+-        transition = definition("void StrategicLevelFrame::AdvanceToNextLevel()", strategic_sources()).split("\n    Destroy();", 1)[0]
++        transition = definition("void StrategicLevelFrame::TransferCampaignTo(", strategic_sources())
+         self.assertIn("if (IsTemporaryUnitIndex(i))", transition)
+         self.assertLess(transition.index("if (IsTemporaryUnitIndex(i))"),
+                         transition.index("newWin->RestoreHierarchyAssignments("))

@@ -12,6 +12,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <sstream>
 #include <stdexcept>
 
@@ -19,11 +20,11 @@ namespace fs = std::filesystem;
 using Frame = StrategicLevelFrame;
 
 namespace {
-LevelData firstChapter(SpellMap& map, bool resume) {
+LevelData firstChapter(SpellMap& map, const CampaignSave& slot) {
     // Only the standalone opening has no parent strategic context. Never
     // silently create a fresh campaign from a loaded mid-campaign battle.
     const fs::path common = fs::path("temp") / "COMMON";
-    if (!resume && fs::path(map.GetTopPath()).stem() != "M01_01A")
+    if (!slot.progress.resume && fs::path(map.GetTopPath()).stem() != "M01_01A")
         throw std::runtime_error("expected standalone campaign opener");
     auto load = [&](const fs::path& file) {
         LevelData level;
@@ -33,7 +34,10 @@ LevelData firstChapter(SpellMap& map, bool resume) {
             throw std::runtime_error("cannot load campaign level: " + error);
         return level;
     };
-    if (resume) return load("LEVEL_02.DEF");
+    if (slot.progress.resume) {
+        const auto prefix = slot.chapter < 10 ? "LEVEL_0" : "LEVEL_";
+        return load(prefix + std::to_string(slot.chapter) + ".DEF");
+    }
     const auto opening = load("LEVEL_01.DEF");
     for (const auto& mission : opening.missions)
         if (spellcross_level_detail::to_upper(mission.name) == "M01_01A")
@@ -68,8 +72,13 @@ int spellcross_dialog_ui::ReplayDecision(const wxString& title, const wxString& 
 
 class CampaignSession {
     MainFrame controller;
-    Frame frame;
-    CampaignHierarchy hierarchy{frame};
+    // A formation view is bound to its own frame for its entire lifetime.
+    struct Chapter {
+        Frame frame;
+        CampaignHierarchy hierarchy{frame};
+        Chapter(SpellData& data, const LevelData& level) : frame(data, level) {}
+    };
+    std::unique_ptr<Chapter> current;
     const ReplayAdvance& advance;
     CampaignSave& slot;
     bool lastWon = true;
@@ -79,6 +88,7 @@ class CampaignSession {
     std::vector<Order> actions;
 
     void shop(std::ostream& s, const std::vector<Frame::OriginalBuyRow>& rows) {
+        auto& frame = current->frame;
         s << ",\"commanders\":[";
         for (size_t i = 0; i < frame.m_playerCommanders.size(); ++i) {
             if (i) s << ',';
@@ -100,6 +110,7 @@ class CampaignSession {
     }
 
     void unitOptions(std::ostream& s, int index) {
+        auto& frame = current->frame;
         const auto& u = frame.m_playerUnits.at(index);
         const auto& st = frame.m_unitStates.at(index);
         const auto row = std::to_string(index + 1);
@@ -162,6 +173,7 @@ class CampaignSession {
     }
 
     std::string observe() {
+        auto& frame = current->frame;
         actions.clear();
         actions.push_back({"save", Kind::Save});
         const auto offers = frame.BuildOriginalBuyRows();
@@ -223,7 +235,7 @@ class CampaignSession {
         s << ']';
         shop(s, offers);
         int choice = 0;
-        for (const auto& entry : hierarchy.observe(s))
+        for (const auto& entry : current->hierarchy.observe(s))
             actions.push_back({entry.label, Kind::Hierarchy, choice++});
         s << ",\"projects\":[";
         int row = 0;
@@ -259,6 +271,7 @@ class CampaignSession {
         struct Choice { std::string label; Action kind; size_t index = 0; MapXY tile{}; };
         const auto& units = controller.m_deployment_units;
         const auto& placed = controller.m_deployment_placed;
+        const auto& frame = current->frame;
         const auto& rows = frame.m_pendingMission.sent_unit_indices;
         auto& map = *controller.GetSpellMap();
         if (units.empty() || units.size() != placed.size() || units.size() != rows.size())
@@ -311,6 +324,7 @@ class CampaignSession {
     }
 
     bool battle(int territory, bool manual) {
+        auto& frame = current->frame;
         auto& map = *controller.GetSpellMap();
         // OnLaunch clears the selection. Match exact identities across all
         // three representations before accepting any tactical command.
@@ -351,6 +365,7 @@ class CampaignSession {
     }
 
     void manage(const Order& order) {
+        auto& frame = current->frame;
         const auto index = order.value;
         const auto& st = frame.m_unitStates.at(index);
         frame.m_unitsSelectedUnit = index;
@@ -377,6 +392,7 @@ class CampaignSession {
     }
 
     void publish(const fs::path& checkpoint) {
+        auto& frame = current->frame;
         slot.chapter = spellcross_level_detail::StrategicLevelNumberFromPath(frame.m_level.source_path);
         slot.nextUnit = frame.m_nextRosterUid;
         slot.nextOfficer = frame.m_nextCommanderUid;
@@ -390,6 +406,7 @@ class CampaignSession {
     }
 
     void restore() {
+        auto& frame = current->frame;
         // Never follow a path supplied by the save. The slot carries the
         // engine JSON itself, staged only in this fresh replay directory.
         std::ofstream out("resume.json", std::ios::binary);
@@ -411,6 +428,7 @@ class CampaignSession {
     }
 
     bool dispatch(const Order& order, const fs::path& checkpoint) {
+        auto& frame = current->frame;
         auto previousMessages = std::move(frame.m_pendingStrategicEventTexts);
         frame.m_pendingStrategicEventTexts.clear();
         switch (order.kind) {
@@ -419,7 +437,7 @@ class CampaignSession {
             publish(checkpoint);
             return true;
         case Kind::Hierarchy:
-            hierarchy.dispatch(order.value);
+            current->hierarchy.dispatch(order.value);
             break;
         case Kind::Company: {
             const auto uid = frame.m_unitStates.at(order.value).uid;
@@ -460,10 +478,61 @@ class CampaignSession {
         return true;
     }
 
+    static void loadTables(Frame& frame) {
+        frame.EnsureResearchLoaded();
+        if (!frame.EnsureUnitCostsLoaded() || !frame.EnsureUpgradeDefsLoaded())
+            throw std::runtime_error("missing army prices or upgrade definitions");
+    }
+
+    void enterNextChapter() {
+        auto& old = current->frame;
+        auto next = std::make_unique<Chapter>(*old.m_spellData, *old.m_nextChapter);
+        next->frame.m_main = &controller;
+        old.TransferCampaignTo(next->frame);
+        controller.m_strategicLevel = &next->frame;
+        current = std::move(next);
+        // No movie queue in the silent controller. Deliver the intro once,
+        // after installing the new frame and before its first observation.
+        current->frame.RunDeferredChapterIntroEvents();
+        loadTables(current->frame);
+    }
+
+    // A separate controller fixture exercises the result handler's gate. It
+    // has no tactical map, player channel or slot publisher. Synthetic result
+    // inputs here must never award anything to the campaign under test.
+    static void checkFinalMissionChain(Frame& source, const fs::path& base) {
+        Chapter fixture(*source.m_spellData, source.m_level);
+        auto& frame = fixture.frame;
+        if (!frame.LoadStrategicStateFromPath(base.string() + ".json"))
+            throw std::runtime_error("cannot load chapter result fixture");
+        const int territory = frame.m_level.end_territory;
+        std::ofstream chain(base.string() + ".chain");
+        for (int stage = 0; stage < 2; ++stage) {
+            const auto token = frame.ResolveMissionTokenForTerritory(territory);
+            if (!frame.FindMissionByNameUpper(spellcross_level_detail::to_upper(token)))
+                throw std::runtime_error("missing terminal mission definition");
+            frame.m_pendingMission.valid = true;
+            frame.m_pendingMission.territory_id = territory;
+            frame.m_pendingMission.mission_token = token;
+            frame.HandleMissionResult(territory, true, token);
+            const auto& owned = frame.m_ownedTerritories;
+            const bool conquered = std::find(owned.begin(), owned.end(), territory) != owned.end();
+            const int next = frame.m_nextChapter ?
+                spellcross_level_detail::StrategicLevelNumberFromPath(frame.m_nextChapter->source_path) : 0;
+            chain << token << ' ' << conquered << ' ' << frame.m_money << ' ' << frame.m_player.experience
+                  << ' ' << next << ' ' << frame.m_campaignCompleted << '\n';
+            if (!chain || frame.m_pendingMission.valid) throw std::runtime_error("unsettled final mission");
+            if (frame.m_campaignCompleted || frame.m_nextChapter) return;
+            if (conquered) throw std::runtime_error("premature conquest in mission chain");
+        }
+        throw std::runtime_error("incomplete terminal mission chain");
+    }
+
 public:
     CampaignSession(SpellMap& map, const ReplayAdvance& step, CampaignSave& save)
-        : controller(&map, map.spelldata), frame(*map.spelldata, firstChapter(map, save.progress.resume)),
+        : controller(&map, map.spelldata), current(std::make_unique<Chapter>(*map.spelldata, firstChapter(map, save))),
           advance(step), slot(save) {
+        auto& frame = current->frame;
         frame.m_main = &controller;
         controller.m_strategicLevel = &frame;
         if (!slot.progress.resume) {
@@ -473,10 +542,35 @@ public:
                 {losses.alliance_light, losses.alliance_heavy, losses.alliance_air, losses.alliance_commanders},
                 {losses.enemy_light, losses.enemy_heavy, losses.enemy_air, losses.enemy_commanders}, true);
         }
-        frame.EnsureResearchLoaded();
-        if (!frame.EnsureUnitCostsLoaded() || !frame.EnsureUpgradeDefsLoaded())
-            throw std::runtime_error("missing army prices or upgrade definitions");
+        loadTables(frame);
         if (slot.progress.resume) restore();
+    }
+
+    // Component probe only: no tactical result or rewards. A scripted intro
+    // defence prompt still needs an explicit answer through ReplayDecision.
+    // Start from a real slot and exercise each retail loader and transfer.
+    void checkTransfers() {
+        if (slot.chapter != 2) throw std::runtime_error("expected chapter 2 transfer fixture");
+        fs::create_directory("chapters");
+        for (int n = 2; n <= 10; ++n) {
+            auto& frame = current->frame;
+            const auto base = fs::path("chapters") / std::to_string(n);
+            if (spellcross_level_detail::StrategicLevelNumberFromPath(frame.m_level.source_path) != n ||
+                !frame.SaveStrategicGameToPath(base.string() + ".json", false))
+                throw std::runtime_error("unexpected chapter transfer");
+            std::ofstream state(base.string() + ".public", std::ios::binary);
+            state << observe();
+            state.close();
+            if (!state) throw std::runtime_error("cannot write chapter observation");
+            publish(base.string() + ".json");
+            fs::rename("campaign.scstrategy", base.string() + ".scstrategy");
+            checkFinalMissionChain(frame, base);
+            frame.AdvanceToNextLevel();
+            if (n == 10 && frame.m_campaignCompleted && !frame.m_nextChapter) return;
+            if (frame.m_campaignCompleted || !frame.m_nextChapter) break;
+            enterNextChapter();
+        }
+        throw std::runtime_error("unexpected campaign ending");
     }
 
     void run() {
@@ -487,7 +581,7 @@ public:
             // Fixed private destinations. The player cannot select a save path,
             // read a checkpoint or use it to roll back a decision.
             const auto checkpoint = fs::path("strategy") / (std::to_string(decision) + ".json");
-            if (!frame.SaveStrategicGameToPath(checkpoint, false))
+            if (!current->frame.SaveStrategicGameToPath(checkpoint, false))
                 throw std::runtime_error("cannot write strategic checkpoint");
             // A fresh campaign owes a reply to the winning tactical order.
             // A resumed session waits for its first command (usually observe).
@@ -501,7 +595,12 @@ public:
                 [&](const Order& order) { return order.label == line; });
             if (it == actions.end()) continue;
             if (!dispatch(*it, checkpoint)) return;
-            if (frame.m_ownedTerritories.empty()) {
+            if (current->frame.m_campaignCompleted) {
+                replyToPlayer(R"({"phase":"victory","actions":[]})", true);
+                return;
+            }
+            if (current->frame.m_nextChapter) enterNextChapter();
+            if (current->frame.m_ownedTerritories.empty()) {
                 replyToPlayer(R"({"phase":"defeat","actions":[]})", true);
                 return;
             }
@@ -510,6 +609,14 @@ public:
         }
     }
 };
+
+void CheckChapterTransfers(SpellMap& map, const ReplayAdvance& advance, CampaignSave& slot) {
+    try {
+        CampaignSession(map, advance, slot).checkTransfers();
+    } catch (const DecisionEof&) {
+        throw std::runtime_error("chapter probe requires an explicit intro decision");
+    }
+}
 
 void PlayCampaign(SpellMap& map, const ReplayAdvance& advance, CampaignSave& slot) {
     if (!slot.progress.resume) {

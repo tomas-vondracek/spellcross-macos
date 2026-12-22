@@ -10,3 +10,4 @@ bool PlayBattle(SpellMap& map, const ReplayAdvance& advance, bool campaign,
 void PlaySession(SpellMap& map, const ReplayAdvance& advance);
 struct CampaignSave;
 void PlayCampaign(SpellMap& map, const ReplayAdvance& advance, CampaignSave& slot);
+void CheckChapterTransfers(SpellMap& map, const ReplayAdvance& advance, CampaignSave& slot);

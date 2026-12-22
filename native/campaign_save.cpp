@@ -22,7 +22,7 @@ void CampaignSave::load(const fs::path& path) {
     in >> version >> storedSeed >> storedMode >> chapter >> progress.tick >> progress.messages
        >> progress.reactions >> lastWon >> nextUnit >> nextOfficer;
     require(in && version == magic && storedSeed == fs::path(seed).string() && storedMode == fs::path(mode).string()
-            && chapter == 2 && nextUnit && nextOfficer);
+            && chapter >= 2 && chapter <= 10 && nextUnit && nextOfficer);
     size_t count = 0;
     require((in >> count) && count <= 1024);
     selection.resize(count);

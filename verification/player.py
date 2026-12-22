@@ -62,9 +62,12 @@ def run(exe, cwd, folder, command, scenario):
 
 
 def check_view(state, mission='M01_01A'):
-    sortie = mission in ('M02_02A', 'M02_02B', 'M02_02')
+    dimensions = {'M01_01A': (100, 84), 'M02_02A': (45, 65), 'M02_02B': (45, 65),
+                  'M02_02': (45, 65), 'M03_02A': (60, 80)}
+    require(mission in dimensions, 'unverified battlefield')
+    sortie = mission != 'M01_01A'
     keys = {'phase', 'turn', 'mission', 'objectives', 'markers', 'tiles', 'units', 'actions'}
-    width, height = (45, 65) if sortie else (100, 84)
+    width, height = dimensions[mission]
     if sortie:
         keys.add('size')
         require(state.get('size') == [width, height], 'wrong battlefield dimensions')
