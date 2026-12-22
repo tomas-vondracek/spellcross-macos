@@ -37,7 +37,7 @@ The first [blind attempt](WORKSPACE.md#blind-play-with-nemochonk) used eight Nem
 
 [Campaign verification](WORKSPACE.md#native-campaign-checks) starts from verified orders in two fresh ARM64 processes. Require the exact opening tactical trace and pre-victory public responses, then check the first chapter handoff, casualties, permanent roster identities, fog, events, resource conversion, research completion and rejection without mutation. Compare every public response and every field of the engine’s private JSON saves except wall-clock `timestamp`. Checkpoint keys are strategic decision numbers. The verifier retains the original saves and a manifest.
 
-- `campaign_cz`: deploy specific companies, reject hidden territories and cooldown orders, retreat, retry the B variant, run an enemy turn, then lose only the off-START member of an identical infantry pair.
+- `campaign_cz`: deploy specific companies, reject hidden territories and cooldown orders, retreat, retry the B variant, run an enemy turn, then manually place, reposition and swap two identical infantry companies. Verify rejection of incomplete placement, occupied and unmarked tiles, exact initial positions and AP, and loss of only the off-START company.
 - `conquest_cz`: two sandboxed pilots play the opening and conquer territory 2. Require mission success, the correct surviving identities and company XP, wounded recovery, the loss ledger, EndOK rewards, ownership, new visibility and income. Compare every post-launch public contact to the private unit and tile visibility at the same decision in both checks.
 
 These are native regressions. Windows campaign equivalence and independent gameplay approval remain unverified.

@@ -15,9 +15,11 @@ ROUTE = '1761a3e48f426944ad2be5ed42f7ecb448c09de892762eed7a0daa4597e62b79'
 SAVE = '23b1a12518a533b26f4c411ee41b417a3a9660ae5a16a121dc58d80f4924f291'
 ECONOMY = ('observe', 'allocate 4', 'research 0', 'allocate 3', 'end_turn', 'research 1',
            'end_turn', 'end_turn', 'end_turn', 'end_turn', 'allocate 0', 'end_turn')
+PLACEMENT = ('deploy 2', 'observe', 'finish', 'place 0 0', 'end_turn', 'pick 2', 'place 7 15',
+             'place 7 15', 'finish', 'swap 7 15', 'place 7 14', 'place 12 15', 'place 7 14', 'swap 7 15')
 SORTIES = ('launch 2', 'company 2', 'company 4', 'launch 5', 'launch 2', 'observe',
            'confirm_retreat', 'company 2', 'company 1', 'launch 2', 'end_turn', 'confirm_retreat', 'end_turn',
-           'company 1', 'company 2', 'launch 2', 'select 7 14 land', 'move 4 8', 'confirm_retreat')
+           'company 1', 'company 2', *PLACEMENT, 'finish', 'select 7 14 land', 'move 4 8', 'confirm_retreat')
 
 
 def canonical(save):
@@ -101,29 +103,52 @@ def check_economy(rows, saves):
     require([i for i, r in enumerate(rows) if not r['ok']] == [2, 3, 5], 'invalid orders not rejected')
 
 
+def check_placement(rows):
+    require([i for i, row in enumerate(rows) if not row['ok']] == [2, 3, 4, 7, 8, 9], 'wrong placement rejections')
+    squares = {a for a in rows[0]['state']['actions'] if a.startswith('place ')}
+    require(len(squares) == 50, 'wrong START choices')
+    for i, row in enumerate(rows):
+        state = row['state']
+        selected = 2 if i == 5 else 1
+        first = None if i < 10 else [[7, 14], [12, 15], [7, 14], [7, 15]][i-10]
+        second = None if i < 6 else [7, 15] if i < 13 else [7, 14]
+        expected = [dict(row=1, selected=selected == 1, tile=first), dict(row=2, selected=selected == 2, tile=second)]
+        require(set(state) == {'phase', 'companies', 'actions'} and state['phase'] == 'deployment' and
+                state['companies'] == expected, 'wrong placement, selection or information leak')
+        actions = squares | {f'pick {3 - selected}'}
+        for tile in (first, second):
+            if tile:
+                actions.remove(f'place {tile[0]} {tile[1]}')
+        if first and second:
+            actions.update(('finish', f'swap {second[0]} {second[1]}'))
+        require(set(state['actions']) == actions and len(state['actions']) == len(actions), 'wrong deployment actions')
+
+
 def check_sorties(rows, saves, contacts):
     require(len(rows) == len(SORTIES) and len(saves) == 12, 'missing sortie evidence')
-    require([i for i, row in enumerate(rows) if not row['ok']] == [0, 3, 7], 'wrong launch rejections')
+    require([i for i, row in enumerate(rows[:15]) if not row['ok']] == [0, 3, 7] and
+            all(r['ok'] for r in rows[-4:]), 'wrong launch rejections')
     for previous, result, command in zip(rows[:-1], rows[1:], SORTIES[1:], strict=True):
         check_transition(previous['state'], result, command, None, None)
-    for i, save in zip((0, 1, 2, 3, 6, 7, 8, 11, 12, 13, 14, 18), saves, strict=True):
+    check_placement(rows[15:-4])
+    for i, save in zip((0, 1, 2, 3, 6, 7, 8, 11, 12, 13, 14, -1), saves, strict=True):
         check_strategy(rows[i]['state'], save)
     require(saves[2] == saves[3] and saves[4] == saves[5] and rows[2]['state'] == rows[3]['state'] and
             rows[6]['state'] == rows[7]['state'], 'hidden territory or cooldown order changed state')
     require(rows[4] == rows[5], 'battle observation advanced state')
-    require(all(rows[i]['state']['lastBattle'] == 'defeat' for i in (6, 11, 18)), 'incorrect debrief')
-    for i, expected in ((1, [2]), (2, [2, 4]), (6, []), (8, [1]), (14, [1, 2]), (18, [])):
+    require(all(rows[i]['state']['lastBattle'] == 'defeat' for i in (6, 11, -1)), 'incorrect debrief')
+    for i, expected in ((1, [2]), (2, [2, 4]), (6, []), (8, [1]), (14, [1, 2]), (-1, [])):
         require([n for n, u in enumerate(rows[i]['state']['companies'], 1) if u['selected']] == expected,
                 'wrong selected companies')
-    for i, raw in zip((4, 5, 9, 10, 15, 16, 17), contacts, strict=True):
+    for i, raw in zip((4, 5, 9, 10, -4, -3, -2), contacts, strict=True):
         view = rows[i]['state']
         check_contacts(view, json.loads(raw))
-        check_view(view, 'M02_02A' if i < 6 else 'M02_02B')
+        check_view(view, 'M02_02A' if i in (4, 5) else 'M02_02B')
         require(view['turn'] == (2 if i == 10 else 1), 'incorrect tactical turn')
         friends = [u for u in view['units'] if u['side'] == 'friendly']
         require('confirm_retreat' in view['actions'] and len(friends) == (1 if i in (9, 10) else 2),
                 'incorrect deployment')
-        require([(u['x'], u['y']) for u in friends if u['retreatLoss']] == ([(4, 8)] if i == 17 else []),
+        require([(u['x'], u['y']) for u in friends if u['retreatLoss']] == ([(4, 8)] if i == -2 else []),
                 'wrong retreat warning')
     for i, launches, cooldowns in ((4, 1, [2, 4]), (7, 2, [1, 2, 4]), (8, 2, [])):
         saved = saves[i]
@@ -186,6 +211,9 @@ def check_boundaries(trace, opening):
                 'incorrect retreat death')
         if i == 2:
             require(last['state']['round'] == '2', 'enemy turn did not run')
+        if i == 4:
+            require(sorted((u['uid'], u['x'], u['y'], u['ap']) for u in friends) ==
+                    [('1', '7', '15', '56'), ('2', '7', '14', '56')], 'manual positions or initial AP changed')
 
 
 def inputs(opening):
@@ -264,7 +292,7 @@ def verify(exe, opening, out, record, *, patrol=False):
     if patrol:
         record.update(conquest='PASS', recovery='PASS', rewards='PASS')
     else:
-        record.update(economy='PASS', retreat='PASS', casualties='PASS')
+        record.update(economy='PASS', manualPlacement='PASS', retreat='PASS', casualties='PASS')
 
 
 def main():

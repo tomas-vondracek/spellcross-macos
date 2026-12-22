@@ -28,6 +28,21 @@ std::string jsonString(const std::string& text) {
     return result + '"';
 }
 
+void replyToPlayer(const std::string& state, bool ok) {
+    std::cout << (ok ? R"({"ok":true,"state":)" : R"({"ok":false,"error":"illegal_action","state":)")
+              << state << '}' << std::endl;
+    if (!std::cout) throw std::runtime_error("player channel closed");
+}
+
+bool readPlayerOrder(std::string& line) {
+    if (!std::getline(std::cin, line)) {
+        if (!std::cin.eof()) throw std::runtime_error("player channel read failed");
+        return false;
+    }
+    if (line.ends_with('\r')) line.pop_back();
+    return true;
+}
+
 namespace {
 enum class Kind { Select, Move, Attack, Heal, EndTurn, Retreat };
 struct Order {
@@ -243,12 +258,10 @@ bool PlayBattle(SpellMap& map, const ReplayAdvance& advance, bool campaign,
         // The launch itself receives the first tactical observation.
         advance(ReplayAction::Boundary);
         recordContacts(map);
-        std::cout << R"({"ok":true,"state":)" << state.json << '}' << std::endl;
-        if (!std::cout) throw std::runtime_error("player channel closed");
+        replyToPlayer(state.json, true);
     }
     std::string line;
-    while (std::getline(std::cin, line)) {
-        if (line.ends_with('\r')) line.pop_back();
+    while (readPlayerOrder(line)) {
         bool ok = line == "observe";
         if (!ok) {
             // Exact membership prevents malformed coordinates, hidden target
@@ -260,11 +273,8 @@ bool PlayBattle(SpellMap& map, const ReplayAdvance& advance, bool campaign,
             if (ok) state = observe(map, bool(retreat), it->kind == Kind::Attack);
         }
         if (retreat) recordContacts(map);
-        std::cout << (ok ? R"({"ok":true,"state":)" : R"({"ok":false,"error":"illegal_action","state":)")
-                  << state.json << '}' << std::endl;
-        if (!std::cout) throw std::runtime_error("player channel closed");
+        replyToPlayer(state.json, ok);
     }
-    if (!std::cin.eof()) throw std::runtime_error("player channel read failed");
     return false;
 }
 

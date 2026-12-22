@@ -6,7 +6,6 @@
 #include "forms/strategic/level_internal.h"
 #include <algorithm>
 #include <filesystem>
-#include <iostream>
 #include <sstream>
 #include <stdexcept>
 
@@ -46,7 +45,7 @@ class CampaignSession {
     Frame frame;
     const ReplayAdvance& advance;
     bool lastWon = true;
-    enum class Kind { EndTurn, Allocate, Research, Company, Launch };
+    enum class Kind { EndTurn, Allocate, Research, Company, Launch, Deploy };
     struct Order { std::string label; Kind kind; int value = 0; };
     std::vector<Order> actions;
 
@@ -73,8 +72,10 @@ class CampaignSession {
             s << '}';
             if (!frame.m_selectedUnitsForMission.empty() && attackable) {
                 const auto token = frame.ResolveMissionTokenForTerritory(t.id);
-                if (!frame.ResolveMapDefPathForMissionToken(token).empty())
+                if (!frame.ResolveMapDefPathForMissionToken(token).empty()) {
                     actions.push_back({"launch " + std::to_string(t.id), Kind::Launch, t.id});
+                    actions.push_back({"deploy " + std::to_string(t.id), Kind::Deploy, t.id});
+                }
             }
         }
         s << "],\"companies\":[";
@@ -129,7 +130,65 @@ class CampaignSession {
         return s.str() + "]}";
     }
 
-    bool battle(int territory) {
+    // Placement pauses tactical time. Only expose selected roster rows and
+    // their legal START actions, never the contents of the underlying map.
+    bool deploy() {
+        enum class Action { Pick, Place, Swap, Finish };
+        struct Choice { std::string label; Action kind; size_t index = 0; MapXY tile{}; };
+        const auto& units = controller.m_deployment_units;
+        const auto& placed = controller.m_deployment_placed;
+        const auto& rows = frame.m_pendingMission.sent_unit_indices;
+        auto& map = *controller.GetSpellMap();
+        if (units.empty() || units.size() != placed.size() || units.size() != rows.size())
+            throw std::runtime_error("invalid deployment queue");
+        bool ok = true;
+        for (;;) {
+            std::vector<Choice> choices;
+            std::ostringstream s;
+            s << std::boolalpha << R"({"phase":"deployment","companies":[)";
+            for (size_t i = 0; i < units.size(); ++i) {
+                const auto row = rows[i];
+                const auto* u = units[i];
+                if (!u || u->strategic_uid != frame.m_rosterRowUids.at(row) ||
+                    std::count(map.units.begin(), map.units.end(), u) != int(placed[i]))
+                    throw std::runtime_error("deployment ownership mismatch");
+                const bool selected = controller.m_deployment_selection == int(i);
+                if (i) s << ',';
+                s << "{\"row\":" << row + 1 << ",\"selected\":" << selected << ",\"tile\":";
+                if (placed[i]) s << '[' << u->coor.x << ',' << u->coor.y << ']';
+                else s << "null";
+                s << '}';
+                if (!selected) choices.push_back({"pick " + std::to_string(row + 1), Action::Pick, i});
+            }
+            for (auto tile : map.start) {
+                const auto action = controller.ResolvePlacement(tile, true).action;
+                const bool swap = action == MainFrame::Placement::Swap;
+                if (!swap && action != MainFrame::Placement::Place) continue;
+                const auto label = std::string(swap ? "swap " : "place ") + std::to_string(tile.x) + ' ' + std::to_string(tile.y);
+                if (std::none_of(choices.begin(), choices.end(), [&](const Choice& c) { return c.label == label; }))
+                    choices.push_back({label, swap ? Action::Swap : Action::Place, 0, tile});
+            }
+            if (std::find(placed.begin(), placed.end(), false) == placed.end())
+                choices.push_back({"finish", Action::Finish});
+            s << "],\"actions\":[";
+            for (size_t i = 0; i < choices.size(); ++i)
+                s << (i ? "," : "") << jsonString(choices[i].label);
+            replyToPlayer(s.str() + "]}", ok);
+            std::string line;
+            if (!readPlayerOrder(line)) return false;
+            const auto it = std::find_if(choices.begin(), choices.end(), [&](const Choice& c) { return c.label == line; });
+            ok = line == "observe" || it != choices.end();
+            if (it == choices.end()) continue;
+            switch (it->kind) {
+            case Action::Pick: controller.SelectDeploymentUnit(it->index); break;
+            case Action::Place: controller.PlaceDeploymentUnit(it->tile); break;
+            case Action::Swap: controller.PlaceDeploymentUnit(it->tile, true); break;
+            case Action::Finish: controller.FinishDeployment(); return true;
+            }
+        }
+    }
+
+    bool battle(int territory, bool manual) {
         auto& map = *controller.GetSpellMap();
         // OnLaunch clears the selection. Match exact identities across all
         // three representations before accepting any tactical command.
@@ -139,8 +198,14 @@ class CampaignSession {
         frame.OnLaunch(event);
         const auto pending = frame.m_pendingMission;
         if (!pending.valid || pending.territory_id != territory || pending.sent_unit_uids.size() != selected.size() ||
-            !map.IsLoaded() || !map.isGameMode() || map.IsDeploymentMode())
+            !map.IsLoaded() || !map.isGameMode() || !map.IsDeploymentMode())
             throw std::runtime_error("strategic launch failed");
+        if (manual) {
+            if (!deploy()) return false;
+        } else if (!controller.AutoDeployUnits()) {
+            throw std::runtime_error("incomplete strategic deployment");
+        }
+        if (map.IsDeploymentMode()) throw std::runtime_error("deployment did not finish");
         auto unsent = selected;
         for (auto uid : pending.sent_unit_uids)
             if (!unsent.erase(uid)) throw std::runtime_error("pending company mismatch");
@@ -154,7 +219,7 @@ class CampaignSession {
         SpellMap::MissionEndRequest end;
         if (!map.ConsumeMissionEndRequest(end)) throw std::runtime_error("lost battle result");
         if (end.campaign_defeat) {
-            std::cout << R"({"ok":true,"state":{"phase":"defeat","actions":[]}})" << std::endl;
+            replyToPlayer(R"({"phase":"defeat","actions":[]})", true);
             return false;
         }
         lastWon = end.success;
@@ -173,7 +238,8 @@ class CampaignSession {
             break;
         }
         case Kind::Launch:
-            return battle(order.value);
+        case Kind::Deploy:
+            return battle(order.value, order.kind == Kind::Deploy);
         case Kind::EndTurn: {
             wxCommandEvent event;
             frame.OnEndTurn(event);
@@ -211,12 +277,9 @@ public:
             // read a checkpoint or use it to roll back a decision.
             if (!frame.SaveStrategicGameToPath(fs::path("strategy") / (std::to_string(decision++) + ".json"), false))
                 throw std::runtime_error("cannot write strategic checkpoint");
-            std::cout << (ok ? R"({"ok":true,"state":)" : R"({"ok":false,"error":"illegal_action","state":)")
-                      << state << '}' << std::endl;
-            if (!std::cout) throw std::runtime_error("campaign output closed");
+            replyToPlayer(state, ok);
             std::string line;
-            if (!std::getline(std::cin, line)) break;
-            if (line.ends_with('\r')) line.pop_back();
+            if (!readPlayerOrder(line)) return;
             ok = line == "observe";
             if (ok) continue;
             const auto it = std::find_if(actions.begin(), actions.end(),
@@ -226,7 +289,6 @@ public:
             state = observe();
             ok = true;
         }
-        if (!std::cin.eof()) throw std::runtime_error("campaign input failed");
     }
 };
 
@@ -235,7 +297,7 @@ void PlayCampaign(SpellMap& map, const ReplayAdvance& advance) {
     SpellMap::MissionEndRequest end;
     if (!map.ConsumeMissionEndRequest(end)) throw std::runtime_error("missing mission result");
     if (!end.success || end.campaign_defeat) {
-        std::cout << R"({"ok":true,"state":{"phase":"defeat","actions":[]}})" << std::endl;
+        replyToPlayer(R"({"phase":"defeat","actions":[]})", true);
         return;
     }
     CampaignSession(map, advance).run();

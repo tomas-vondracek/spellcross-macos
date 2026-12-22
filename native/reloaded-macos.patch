@@ -1,10 +1,12 @@
 diff --git a/docs/legal/CHANGES.md b/docs/legal/CHANGES.md
-index 8df9e48c906868ab4a02cf1e735c29a0e90c603e..7e0978e522f9144c64e4348b2ec9805336ff8def 100644
+index 8df9e48c906868ab4a02cf1e735c29a0e90c603e..a6b5d573588a1f55b164e98632f79e40385d2cfe 100644
 --- a/docs/legal/CHANGES.md
 +++ b/docs/legal/CHANGES.md
-@@ -1,5 +1,19 @@
+@@ -1,5 +1,21 @@
  # Changes to Covered Code
  
++- 2026-12-22: Independent macOS placement diagnostic derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Share placement validation between the graphical controller and manual replay orders, and defer the choice of automatic or manual placement to the diagnostic controller.
++
 +- 2026-12-22: Independent macOS battle round-trip diagnostic derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Reuse strategic launch, deployment, tactical retreat and debrief without windows. Record synchronous battle boundaries, validate complete deployment and exclude legacy type matching for verified roster identities. No change to the save schema.
 +
 +- 2026-12-22: Independent macOS campaign diagnostic derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Share opening rewards and strategic initialization with the application, run strategic controllers without native windows, load the retail visibility and border masks, use the existing replay random stream and reject empty officer name lists. Original attribution and license terms retained.
@@ -165,7 +167,7 @@ index 40c1129d3fba4e5abd152d0940b769c003b309c9..8021e311760abd2bbe259c599605dbb3
  		output_size += cwrd->len;
  
 diff --git a/spellcross-remaster-main/source/application/main_deployment.cpp b/spellcross-remaster-main/source/application/main_deployment.cpp
-index 0a4233328be918084a2bf1630e83055c7ea54c40..f61399fa834058aa0209f43ca1650bddc2ecdcd0 100644
+index 0a4233328be918084a2bf1630e83055c7ea54c40..01580c60caae8c42b72419c37b571adc44858598 100644
 --- a/spellcross-remaster-main/source/application/main_deployment.cpp
 +++ b/spellcross-remaster-main/source/application/main_deployment.cpp
 @@ -27,6 +27,12 @@
@@ -199,17 +201,15 @@ index 0a4233328be918084a2bf1630e83055c7ea54c40..f61399fa834058aa0209f43ca1650bdd
      if (spell_map->saves) spell_map->saves->Clear(spell_map->GetTacticalSaveLimit());
      if (spell_map->events) spell_map->events->ResetEvents();
  
-@@ -150,6 +159,9 @@ void MainFrame::StartTacticalGame()
+@@ -150,6 +159,7 @@ void MainFrame::StartTacticalGame()
          m_deployment_blink_ticks = 0;
          spell_map->deployment_blink_visible = true;
          SelectDeploymentUnit(0);
-+#ifdef SPELLCROSS_SILENT_REPLAY
-+        if (!AutoDeployUnits()) throw std::runtime_error("incomplete strategic deployment");
-+#else
++#ifndef SPELLCROSS_SILENT_REPLAY
          if (spellcross_autodeploy::Enabled() && !AutoDeployUnits())
          {
              // Malformed START data must not soft-lock this battle.
-@@ -158,6 +170,7 @@ void MainFrame::StartTacticalGame()
+@@ -158,6 +168,7 @@ void MainFrame::StartTacticalGame()
                           "for this battle.", "Autodeploy",
                           wxOK | wxICON_WARNING, this);
          }
@@ -217,7 +217,91 @@ index 0a4233328be918084a2bf1630e83055c7ea54c40..f61399fa834058aa0209f43ca1650bdd
      }
      if (canvas) canvas->Refresh();
  }
-@@ -422,10 +435,14 @@ void MainFrame::FinishDeployment()
+@@ -224,20 +235,20 @@ void MainFrame::SelectDeploymentUnit(size_t index)
+ // No extra widgets: the original unit HUD and START crosses provide all
+ // interaction during the frozen pre-battle placement phase.
+ 
+-void MainFrame::PlaceDeploymentUnit(MapXY tile, bool swap)
++MainFrame::PlacementChoice MainFrame::ResolvePlacement(MapXY tile, bool swap) const
+ {
+     if (!m_deployment_active || !spell_map || !tile.IsSelected())
+-        return;
++        return {};
+     if (tile.x < 0 || tile.y < 0 || tile.x >= spell_map->x_size ||
+         tile.y >= spell_map->y_size || !IsDeploymentSquare(tile))
+-        return;
++        return {};
+     if (m_deployment_selection < 0 ||
+         m_deployment_selection >= static_cast<int>(m_deployment_units.size()))
+-        return;
++        return {};
+     const size_t selectedIndex = static_cast<size_t>(m_deployment_selection);
+     MapUnit* selected = m_deployment_units[selectedIndex];
+     if (!selected || !selected->unit)
+-        return;
++        return {};
+ 
+     const auto goodTerrain = [this](const MapUnit* unit, MapXY pos) {
+         if (unit->unit->isAir()) return true;
+@@ -267,20 +278,8 @@ void MainFrame::PlaceDeploymentUnit(MapXY tile, bool swap)
+         if (swap && m_deployment_placed[selectedIndex] && other != selected &&
+             other->unit && other->unit->isAir() == selected->unit->isAir() &&
+             goodTerrain(other, selected->coor) && goodTerrain(selected, tile))
+-        {
+-            const MapXY previous = selected->coor;
+-            selected->coor = other->coor;
+-            other->coor = previous;
+-            spell_map->SortUnits();
+-            spell_map->RecalculateTacticalFormations();
+-            spell_map->InvalidateUnitsView();
+-            SelectDeploymentUnit(selectedIndex);
+-        }
+-        else
+-        {
+-            SelectDeploymentUnit(i);
+-        }
+-        return;
++            return {Placement::Swap, i};
++        return {Placement::Select, i};
+     }
+ 
+     // Never let a queued company overlap an enemy/scenario unit of the
+@@ -290,9 +289,33 @@ void MainFrame::PlaceDeploymentUnit(MapXY tile, bool swap)
+         if (existing && existing != selected && existing->unit &&
+             existing->coor.x == tile.x && existing->coor.y == tile.y &&
+             existing->unit->isAir() == selected->unit->isAir())
+-            return;
++            return {};
+     if (!goodTerrain(selected, tile))
++        return {};
++    return {Placement::Place};
++}
++
++void MainFrame::PlaceDeploymentUnit(MapXY tile, bool swap)
++{
++    const auto choice = ResolvePlacement(tile, swap);
++    if (choice.action == Placement::Blocked)
++        return;
++    if (choice.action == Placement::Select)
++    {
++        SelectDeploymentUnit(choice.other);
+         return;
++    }
++    const size_t selectedIndex = static_cast<size_t>(m_deployment_selection);
++    MapUnit* selected = m_deployment_units[selectedIndex];
++    if (choice.action == Placement::Swap)
++    {
++        std::swap(selected->coor, m_deployment_units[choice.other]->coor);
++        spell_map->SortUnits();
++        spell_map->RecalculateTacticalFormations();
++        spell_map->InvalidateUnitsView();
++        SelectDeploymentUnit(selectedIndex);
++        return;
++    }
+ 
+     if (!m_deployment_placed[selectedIndex])
+     {
+@@ -422,10 +445,14 @@ void MainFrame::FinishDeployment()
          if (i >= m_deployment_placed.size() || !m_deployment_placed[i] ||
              !m_deployment_units[i] || !IsDeploymentSquare(m_deployment_units[i]->coor))
          {
@@ -1628,7 +1712,7 @@ index 3daaff1069ebb0d7ac2dbb46f0c0dce8bb853387..0696301ee0d7cc286aa8abe1d575b924
  // fill toolset ribbon
 +#endif
 diff --git a/spellcross-remaster-main/source/main.h b/spellcross-remaster-main/source/main.h
-index 0bac7126f578bdbb6184857d8b3e2c05856fe49d..0df4c5890b9c6316e416fe2085ef75b6e58533a8 100644
+index 0bac7126f578bdbb6184857d8b3e2c05856fe49d..c157a507e33f757c12858d8b998c9b4498092a90 100644
 --- a/spellcross-remaster-main/source/main.h
 +++ b/spellcross-remaster-main/source/main.h
 @@ -28,7 +28,10 @@
@@ -1643,7 +1727,17 @@ index 0bac7126f578bdbb6184857d8b3e2c05856fe49d..0df4c5890b9c6316e416fe2085ef75b6
  #include "spellcross.h"
  #include "map.h"
  #include "tactical_zoom.h"
-@@ -377,8 +380,12 @@ private:
+@@ -230,6 +233,9 @@ private:
+     int m_deployment_blink_ticks = 0;
+     void ResetDeploymentUI();
+     void SelectDeploymentUnit(size_t index);
++    enum class Placement { Blocked, Select, Swap, Place };
++    struct PlacementChoice { Placement action = Placement::Blocked; size_t other = 0; };
++    PlacementChoice ResolvePlacement(MapXY tile, bool swap) const;
+     void PlaceDeploymentUnit(MapXY tile, bool swap = false);
+     void FinishDeployment();
+     bool AutoDeployUnits();
+@@ -377,8 +383,12 @@ private:
  
      // (ShowMessage / CheckMessageState moved to public section)
  
