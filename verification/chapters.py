@@ -49,10 +49,10 @@ def probe(exe, args, folder, slot, answers):
     return folder / 'scratch/chapters'
 
 
-def check_intro(n, public, save):
+def check_intro(n, public, save, *, allocation=3):
     income, events, messages = INTRO[n]
     flow = save['mission_flow']
-    require(public['income'] == income and public['allocation'] == 3 and
+    require(public['income'] == income and public['allocation'] == allocation and
             len(public['messages']) == messages and all(public['messages']) and
             not any(c['selected'] for c in public['companies']) and
             [t['number'] for t in public['territories'] if t['owned']] == save['owned_territories'],

@@ -62,6 +62,8 @@ This checks the patched controllers across platforms. The additional resume, hie
 
 ### Chapter progression
 
+`verification.finish` starts from the earned territory 4 victory. The nine-company force won `M02_05A` on turn 275, earning 250 money and 150 XP. Check all 3,495 tactical orders against public actions, the visibility of every contact, the final objective, the seven returning companies, Wrill’s death and Kalinin’s surviving battalion. Require three new temporary companies, fresh resources and chapter losses reset while cumulative losses persist. Replay from the same slot, save at the chapter change and compare uninterrupted and reloaded play through the first income and `M03_02A` deployment. This verifies entry into chapter 3, not a chapter 3 victory.
+
 [Chapter component checks](WORKSPACE.md#chapter-transfer-diagnostics) exercise all eight transfers from chapter 2 through 10. Verify the starting sectors, research and resource allocation, permanent roster and formations, replacement of temporary companies, Czech names, scripted events and chapter 5’s immediate attack. Reload every destination in a new process and compare the engine state and native slot metadata, including random streams and identity counters. Launch and retreat from `M03_02A` on a restored fixture and verify the next turn.
 
 Separate controller fixtures supply synthetic successful mission results. Check the exact rewards and successor for each final territory, including the two-stage endings in chapters 7 and 10. These checks do not establish that the patrol can win those battles or complete the campaign.

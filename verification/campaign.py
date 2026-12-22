@@ -7,7 +7,7 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from . import army, campaign_frames, chapters, conquest, counterattack, equipment, generated, hierarchy, mission, resume
+from . import army, campaign_frames, chapters, conquest, counterattack, equipment, finish, generated, hierarchy, mission, resume
 from . import reference as ref
 from .player import check_contacts, check_view
 from .trace import require, snapshots as tactical_snapshots
@@ -361,6 +361,8 @@ def verify(exe, opening, out, record, *, patrol=False, render=False):
         generated.verify(exe, args, out, snapshots, check_strategy, GENERATED_PLACEMENT, check_placement)
         record['counterattackEvidence'] = counterattack.verify(exe, args, out, snapshots, check_strategy, evidence)
         record.update(generatedPlacement='PASS', recapture='PASS', defenceVictory='PASS', sectorFour='PASS')
+        record['finaleEvidence'] = finish.verify(exe, args, out, snapshots, check_strategy, evidence)
+        record.update(chapterTwoVictory='PASS', chapterThreeDeployment='PASS')
         hierarchy.verify(exe, args, out, snapshots, check_strategy)
         record.update(depletion='PASS', surrender='PASS', hierarchy='PASS')
         record['chapterSlotHashes'] = chapters.verify(exe, args, out, snapshots, canonical, check_strategy)

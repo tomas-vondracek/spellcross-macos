@@ -7,7 +7,7 @@ from . import army, reference as ref
 from .trace import require
 
 
-def run(exe, args, folder, orders, slot=None):
+def run_to_file(exe, args, folder, orders, slot=None):
     folder.mkdir()
     (folder / 'commands.txt').write_bytes(orders)
     with (folder / 'responses.jsonl').open('wb') as stdout, (folder / 'engine.log').open('wb') as stderr:
@@ -15,7 +15,11 @@ def run(exe, args, folder, orders, slot=None):
         result = subprocess.run([exe, mode, slot or args[0], *args[1:], 'scratch', '197', '100000', 'original'],
                                 cwd=folder, input=orders, stdout=stdout, stderr=stderr, timeout=ref.TIMEOUT)
     require(result.returncode == 0, f'{mode} exited {result.returncode}: {folder}')
-    return (folder / 'responses.jsonl').read_bytes().splitlines(keepends=True)
+    return folder / 'responses.jsonl'
+
+
+def run(exe, args, folder, orders, slot=None):
+    return run_to_file(exe, args, folder, orders, slot).read_bytes().splitlines(keepends=True)
 
 
 def check_trace(before, resumed, full):

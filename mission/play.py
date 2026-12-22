@@ -20,7 +20,8 @@ def start_pilot(policy='scout'):
     # access to the project, game files, history or private engine output.
     python = Path(sys.executable).resolve()
     library = Path(sysconfig.get_path('stdlib')).resolve().parent
-    filename = {'scout': 'pilot.py', 'blind': 'blind.py', 'patrol': 'patrol.py', 'guard': 'guard.py'}[policy]
+    filename = {'scout': 'pilot.py', 'blind': 'blind.py', 'patrol': 'patrol.py',
+                'guard': 'guard.py', 'sweep': 'sweep.py'}[policy]
     common = Path(__file__).with_name('tactics.py').read_text()
     script = common + '\n' + Path(__file__).with_name(filename).read_text()
     profile = Path(__file__).with_name('pilot.sb').resolve()
@@ -43,7 +44,7 @@ def session(folder, live, limit, commander=None, campaign=False, *, executable=N
     mode = '--spectate' if live else '--player'
     resumed = resume_slot is not None
     if resumed:
-        if not campaign or commander is not None or not setup or battle_policy not in ('patrol', 'guard'):
+        if not campaign or commander is not None or not setup or battle_policy not in ('patrol', 'guard', 'sweep'):
             raise ValueError('expected a campaign fixture and an isolated battle pilot')
         mode = '--spectate-resume' if live else '--resume-campaign'
     elif setup or battle_policy != 'patrol':

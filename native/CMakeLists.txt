@@ -121,7 +121,9 @@ if(SPELLCROSS_REPLAY)
                  "$<TARGET_FILE:tactical_replay>" "${SPELLCROSS_OPENING_RUN}" --conquest
                  "$<$<BOOL:${SPELLCROSS_RENDER_CHECK}>:--render>" COMMAND_EXPAND_LISTS
                  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/..")
-        set_tests_properties(campaign_cz conquest_cz PROPERTIES TIMEOUT 300)
+        set_tests_properties(campaign_cz PROPERTIES TIMEOUT 300)
+        # Includes the sandboxed chapter finale and an independent replay through the next deployment.
+        set_tests_properties(conquest_cz PROPERTIES TIMEOUT 480)
     else()
         message(STATUS "Campaign checks NOT RUN: set SPELLCROSS_OPENING_RUN to enable")
     endif()
