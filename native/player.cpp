@@ -7,6 +7,7 @@
 #include "unit_health_display.h"
 #include <algorithm>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
@@ -28,7 +29,7 @@ std::string jsonString(const std::string& text) {
 }
 
 namespace {
-enum class Kind { Select, Move, Attack, Heal, EndTurn };
+enum class Kind { Select, Move, Attack, Heal, EndTurn, Retreat };
 struct Order {
     std::string text;
     Kind kind;
@@ -69,7 +70,7 @@ const char* terrain(const MapSprite& tile) {
     return tile.flags == 0 ? "ground" : "other";
 }
 
-Observation observe(SpellMap& map, bool afterAttack = false) {
+Observation observe(SpellMap& map, bool allowRetreat, bool afterAttack = false) {
     if (!map.isGameMode() || map.IsShowMapCheatEnabled() || map.IsDeploymentMode() ||
         map.IsGroupMode() || !map.unit_view || !map.unit_range)
         throw std::runtime_error("unsupported player session");
@@ -107,6 +108,7 @@ Observation observe(SpellMap& map, bool afterAttack = false) {
         << jsonString(std::filesystem::path(map.GetTopPath()).stem().string())
         << ",\"turn\":" << std::abs(map.GetTacticalRound()) << ',';
     objectives(out, map);
+    if (allowRetreat) out << ",\"size\":[" << map.x_size << ',' << map.y_size << ']';
     out << ",\"markers\":[";
     bool first = true;
     for (auto marker : map.GetPlayerGoalMarkers()) {
@@ -138,6 +140,13 @@ Observation observe(SpellMap& map, bool afterAttack = false) {
         } else {
             out << ",\"side\":\"friendly\",\"selected\":" << (u == selected ? "true" : "false")
                 << ",\"ap\":" << u->GetAP() << ",\"shots\":" << u->GetFireCount();
+            if (allowRetreat) {
+                // The normal confirmation lists friendly companies that would
+                // be lost. Do not disclose any additional terrain or markers.
+                const bool safe = std::any_of(map.start.begin(), map.start.end(),
+                    [&](const MapXY& tile) { return tile.x == pos.x && tile.y == pos.y; });
+                out << ",\"retreatLoss\":" << (safe ? "false" : "true");
+            }
             if (map.GetSelectableUnit(pos, air, true) == u)
                 result.actions.push_back({"select " + target, Kind::Select, pos, air});
         }
@@ -159,6 +168,8 @@ Observation observe(SpellMap& map, bool afterAttack = false) {
     }
     if (selected && selected->isActive() && selected->CanHeal())
         result.actions.push_back({"heal", Kind::Heal, {}});
+    if (allowRetreat && !map.start.empty())
+        result.actions.push_back({"confirm_retreat", Kind::Retreat, {}});
     result.actions.push_back({"end_turn", Kind::EndTurn, {}});
     out << "],\"actions\":[";
     for (size_t i = 0; i < result.actions.size(); ++i) {
@@ -170,7 +181,29 @@ Observation observe(SpellMap& map, bool afterAttack = false) {
     return result;
 }
 
-bool dispatch(SpellMap& map, const Order& order, const ReplayAdvance& advance) {
+// Independent, verifier-only inputs to the contact rule, captured at the
+// same settled decisions as stdout, including selections and rejections.
+void recordContacts(SpellMap& map) {
+    std::ofstream file("contacts.jsonl", std::ios::app);
+    file << '[';
+    bool first = true;
+    for (const auto* unit : map.units) {
+        if (!unit || !unit->unit || !unit->is_enemy || unit->isDead()) continue;
+        const auto pos = unit->coor;
+        if (pos.x < 0 || pos.x >= map.x_size || pos.y < 0 || pos.y >= map.y_size) continue;
+        if (!first) file << ',';
+        first = false;
+        file << '[' << pos.x << ',' << pos.y << ',' << int(unit->unit->isAir()) << ','
+             << int(unit->hide) << ',' << int(unit->is_visible) << ','
+             << int(map.unit_view->view.at(map.ConvXY(pos.x, pos.y))) << ']';
+    }
+    file << "]\n";
+    file.close();
+    if (!file) throw std::runtime_error("cannot write contact evidence");
+}
+
+bool dispatch(SpellMap& map, const Order& order, const ReplayAdvance& advance,
+              const std::function<void()>& retreat) {
     switch (order.kind) {
     case Kind::Select: {
         auto* unit = map.GetSelectableUnit(order.tile, order.air, true);
@@ -189,6 +222,11 @@ bool dispatch(SpellMap& map, const Order& order, const ReplayAdvance& advance) {
         if (!unit->healing || unit->GetAP() != 0) return false;
         break;
     }
+    case Kind::Retreat:
+        retreat();
+        if (!map.m_mission_end_req.pending) throw std::runtime_error("retreat rejected");
+        advance(ReplayAction::Boundary);
+        return true;
     case Kind::EndTurn:
         advance(ReplayAction::EndTurn);
         return true;
@@ -198,8 +236,16 @@ bool dispatch(SpellMap& map, const Order& order, const ReplayAdvance& advance) {
 }
 } // namespace
 
-bool PlayBattle(SpellMap& map, const ReplayAdvance& advance, bool campaign) {
-    auto state = observe(map);
+bool PlayBattle(SpellMap& map, const ReplayAdvance& advance, bool campaign,
+                const std::function<void()>& retreat) {
+    auto state = observe(map, bool(retreat));
+    if (retreat) {
+        // The launch itself receives the first tactical observation.
+        advance(ReplayAction::Boundary);
+        recordContacts(map);
+        std::cout << R"({"ok":true,"state":)" << state.json << '}' << std::endl;
+        if (!std::cout) throw std::runtime_error("player channel closed");
+    }
     std::string line;
     while (std::getline(std::cin, line)) {
         if (line.ends_with('\r')) line.pop_back();
@@ -209,10 +255,11 @@ bool PlayBattle(SpellMap& map, const ReplayAdvance& advance, bool campaign) {
             // probes and arbitrary commands from reaching the engine.
             const auto it = std::find_if(state.actions.begin(), state.actions.end(),
                 [&](const Order& order) { return order.text == line; });
-            ok = it != state.actions.end() && dispatch(map, *it, advance);
+            ok = it != state.actions.end() && dispatch(map, *it, advance, retreat);
             if (ok && campaign && map.m_mission_end_req.pending) return true;
-            if (ok) state = observe(map, it->kind == Kind::Attack);
+            if (ok) state = observe(map, bool(retreat), it->kind == Kind::Attack);
         }
+        if (retreat) recordContacts(map);
         std::cout << (ok ? R"({"ok":true,"state":)" : R"({"ok":false,"error":"illegal_action","state":)")
                   << state.json << '}' << std::endl;
         if (!std::cout) throw std::runtime_error("player channel closed");

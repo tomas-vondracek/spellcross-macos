@@ -61,25 +61,34 @@ def run(exe, cwd, folder, command, scenario):
                 shutil.copyfile(report, folder / 'replay.txt')
 
 
-def check_view(state):
-    require(set(state) == {'phase', 'turn', 'mission', 'objectives', 'markers', 'tiles', 'units', 'actions'} and
-            state['phase'] == 'player' and state['mission'] == 'M01_01A', 'wrong player state')
-    objective = state['objectives']
-    require(objective == {'done': 0, 'total': 1, 'next': 'Probojovat se na základnu'}, 'wrong public objectives')
+def check_view(state, mission='M01_01A'):
+    sortie = mission in ('M02_02A', 'M02_02B')
+    keys = {'phase', 'turn', 'mission', 'objectives', 'markers', 'tiles', 'units', 'actions'}
+    width, height = (45, 65) if sortie else (100, 84)
+    if sortie:
+        keys.add('size')
+        require(state.get('size') == [width, height], 'wrong battlefield dimensions')
+    require(set(state) == keys and state['phase'] == 'player' and state['mission'] == mission, 'wrong player state')
+    label = 'Zničení všech jednotek' if sortie else 'Probojovat se na základnu'
+    require(state['objectives'] == {'done': 0, 'total': 1, 'next': label}, 'wrong public objectives')
     for x, y in state['markers']:
-        require(0 <= x < 100 and 0 <= y < 84, 'invalid minimap marker')
+        require(0 <= x < width and 0 <= y < height, 'invalid minimap marker')
     tiles = {}
     for x, y, sight, elevation, terrain in state['tiles']:
-        require(sight in (1, 2) and (x, y) not in tiles and 0 <= x < 100 and 0 <= y < 84 and
+        require(sight in (1, 2) and (x, y) not in tiles and 0 <= x < width and 0 <= y < height and
                 isinstance(elevation, int) and isinstance(terrain, str), 'invalid known tile')
         tiles[x, y] = sight
     common = {'name', 'side', 'layer', 'x', 'y', 'healthBar', 'men', 'wounded'}
     allowed = {'end_turn'}
+    friendly_fields = common | {'ap', 'shots', 'selected'}
+    if sortie:
+        allowed.add('confirm_retreat')
+        friendly_fields.add('retreatLoss')
     for unit in state['units']:
         pos = unit['x'], unit['y']
         require(pos in tiles and unit['side'] in ('friendly', 'enemy'), 'unit outside player knowledge')
         friendly = unit['side'] == 'friendly'
-        require(set(unit) == (common | {'ap', 'shots', 'selected'} if friendly else common),
+        require(set(unit) == (friendly_fields if friendly else common),
                 'unexpected unit information')
         if friendly and unit['selected'] and unit['ap'] > 0 and unit['healthBar'] < 112:
             if unit['wounded'] > 0 or unit['men'] == 1:
@@ -89,6 +98,14 @@ def check_view(state):
     actions = state['actions']
     require(isinstance(actions, list) and len(actions) == len(set(actions)) and 'end_turn' in actions and
             set(actions) <= allowed, 'action outside player knowledge')
+
+
+def check_contacts(state, records):
+    # Historical tile sight is sufficient only with a retained company contact.
+    expected = sorted((x, y, 'air' if air else 'land') for x, y, air, hidden, visible, sight in records
+                      if not hidden and visible >= 2 and sight >= 1)
+    actual = sorted((u['x'], u['y'], u['layer']) for u in state['units'] if u['side'] == 'enemy')
+    require(actual == expected, 'public enemies differ from engine contacts')
 
 
 def check_replies(replies, sequence):

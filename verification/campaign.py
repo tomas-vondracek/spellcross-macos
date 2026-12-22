@@ -6,14 +6,18 @@ from pathlib import Path
 import subprocess
 import tempfile
 
-from . import mission, reference as ref
-from .trace import require
+from . import conquest, mission, reference as ref
+from .player import check_contacts, check_view
+from .trace import require, snapshots as tactical_snapshots
 
 # A regression input, not a golden result. Keep the actual tactical route private.
 ROUTE = '1761a3e48f426944ad2be5ed42f7ecb448c09de892762eed7a0daa4597e62b79'
 SAVE = '23b1a12518a533b26f4c411ee41b417a3a9660ae5a16a121dc58d80f4924f291'
 ECONOMY = ('observe', 'allocate 4', 'research 0', 'allocate 3', 'end_turn', 'research 1',
            'end_turn', 'end_turn', 'end_turn', 'end_turn', 'allocate 0', 'end_turn')
+SORTIES = ('launch 2', 'company 2', 'company 4', 'launch 5', 'launch 2', 'observe',
+           'confirm_retreat', 'company 2', 'company 1', 'launch 2', 'end_turn', 'confirm_retreat', 'end_turn',
+           'company 1', 'company 2', 'launch 2', 'select 7 14 land', 'move 4 8', 'confirm_retreat')
 
 
 def canonical(save):
@@ -34,7 +38,7 @@ def check_transition(previous, reply, command, before, after):
 
 
 def check_strategy(state, save):
-    require(set(state) == {'phase', 'chapter', 'turn', 'rank', 'money', 'income', 'allocation',
+    require(set(state) == {'phase', 'chapter', 'turn', 'rank', 'money', 'income', 'allocation', 'lastBattle',
                            'territories', 'companies', 'messages', 'projects', 'officers', 'actions'} and
             state['phase'] == 'strategy' and state['chapter'] == 2, 'unexpected strategic state')
     require(save['level_def'] == 'temp/COMMON/LEVEL_02.DEF' and save['game_mode'] is True and
@@ -42,7 +46,7 @@ def check_strategy(state, save):
             (state['turn'], state['money'], state['allocation'], state['rank']), 'status differs from save')
     require(len(state['companies']) == len(save['units']), 'missing company')
     for unit, stored in zip(state['companies'], save['units'], strict=True):
-        require(set(unit) == {'name', 'level', 'health', 'cooldown', 'temporary'} and
+        require(set(unit) == {'name', 'level', 'health', 'cooldown', 'temporary', 'selected'} and
                 all(unit[k] == stored[k] for k in ('health', 'level', 'cooldown', 'temporary')),
                 'company differs from save or disclosed internal fields')
     require(len({u['uid'] for u in save['units']}) == len(save['units']), 'duplicate roster identity')
@@ -97,6 +101,93 @@ def check_economy(rows, saves):
     require([i for i, r in enumerate(rows) if not r['ok']] == [2, 3, 5], 'invalid orders not rejected')
 
 
+def check_sorties(rows, saves, contacts):
+    require(len(rows) == len(SORTIES) and len(saves) == 12, 'missing sortie evidence')
+    require([i for i, row in enumerate(rows) if not row['ok']] == [0, 3, 7], 'wrong launch rejections')
+    for previous, result, command in zip(rows[:-1], rows[1:], SORTIES[1:], strict=True):
+        check_transition(previous['state'], result, command, None, None)
+    for i, save in zip((0, 1, 2, 3, 6, 7, 8, 11, 12, 13, 14, 18), saves, strict=True):
+        check_strategy(rows[i]['state'], save)
+    require(saves[2] == saves[3] and saves[4] == saves[5] and rows[2]['state'] == rows[3]['state'] and
+            rows[6]['state'] == rows[7]['state'], 'hidden territory or cooldown order changed state')
+    require(rows[4] == rows[5], 'battle observation advanced state')
+    require(all(rows[i]['state']['lastBattle'] == 'defeat' for i in (6, 11, 18)), 'incorrect debrief')
+    for i, expected in ((1, [2]), (2, [2, 4]), (6, []), (8, [1]), (14, [1, 2]), (18, [])):
+        require([n for n, u in enumerate(rows[i]['state']['companies'], 1) if u['selected']] == expected,
+                'wrong selected companies')
+    for i, raw in zip((4, 5, 9, 10, 15, 16, 17), contacts, strict=True):
+        view = rows[i]['state']
+        check_contacts(view, json.loads(raw))
+        check_view(view, 'M02_02A' if i < 6 else 'M02_02B')
+        require(view['turn'] == (2 if i == 10 else 1), 'incorrect tactical turn')
+        friends = [u for u in view['units'] if u['side'] == 'friendly']
+        require('confirm_retreat' in view['actions'] and len(friends) == (1 if i in (9, 10) else 2),
+                'incorrect deployment')
+        require([(u['x'], u['y']) for u in friends if u['retreatLoss']] == ([(4, 8)] if i == 17 else []),
+                'wrong retreat warning')
+    for i, launches, cooldowns in ((4, 1, [2, 4]), (7, 2, [1, 2, 4]), (8, 2, [])):
+        saved = saves[i]
+        sector = next(t for t in saved['territories'] if t['id'] == 2)
+        require(sector['launches'] == saved['statistics']['missions_failed'] == launches and
+                sector['mission'] == 'm02_02b' and saved['owned_territories'] == [1] and
+                saved['statistics']['missions_completed'] == 1 and saved['player']['experience'] == 0 and
+                saved['money'] == saves[0]['money'] + (10 if i == 8 else 0), 'failed mission earned rewards')
+        units = saved['units']
+        require([u['uid'] for u in units] == [1, 2, 3, 4, 5] and all(u['health'] == 100 for u in units)
+                and [u['uid'] for u in units if u['cooldown']] == cooldowns, 'wrong returning companies')
+
+
+    check_casualty(*saves[-2:])
+
+
+def check_casualty(before, after):
+    expected = [dict(u) for u in before['units'] if u['uid'] != 2]
+    expected[0].update(cooldown=1, cooldown_reason=1)
+    require(after['units'] == expected, 'wrong same-type casualty or unaffected company changed')
+    for key in ('all_alliance', 'level_alliance'):
+        require(after['statistics'][key] == dict(before['statistics'][key], light=2), 'retreat loss ledger')
+    require(after['statistics']['missions_failed'] == 3 and after['money'] == before['money'] and
+            after['owned_territories'] == [1], 'wrong casualty mission result')
+
+
+def battle_segments(trace, opening):
+    prefix, result = opening.rsplit(b'result=', 1)
+    require(result.strip() == b'mission_end ticks=6982' and trace.startswith(prefix), 'opening trace mismatch')
+    events = trace[len(prefix):].decode('ascii').splitlines()
+    offsets = [i for i, line in enumerate(events) if line.startswith('boundary=')]
+    require(offsets and offsets[0] == 0 and events[-1].startswith('result=mission_end ticks='),
+            'missing tactical boundaries')
+    tick = 6982
+    for start, stop in zip(offsets, offsets[1:] + [len(events) - 1], strict=True):
+        require(events[start] == f'boundary={tick}', 'wrong boundary timestamp')
+        first = last = None
+        for frame in tactical_snapshots(events[start+1:stop]):
+            if first is None:
+                first = frame
+            else:
+                require(frame['tick'] > tick, 'non-increasing battle tick')
+                tick = frame['tick']
+            last = frame
+        yield first, last
+    require(events[-1] == f'result=mission_end ticks={tick}', 'incorrect campaign duration')
+
+
+def check_boundaries(trace, opening):
+    segments = list(battle_segments(trace, opening))
+    require(len(segments) == 6, 'missing retreat or launch')
+    for i, (first, last) in enumerate(segments):
+        require(first['state']['mission_pending'] == str(i % 2) and first['state']['mission_success'] == '0'
+                and first['state']['campaign_defeat'] == '0', 'incorrect battle boundary')
+        friends = [u for u in first['units'].values() if u['enemy'] == '0']
+        deployed = sorted((int(u['uid']), int(u['type'])) for u in friends)
+        expected = ([(2, 0), (4, 3)], [(1, 0)], [(1, 0), (2, 0)])[i // 2]
+        require(deployed == expected, 'wrong deployed roster UIDs')
+        require([u['uid'] for u in friends if u['dead'] == '1'] == (['2'] if i == 5 else []),
+                'incorrect retreat death')
+        if i == 2:
+            require(last['state']['round'] == '2', 'enemy turn did not run')
+
+
 def inputs(opening):
     checked = mission.verify(opening)
     require(checked['hashes']['commands.txt'] == ROUTE, 'expected verified terrain scout orders')
@@ -137,46 +228,65 @@ def snapshots(folder):
     return [canonical(json.loads((files / f'{i}.json').read_bytes())) for i in range(len(list(files.glob('*.json'))))]
 
 
-def verify(exe, opening, out, record):
+def verify(exe, opening, out, record, *, patrol=False):
     require(subprocess.check_output(['lipo', '-archs', exe], text=True, timeout=10).strip() == 'arm64',
             'expected native ARM64 executable')
     args, hashes = inputs(opening)
     record.update(inputs=hashes, executableSHA256=ref.digest(exe), runs={})
     for label in ('a', 'b'):
         folder = out / label
-        rows = run(exe, args, folder, opening, ECONOMY)
+        if patrol:
+            states = conquest.run(exe, folder, opening)
+        else:
+            rows = run(exe, args, folder, opening, ECONOMY + SORTIES)
         saves = snapshots(folder)
-        check_economy(rows, saves)
-        ref.compare(opening / 'scratch/replay.txt', folder / 'scratch/replay.txt', folder / 'tactical.diff')
+        trace = (folder / 'scratch/replay.txt').read_bytes()
+        original = (opening / 'scratch/replay.txt').read_bytes()
+        if patrol:
+            for state, save in zip(states, saves, strict=True):
+                check_strategy(state, save)
+            conquest.check(states, saves, list(battle_segments(trace, original)))
+        else:
+            cut = 1 + len(ECONOMY)
+            check_economy(rows[:cut], saves[:cut])
+            check_transition(rows[cut-1]['state'], rows[cut], SORTIES[0], saves[cut-1], saves[cut])
+            check_sorties(rows[cut:], saves[cut:], (folder / 'scratch/contacts.jsonl').read_text().splitlines())
+            check_boundaries(trace, original)
         canonical_saves = folder / 'strategy.jsonl'
         canonical_saves.write_text(''.join(json.dumps(s, sort_keys=True) + '\n' for s in saves))
         record['runs'][label] = {p.name: ref.digest(p) for p in (canonical_saves, folder / 'commands.txt',
-                                 folder / 'responses.jsonl', folder / 'scratch/replay.txt')}
+                                 folder / 'responses.jsonl', folder / 'scratch/replay.txt', folder / 'scratch/contacts.jsonl')}
     for name in ('strategy.jsonl', 'responses.jsonl'):
         ref.compare(out / 'a' / name, out / 'b' / name, out / (name + '.diff'))
     require(record['runs']['a'] == record['runs']['b'] and ref.digest(exe) == record['executableSHA256'],
             'campaign repeat or binary mismatch')
-    record.update(repeatability='PASS', handoff='PASS', economy='PASS')
+    record.update(repeatability='PASS', handoff='PASS', deployment='PASS')
+    if patrol:
+        record.update(conquest='PASS', recovery='PASS', rewards='PASS')
+    else:
+        record.update(economy='PASS', retreat='PASS', casualties='PASS')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('executable', type=Path)
     parser.add_argument('opening', type=Path)
+    parser.add_argument('--conquest', action='store_true', help='run both sandboxed pilots through a victory')
     args = parser.parse_args()
     out = Path(tempfile.mkdtemp(prefix='campaign-', dir=ref.ROOT / 'local'))
     print(out, flush=True)
     record = dict(status='FAIL', windowsEquivalence='NOT RUN', gameplayApproval='NOT RUN')
     try:
-        verify(args.executable.resolve(), args.opening.resolve(), out, record)
+        verify(args.executable.resolve(), args.opening.resolve(), out, record, patrol=args.conquest)
         record['status'] = 'PASS'
     except FileNotFoundError as e:
         record.update(status='BLOCKED', error=str(e))
-    except (OSError, ValueError, KeyError, TypeError, IndexError, StopIteration, subprocess.SubprocessError) as e:
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError, IndexError, StopIteration, subprocess.SubprocessError) as e:
         record['error'] = str(e)
     finally:
         (out / 'manifest.json').write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')
-    print(record['status'], record.get('error', 'native handoff and economy'))
+    print(record['status'], record.get('error', 'native conquest and rewards' if args.conquest else
+                                       'native handoff, economy, deployment and retreat'))
     return {'PASS': 0, 'FAIL': 1, 'BLOCKED': 2}[record['status']]
 
 

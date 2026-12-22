@@ -87,7 +87,8 @@ if(SPELLCROSS_REPLAY)
         string(REPLACE "<ClCompile Include=\"" "" unit "${entry}")
         string(REPLACE "\"" "" unit "${unit}")
         if(unit MATCHES "^forms/(form_level[.]cpp$|strategic/)" OR
-           NOT unit MATCHES "^(forms/|application/|main[.]cpp$)")
+           unit STREQUAL "application/main_deployment.cpp" OR
+           NOT unit MATCHES "^(forms/|application/)")
             list(APPEND replay_units "${unit}")
         endif()
     endforeach()
@@ -114,7 +115,10 @@ if(SPELLCROSS_REPLAY)
         add_test(NAME campaign_cz COMMAND "${Python3_EXECUTABLE}" -B -m verification.campaign
                  "$<TARGET_FILE:tactical_replay>" "${SPELLCROSS_OPENING_RUN}"
                  WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/..")
-        set_tests_properties(campaign_cz PROPERTIES TIMEOUT 300)
+        add_test(NAME conquest_cz COMMAND "${Python3_EXECUTABLE}" -B -m verification.campaign
+                 "$<TARGET_FILE:tactical_replay>" "${SPELLCROSS_OPENING_RUN}" --conquest
+                 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/..")
+        set_tests_properties(campaign_cz conquest_cz PROPERTIES TIMEOUT 300)
     else()
         message(STATUS "Campaign checks NOT RUN: set SPELLCROSS_OPENING_RUN to enable")
     endif()

@@ -1,10 +1,12 @@
 diff --git a/docs/legal/CHANGES.md b/docs/legal/CHANGES.md
-index 8df9e48c906868ab4a02cf1e735c29a0e90c603e..0b6abc40aede201e15fae8ffb04a2d1ce2b96d63 100644
+index 8df9e48c906868ab4a02cf1e735c29a0e90c603e..7e0978e522f9144c64e4348b2ec9805336ff8def 100644
 --- a/docs/legal/CHANGES.md
 +++ b/docs/legal/CHANGES.md
-@@ -1,5 +1,17 @@
+@@ -1,5 +1,19 @@
  # Changes to Covered Code
  
++- 2026-12-22: Independent macOS battle round-trip diagnostic derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Reuse strategic launch, deployment, tactical retreat and debrief without windows. Record synchronous battle boundaries, validate complete deployment and exclude legacy type matching for verified roster identities. No change to the save schema.
++
 +- 2026-12-22: Independent macOS campaign diagnostic derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Share opening rewards and strategic initialization with the application, run strategic controllers without native windows, load the retail visibility and border masks, use the existing replay random stream and reject empty officer name lists. Original attribution and license terms retained.
 +
 +- 2026-12-22: Independent macOS spectator diagnostic derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Publish the existing minimap goal crosses, sample live frames during tactical orders and suppress hidden units and enemy selections on headless surfaces. Retain normal fog, turn handling and mission outcomes.
@@ -161,6 +163,74 @@ index 40c1129d3fba4e5abd152d0940b769c003b309c9..8021e311760abd2bbe259c599605dbb3
 +			buffer.resize((std::max)(buffer.size()*2, min_size));
  		std::memcpy(&buffer[output_size], cwrd->data, cwrd->len);
  		output_size += cwrd->len;
+ 
+diff --git a/spellcross-remaster-main/source/application/main_deployment.cpp b/spellcross-remaster-main/source/application/main_deployment.cpp
+index 0a4233328be918084a2bf1630e83055c7ea54c40..f61399fa834058aa0209f43ca1650bddc2ecdcd0 100644
+--- a/spellcross-remaster-main/source/application/main_deployment.cpp
++++ b/spellcross-remaster-main/source/application/main_deployment.cpp
+@@ -27,6 +27,12 @@
+ // 
+ // For compilers that support precompilation, includes "wx/wx.h".
+ //#define wxMSVC_VERSION_ABI_COMPAT
++#ifdef SPELLCROSS_SILENT_REPLAY
++#include "../main.h"
++#include "../runtime_diagnostics.h"
++#include "../game_autodeploy.h"
++#include <stdexcept>
++#else
+ #include <wx/wxprec.h>
+ //#include <wx/msw/wx.rc>
+ #ifndef WX_PRECOMP
+@@ -115,6 +121,7 @@
+ #include <iterator>
+ #include <initializer_list>
+ #include <limits>
++#endif
+ 
+ void MainFrame::StartTacticalGame()
+ {
+@@ -124,7 +131,9 @@ void MainFrame::StartTacticalGame()
+         "Mission start map=%s units=%llu", mission.c_str(),
+         static_cast<unsigned long long>(spell_map->units.size()));
+     spell_map->SetGameMode(1);
++#ifndef SPELLCROSS_SILENT_REPLAY
+     UpdateTacticalMusic(true);
++#endif
+     if (spell_map->saves) spell_map->saves->Clear(spell_map->GetTacticalSaveLimit());
+     if (spell_map->events) spell_map->events->ResetEvents();
+ 
+@@ -150,6 +159,9 @@ void MainFrame::StartTacticalGame()
+         m_deployment_blink_ticks = 0;
+         spell_map->deployment_blink_visible = true;
+         SelectDeploymentUnit(0);
++#ifdef SPELLCROSS_SILENT_REPLAY
++        if (!AutoDeployUnits()) throw std::runtime_error("incomplete strategic deployment");
++#else
+         if (spellcross_autodeploy::Enabled() && !AutoDeployUnits())
+         {
+             // Malformed START data must not soft-lock this battle.
+@@ -158,6 +170,7 @@ void MainFrame::StartTacticalGame()
+                          "for this battle.", "Autodeploy",
+                          wxOK | wxICON_WARNING, this);
+         }
++#endif
+     }
+     if (canvas) canvas->Refresh();
+ }
+@@ -422,10 +435,14 @@ void MainFrame::FinishDeployment()
+         if (i >= m_deployment_placed.size() || !m_deployment_placed[i] ||
+             !m_deployment_units[i] || !IsDeploymentSquare(m_deployment_units[i]->coor))
+         {
++#ifdef SPELLCROSS_SILENT_REPLAY
++            throw std::runtime_error("invalid deployment square");
++#else
+             wxMessageBox("Place every assigned company on a marked START "
+                          "square before confirming the formation.",
+                          "Deployment incomplete", wxOK | wxICON_INFORMATION, this);
+             return;
++#endif
+         }
+     }
  
 diff --git a/spellcross-remaster-main/source/application/main_mission_flow.cpp b/spellcross-remaster-main/source/application/main_mission_flow.cpp
 index fc46d657eef91bd696f513d24ebdb4f10f031417..fe8ef2f24a6abaeefdebe655b112bc40d3ff8b97 100644
@@ -363,7 +433,7 @@ index 5eb8fddbb9fdfeeff9bd91557badc395c7446cd5..ac91e6887040a1c3c740d820830a36be
  }
  
 diff --git a/spellcross-remaster-main/source/forms/form_level.h b/spellcross-remaster-main/source/forms/form_level.h
-index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..d7268d127a68a0473da795d539b6a2cfd900a882 100644
+index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..8e1706e6c5840f5b6be7590b9d480bbbf7db5dd8 100644
 --- a/spellcross-remaster-main/source/forms/form_level.h
 +++ b/spellcross-remaster-main/source/forms/form_level.h
 @@ -45,6 +45,12 @@ class StrategicLevelFrame : public wxFrame
@@ -379,7 +449,17 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..d7268d127a68a0473da795d539b6a2cf
  
      void BuildUI();
      void RefreshUI();
-@@ -520,6 +526,10 @@ public:
+@@ -265,6 +271,9 @@ public:
+         // authoritative identity for hierarchy/commander loss tracking.
+         std::vector<size_t> sent_unit_indices;
+         std::vector<uint32_t> sent_unit_uids;
++        // Runtime only. A fresh, verified deployment needs no legacy
++        // type-based matching, even when a company dies during the mission.
++        bool verified_roster = false;
+     };
+     
+     // Counter-attack state for owned territories
+@@ -520,6 +529,10 @@ public:
      wxString FindHodnostiDefPath() const;
      wxString FindStrategicStatsPath() const;
  
@@ -390,7 +470,7 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..d7268d127a68a0473da795d539b6a2cf
      MainFrame* m_main = nullptr;
      SpellData* m_spellData = nullptr;
      LevelData m_level;
-@@ -935,7 +945,9 @@ public:
+@@ -935,7 +948,9 @@ public:
  
      // Native strategic-map interaction/animation state. These values are only
      // used by the reconstructed 640x480 branch and never affect legacy wx UI.
@@ -429,10 +509,10 @@ index d2b6420193505bca180dd88bc46a734da5c0f025..bf9776725355df325fe11fa89d8d1c6c
  
      m_hasBg = false;
 diff --git a/spellcross-remaster-main/source/forms/strategic/level_battle.cpp b/spellcross-remaster-main/source/forms/strategic/level_battle.cpp
-index eeb67c07a01b6db1bbba6f683b21d2257191cea9..2ac99dfa7c7c1f4d5aef4c32598c0962ada1e1d3 100644
+index eeb67c07a01b6db1bbba6f683b21d2257191cea9..661375f46039d8ea0c9ad4bbefd7de952a0bd931 100644
 --- a/spellcross-remaster-main/source/forms/strategic/level_battle.cpp
 +++ b/spellcross-remaster-main/source/forms/strategic/level_battle.cpp
-@@ -370,8 +370,35 @@ std::wstring StrategicLevelFrame::ResolveMapDtaPathForMissionToken(const std::st
+@@ -370,9 +370,36 @@ std::wstring StrategicLevelFrame::ResolveMapDtaPathForMissionToken(const std::st
      return L"";
  }
  
@@ -462,13 +542,67 @@ index eeb67c07a01b6db1bbba6f683b21d2257191cea9..2ac99dfa7c7c1f4d5aef4c32598c0962
 +
  void StrategicLevelFrame::OnLaunch(wxCommandEvent&)
  {
-+#ifdef SPELLCROSS_SILENT_REPLAY
-+    throw std::runtime_error("unsupported strategic launch");
+-    if (m_selectedTerritory < 0 || !m_main || m_main->HasPendingStrategicCutscenes() ||
++    if (m_selectedTerritory < 0 || !m_main ||
++#ifndef SPELLCROSS_SILENT_REPLAY
++        m_main->HasPendingStrategicCutscenes() ||
 +#endif
-     if (m_selectedTerritory < 0 || !m_main || m_main->HasPendingStrategicCutscenes() ||
          !CanLaunchTerritoryBattle(m_selectedTerritory))
          return;
-@@ -942,7 +969,9 @@ void StrategicLevelFrame::HandleMissionResult(int territory_id, bool success, co
+ 
+@@ -555,6 +582,7 @@ void StrategicLevelFrame::OnLaunch(wxCommandEvent&)
+     }
+     // Store pending mission for result handling
+     m_pendingMission.valid = true;
++    m_pendingMission.verified_roster = false;
+     m_pendingMission.territory_id = terr_id;
+     m_pendingMission.mission_token = token;
+     m_pendingMission.counter_attack_id = 0;
+@@ -592,11 +620,13 @@ void StrategicLevelFrame::OnLaunch(wxCommandEvent&)
+         }
+     }
+     
++#ifndef SPELLCROSS_SILENT_REPLAY
+     // Show briefing in game mode
+     if (m_gameModeEnabled)
+     {
+         ShowBriefing(terr_id);
+     }
++#endif
+     for (size_t i = 0; i < unitsForMission.size(); ++i)
+     {
+         const auto& u = unitsForMission[i];
+@@ -606,11 +636,16 @@ void StrategicLevelFrame::OnLaunch(wxCommandEvent&)
+         "Mission launch territory=%d token=%s companies=%llu generated=%d",
+         terr_id, token.c_str(), static_cast<unsigned long long>(unitsForMission.size()),
+         static_cast<int>(generatedDtaBattle));
++#ifdef SPELLCROSS_SILENT_REPLAY
++    if (generatedDtaBattle) throw std::runtime_error("generated battle outside replay");
++    const bool ok = m_main->LoadMapFromDefPath(defPath, unitsForMission);
++#else
+     bool ok = generatedDtaBattle
+         ? m_main->LoadGeneratedStrategicBattleFromDtaPath(dtaPath, unitsForMission, generatedEnemyUnits,
+             m_level.attack_flags.size() >= 4 ? m_level.attack_flags[2] : 1,
+             m_level.attack_flags.size() >= 4 ? m_level.attack_flags[3] : 1)
+         : m_main->LoadMapFromDefPath(defPath, unitsForMission);
++#endif
+ 
+     // Never hide a deployment/load failure by silently restarting the map
+     // without the player's selected companies. Such a fallback breaks the
+@@ -674,8 +709,12 @@ void StrategicLevelFrame::OnLaunch(wxCommandEvent&)
+     }
+     // Keep the strategic frame alive for the result callback. Deployment and
+     // mission-start events must not run underneath an intro cinematic.
++#ifdef SPELLCROSS_SILENT_REPLAY
++    m_main->StartTacticalGame();
++#else
+     m_main->StartTacticalGameAfterStrategicCutscenes();
+     Hide();
++#endif
+ }
+ 
+ 
+@@ -942,7 +981,9 @@ void StrategicLevelFrame::HandleMissionResult(int territory_id, bool success, co
      {
          SaveMissionStats();
          SaveStrategicState();
@@ -478,6 +612,15 @@ index eeb67c07a01b6db1bbba6f683b21d2257191cea9..2ac99dfa7c7c1f4d5aef4c32598c0962
          return;
      }
      CheckTimeouts();
+@@ -1102,7 +1143,7 @@ StrategicLevelFrame::LossBlock StrategicLevelFrame::CollectAndApplyBattleResults
+ 
+         // Compatibility with tactical saves created before strategic UID
+         // persistence: match the next still-unconsumed survivor of this type.
+-        if (!survivor)
++        if (!survivor && !m_pendingMission.verified_roster)
+         {
+             const int tid = pu.unit_id;
+             auto it = survivorsByType.find(tid);
 diff --git a/spellcross-remaster-main/source/forms/strategic/level_buy.cpp b/spellcross-remaster-main/source/forms/strategic/level_buy.cpp
 index db15e42aaf2f926a4e8c6ef2bb73dec91c1222bf..185da42b71c737ff9e3be0ff12ffb80559aa7d3b 100644
 --- a/spellcross-remaster-main/source/forms/strategic/level_buy.cpp
@@ -1363,8 +1506,129 @@ index 268174d58a4085f6686d14a0255eba47ec9224fc..95db755d27d691f45f5cf5ac770a74b6
          wxDialog dialog(parent, wxID_ANY, title, wxDefaultPosition,
              wxDefaultSize, wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER);
          auto* layout = new wxBoxSizer(wxVERTICAL);
+diff --git a/spellcross-remaster-main/source/main.cpp b/spellcross-remaster-main/source/main.cpp
+index 3daaff1069ebb0d7ac2dbb46f0c0dce8bb853387..0696301ee0d7cc286aa8abe1d575b9242e1f6ad3 100644
+--- a/spellcross-remaster-main/source/main.cpp
++++ b/spellcross-remaster-main/source/main.cpp
+@@ -27,6 +27,19 @@
+ // 
+ // For compilers that support precompilation, includes "wx/wx.h".
+ //#define wxMSVC_VERSION_ABI_COMPAT
++#ifdef SPELLCROSS_SILENT_REPLAY
++#include "main.h"
++#include "campaign_company_identity.h"
++#include "runtime_diagnostics.h"
++#include "display_settings.h"
++#include <stdexcept>
++
++// A non-owning controller on the replay's existing map, with no created
++// window, event bindings, timer, configuration reads or desktop callbacks.
++MainFrame::MainFrame(SpellMap* map, SpellData* data)
++    : spell_data(data), canvas(nullptr), spell_map(map) {}
++MainFrame::~MainFrame() { ResetDeploymentUI(); }
++#else
+ #include <wx/wxprec.h>
+ //#include <wx/msw/wx.rc>
+ #ifndef WX_PRECOMP
+@@ -421,10 +434,13 @@ static bool OpenStrategicSaveFromPath(MainFrame* main, const std::filesystem::pa
+ 
+ 
+ static wxString BuildSpellcrossWindowTitle(SpellMap* map);
++#endif
+ 
+ bool MainFrame::LoadMapFromDefPath(const std::wstring& def_path, const std::vector<LevelData::PlayerUnitAdd>& player_units)
+ {
++#ifndef SPELLCROSS_SILENT_REPLAY
+     CloseTacticalUnitInfo();
++#endif
+     const auto map_name = std::filesystem::path(def_path).filename().string();
+     spellcross_diag::Log(spellcross_diag::Level::Info, "MAP",
+         "Loading mission=%s deployed_companies=%llu", map_name.c_str(),
+@@ -441,10 +457,13 @@ bool MainFrame::LoadMapFromDefPath(const std::wstring& def_path, const std::vect
+     {
+         spellcross_diag::Log(spellcross_diag::Level::Error, "MAP",
+             "Loading failed mission=%s reason=%s", map_name.c_str(), spell_map->GetLastError().c_str());
++#ifndef SPELLCROSS_SILENT_REPLAY
+         wxMessageBox(string_format("Loading Spellcross map file failed with error:\n%s", spell_map->GetLastError().c_str()), "Error", wxOK | wxICON_ERROR, this);
++#endif
+         return false;
+     }
+ 
++#ifndef SPELLCROSS_SILENT_REPLAY
+     SetTitle(BuildSpellcrossWindowTitle(spell_map));
+     spell_map->SetGamma(spellcross_display::Current().gamma);
+ 
+@@ -452,6 +471,11 @@ bool MainFrame::LoadMapFromDefPath(const std::wstring& def_path, const std::vect
+     OnViewLayer(dummy);
+ 
+     Refresh();
++#else
++    if (spell_map->start.empty() || !spell_data->units || player_units.empty()) return false;
++    for (const auto& entry : player_units)
++        if (entry.count != 1 || !spell_data->units->GetUnit(entry.unit_id)) return false;
++#endif
+ 
+     if (player_units.empty())
+         return true;
+@@ -546,6 +570,7 @@ bool MainFrame::LoadMapFromDefPath(const std::wstring& def_path, const std::vect
+ }
+ 
+ 
++#ifndef SPELLCROSS_SILENT_REPLAY
+ bool MainFrame::LoadGeneratedStrategicBattleFromDtaPath(const std::wstring& dta_path,
+     const std::vector<LevelData::PlayerUnitAdd>& player_units,
+     const std::vector<int>& enemy_unit_ids, int enemy_level_min, int enemy_level_max)
+@@ -2528,6 +2553,7 @@ void MainFrame::OnSelectUnitView(wxCommandEvent& event)
+     }
+ }
+ 
++#endif
+ void MainFrame::OnTacticalRetreat()
+ {
+     if (!spell_map || !spell_map->IsLoaded() || !spell_map->isGameMode())
+@@ -2535,9 +2561,11 @@ void MainFrame::OnTacticalRetreat()
+ 
+     if (spell_map->start.empty())
+     {
++#ifndef SPELLCROSS_SILENT_REPLAY
+         wxMessageBox(
+             "This mission has no starting cross squares, so a safe retreat cannot be resolved.",
+             "Retreat", wxOK | wxICON_ERROR, this);
++#endif
+         return;
+     }
+ 
+@@ -2565,6 +2593,7 @@ void MainFrame::OnTacticalRetreat()
+         lossNames[name]++;
+     }
+ 
++#ifndef SPELLCROSS_SILENT_REPLAY
+     wxString message =
+         "Do you really want to retreat?\n\n"
+         "Only units standing on the starting cross squares will survive.";
+@@ -2590,6 +2619,7 @@ void MainFrame::OnTacticalRetreat()
+     if (confirm.ShowModal() != wxID_YES)
+         return;
+ 
++#endif
+     // Keep retreat casualties in the tactical unit list as dead units until
+     // strategic result collection runs.  That preserves normal loss statistics
+     // and lets the existing strategic UID synchronisation remove exactly the
+@@ -2615,6 +2645,7 @@ void MainFrame::OnTacticalRetreat()
+ }
+ 
+ 
++#ifndef SPELLCROSS_SILENT_REPLAY
+ // on change of map layer view
+ void MainFrame::OnViewLayer(wxCommandEvent&)
+ {
+@@ -2933,3 +2964,4 @@ bool MainFrame::CheckMessageState()
+ // tool page selected
+ 
+ // fill toolset ribbon
++#endif
 diff --git a/spellcross-remaster-main/source/main.h b/spellcross-remaster-main/source/main.h
-index 0bac7126f578bdbb6184857d8b3e2c05856fe49d..d11c7522382f2c0c1cd0566bf409a6f6c5514eee 100644
+index 0bac7126f578bdbb6184857d8b3e2c05856fe49d..0df4c5890b9c6316e416fe2085ef75b6e58533a8 100644
 --- a/spellcross-remaster-main/source/main.h
 +++ b/spellcross-remaster-main/source/main.h
 @@ -28,7 +28,10 @@
@@ -1379,6 +1643,19 @@ index 0bac7126f578bdbb6184857d8b3e2c05856fe49d..d11c7522382f2c0c1cd0566bf409a6f6
  #include "spellcross.h"
  #include "map.h"
  #include "tactical_zoom.h"
+@@ -377,8 +380,12 @@ private:
+ 
+     // (ShowMessage / CheckMessageState moved to public section)
+ 
++#ifdef SPELLCROSS_SILENT_REPLAY
++    friend class CampaignSession;
++#else
+     // tick timer
+     wxTimer m_timer;
++#endif
+ 
+     // sub-forms
+     FormUnitOpts *form_unit_opts = NULL;
 diff --git a/spellcross-remaster-main/source/map.cpp b/spellcross-remaster-main/source/map.cpp
 index 09bc5c6da04e8b5b68a8c58c8c038b04bcd67b5e..f061db57e5707b1799557623c606ccdb74a21344 100644
 --- a/spellcross-remaster-main/source/map.cpp
@@ -2791,7 +3068,7 @@ index 55c01dd59082310c8f6b9abfd4bb3394f03e483e..1644aeef6e9e608db8395fb403297974
  		"Tactical load stage: reloading base map");
  	if (Load(map_path_w, spelldata))
 diff --git a/spellcross-remaster-main/source/tactical_replay.cpp b/spellcross-remaster-main/source/tactical_replay.cpp
-index 20329add80abd64a98eb57e50b225f38b3e78f81..26f9cca022c4df86c24e830b81fee359eccfe8e9 100644
+index 20329add80abd64a98eb57e50b225f38b3e78f81..43d010ec1bfea3b6c32f2c43211eff60a592e3eb 100644
 --- a/spellcross-remaster-main/source/tactical_replay.cpp
 +++ b/spellcross-remaster-main/source/tactical_replay.cpp
 @@ -34,6 +34,9 @@
@@ -2871,7 +3148,7 @@ index 20329add80abd64a98eb57e50b225f38b3e78f81..26f9cca022c4df86c24e830b81fee359
          spellcross_tactical::rng::ScopedSeed scopedSeed(seed);
          spellcross_tactical::movement::Set(false, spellcross_tactical::movement::Mode::Jump);
          spellcross_tactical::movement::Set(true, spellcross_tactical::movement::Mode::Jump);
-@@ -208,42 +211,73 @@ int RunTacticalReplay(const std::vector<std::wstring>& args)
+@@ -208,42 +211,85 @@ int RunTacticalReplay(const std::vector<std::wstring>& args)
              throw std::runtime_error("fixture is not an idle live tactical battle");
  
          auto previous = TacticalReplayAccess::Snapshot(map, messages);
@@ -2899,28 +3176,39 @@ index 20329add80abd64a98eb57e50b225f38b3e78f81..26f9cca022c4df86c24e830b81fee359
 -                throw std::runtime_error("unexpected interactive tactical message");
 -            auto current = TacticalReplayAccess::Snapshot(map, messages);
 -            if (current != previous)
-+            const bool endTurn = action == ReplayAction::EndTurn;
-+            const int initialRound = map.GetTacticalRound();
-+            if (endTurn)
++            if (action == ReplayAction::Boundary)
              {
 -                report << "tick=" << tick << '\n' << current;
--                report.flush();
++                // Deployment and confirmed retreat are synchronous. Record
++                // their actual states without inventing a simulation tick.
++                if (unexpectedInteraction) throw std::runtime_error("unexpected tactical prompt at transition");
++                previous = TacticalReplayAccess::Snapshot(map, messages);
++                report << "boundary=" << tick << ReplayEol << previous;
+                 report.flush();
 -                previous = std::move(current);
-+                map.OnHUDswitchEndTurn();
-+                if (!map.IsEnemyTurnRunning())
-+                    throw std::runtime_error("end-turn command was not accepted");
++                if (!report) throw std::runtime_error("cannot write battle boundary");
++                result = map.m_mission_end_req.pending ? "mission_end" : "deployed";
++                return;
              }
 -            if (!report) throw std::runtime_error("cannot write replay report");
 -            if (map.m_mission_end_req.pending ||
 -                (!map.IsEnemyTurnRunning() && map.CanSavePausedBattle() &&
 -                 map.GetTacticalRound() != initialRound))
-+            while (tick < maxTicks)
++            const bool endTurn = action == ReplayAction::EndTurn;
++            const int initialRound = map.GetTacticalRound();
++            if (endTurn)
              {
 -                report << "result=" << (map.m_mission_end_req.pending ? "mission_end" : "round_complete")
 -                    << " ticks=" << tick << '\n';
 -                report.flush();
 -                spellcross_diag::CleanExit();
 -                return report ? 0 : 1;
++                map.OnHUDswitchEndTurn();
++                if (!map.IsEnemyTurnRunning())
++                    throw std::runtime_error("end-turn command was not accepted");
+             }
++            while (tick < maxTicks)
++            {
 +                ++tick;
 +                map.Tick();
 +                if (unexpectedInteraction)
@@ -2947,7 +3235,7 @@ index 20329add80abd64a98eb57e50b225f38b3e78f81..26f9cca022c4df86c24e830b81fee359
 +                        endTurn ? "round_complete" : "action_complete";
 +                    return;
 +                }
-             }
++            }
 +            throw std::runtime_error("tick budget exhausted before round or mission completion");
 +        };
 +        if (session) session(map, advance);
@@ -2972,7 +3260,7 @@ index 20329add80abd64a98eb57e50b225f38b3e78f81..26f9cca022c4df86c24e830b81fee359
      }
  }
 diff --git a/spellcross-remaster-main/source/tactical_replay.h b/spellcross-remaster-main/source/tactical_replay.h
-index 4981cbdce05bc41ea619be8704f8537b7044bc3a..33a0920d428868545f4cd6a9d8d1c5bbf537e954 100644
+index 4981cbdce05bc41ea619be8704f8537b7044bc3a..e58e87548620b065a950e4a08a328a877ed6cdb7 100644
 --- a/spellcross-remaster-main/source/tactical_replay.h
 +++ b/spellcross-remaster-main/source/tactical_replay.h
 @@ -15,8 +15,16 @@
@@ -2989,7 +3277,7 @@ index 4981cbdce05bc41ea619be8704f8537b7044bc3a..33a0920d428868545f4cd6a9d8d1c5bb
 +using ReplayFrame = std::function<void(SpellMap&, unsigned tick)>;
 +// Optional controller for the same disposable fixture. Only the replay driver
 +// advances simulation and writes the private, full-state diagnostic trace.
-+enum class ReplayAction { Unit, EndTurn };
++enum class ReplayAction { Unit, EndTurn, Boundary };
 +using ReplayAdvance = std::function<void(ReplayAction)>;
 +using ReplaySession = std::function<void(SpellMap&, const ReplayAdvance&)>;
 +int RunTacticalReplay(const std::vector<std::wstring>& args, ReplayFrame frame = {}, ReplaySession session = {});

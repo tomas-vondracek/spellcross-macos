@@ -184,7 +184,7 @@ The native comparison needs no running Docker or Wine. It reuses the Wine input 
 
 The first matched scenario is Czech `M01_01A`, seed 197, original reaction mode: 473 ticks, four reactions, Alexander's AP restored to 71, damage remainder 120 and player control restored. The native runner resolves the Windows save's map basename inside its own `temp/COMMON`, reads packed DTA fields without alignment assumptions, and uses the MSVC legacy random sequence separately from the seeded reaction generator. The trace writer emits the same CRLF bytes as Windows. No filtering of ticks or values is applied.
 
-CMake selects production engine and tactical sources from `spellcross_map_editor.vcxproj`, excluding the application entry point, forms, application controllers and strategic renderer. The executable is a silent command-line diagnostic for trusted local fixtures. It does not initialize the game window, play audio, write personal saves or verify the full campaign.
+CMake selects production sources from `spellcross_map_editor.vcxproj`, including the strategic controller and deployment code, without starting the GUI application. The executable is a silent command-line diagnostic for trusted local fixtures. It does not initialize the game window, play audio, write personal saves or verify the full campaign.
 
 ### Native map rendering
 
@@ -271,12 +271,17 @@ Use the Czech opening save, native replay build and a completed default terrain 
 ```sh
 opening="$PWD/local/mission-<run>"
 python3 -B -m verification.campaign local/replay-release/tactical_replay "$opening"
-# Optional persistent integration test in the configured native build:
+python3 -B -m verification.campaign local/replay-release/tactical_replay "$opening" --conquest
+# Optional persistent integration tests in the configured native build:
 cmake -S native -B local/replay-release -DSPELLCROSS_OPENING_RUN="$opening"
-ctest --test-dir local/replay-release -R campaign_cz --output-on-failure
+ctest --test-dir local/replay-release -R 'campaign_cz|conquest_cz' --output-on-failure
 ```
 
 Use `--campaign` instead of `--player` with the same arguments. The victory order returns the first `strategy` state directly. Query `observe` or submit a listed action, one per line. `research N` uses a one-based row of the current available projects; `allocate N` sets desired research points per turn at three strategic points each. `end_turn` is withheld when it would discard allocated research without an active project. The process uses the supplied auxiliary files `C_NAMES.DEF` and `units.json`. Strategic saves under `scratch/strategy/` are private verification snapshots, never player input. Interactive decisions without a handler stop the run.
+
+`company N` toggles a ready roster row (one-based). `launch N` uses a visible territory number and automatic START placement. The reply is the first tactical state. Each friendly company reports `retreatLoss`; `confirm_retreat` abandons every company off the START crosses. The final tactical command returns the strategic state with `lastBattle` or a terminal campaign defeat. The private trace uses `boundary=<tick>` at deployment and confirmed retreat without advancing time. `scratch/contacts.jsonl` records private visibility inputs only for post-opening tactical decisions. Generated battles, chapter transitions, manual placement and strategic resume are not covered here.
+
+`python3 -B -m mission.play --campaign --headless` runs one sortie (default limit 1,200). After the opening, a fresh sandbox runs `mission/patrol.py`, banks four turns of income, sends all ready companies to the first advertised territory and searches the fog. This is a regression policy for the Czech opening and first conquest, not a general campaign player. The conquest check runs the same two isolated pilots twice and pins their combined order digest. It requires `sandbox-exec` and the Python runtime described above.
 
 ### Blind play with NemoChonk
 

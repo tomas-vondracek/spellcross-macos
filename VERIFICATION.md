@@ -35,7 +35,12 @@ The first [blind attempt](WORKSPACE.md#blind-play-with-nemochonk) used eight Nem
 
 ## Strategic checks
 
-[Campaign verification](WORKSPACE.md#native-campaign-checks) starts from verified orders in two fresh ARM64 processes. Require the exact opening tactical trace and pre-victory public responses, then check the first chapter handoff, casualties, permanent roster identities, fog, events, resource conversion, research completion and rejection without mutation. Compare every public response and every field of the engine’s private JSON saves except wall-clock `timestamp`. Checkpoint keys are decision numbers, not elapsed time. The verifier retains the original saves and a manifest. A passing native regression does not imply Windows campaign equivalence or independent gameplay approval.
+[Campaign verification](WORKSPACE.md#native-campaign-checks) starts from verified orders in two fresh ARM64 processes. Require the exact opening tactical trace and pre-victory public responses, then check the first chapter handoff, casualties, permanent roster identities, fog, events, resource conversion, research completion and rejection without mutation. Compare every public response and every field of the engine’s private JSON saves except wall-clock `timestamp`. Checkpoint keys are strategic decision numbers. The verifier retains the original saves and a manifest.
+
+- `campaign_cz`: deploy specific companies, reject hidden territories and cooldown orders, retreat, retry the B variant, run an enemy turn, then lose only the off-START member of an identical infantry pair.
+- `conquest_cz`: two sandboxed pilots play the opening and conquer territory 2. Require mission success, the correct surviving identities and company XP, wounded recovery, the loss ledger, EndOK rewards, ownership, new visibility and income. Compare every post-launch public contact to the private unit and tile visibility at the same decision in both checks.
+
+These are native regressions. Windows campaign equivalence and independent gameplay approval remain unverified.
 
 Keep Czech and English scenarios separate. Replay fixed actions for comparisons; record exploratory agent decisions for later replay. Preserve a private run report before cleanup: revision, edition, patch, input hashes, settings, seed, tick limit, actions, logs and evidence hashes. Trace unit IDs, positions, action points, health, visibility, turn, phase, attacks, objectives and result.
 

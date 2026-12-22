@@ -1,9 +1,10 @@
 // Player-visible adapter to Reloaded's campaign controller. The tactical runner
 // owns the map, RNG and private scratch working directory for the whole session.
 #include "player.h"
-#include "map.h"
+#include "main.h"
 #include "forms/form_level.h"
 #include "forms/strategic/level_internal.h"
+#include <algorithm>
 #include <filesystem>
 #include <iostream>
 #include <sstream>
@@ -41,8 +42,11 @@ std::string text(const wxString& value) {
 }
 
 class CampaignSession {
+    MainFrame controller;
     Frame frame;
-    enum class Kind { EndTurn, Allocate, Research };
+    const ReplayAdvance& advance;
+    bool lastWon = true;
+    enum class Kind { EndTurn, Allocate, Research, Company, Launch };
     struct Order { std::string label; Kind kind; int value = 0; };
     std::vector<Order> actions;
 
@@ -51,6 +55,7 @@ class CampaignSession {
         std::ostringstream s;
         s << std::boolalpha << R"({"phase":"strategy","chapter":)"
           << spellcross_level_detail::StrategicLevelNumberFromPath(frame.m_level.source_path)
+          << ",\"lastBattle\":" << jsonString(lastWon ? "victory" : "defeat")
           << ",\"turn\":" << frame.m_turn << ",\"rank\":" << frame.m_player.rank
           << ",\"money\":" << frame.m_money << ",\"income\":" << frame.GetCurrentStrategicPointIncome()
           << ",\"allocation\":" << frame.m_resourcesGlobalResearch << ",\"territories\":[";
@@ -59,21 +64,32 @@ class CampaignSession {
             if (t.id <= 0 || !frame.m_visibleTerritory.at(t.id)) continue;
             const auto& owned = frame.m_ownedTerritories;
             const bool ours = std::find(owned.begin(), owned.end(), t.id) != owned.end();
+            const bool attackable = frame.CanLaunchTerritoryBattle(t.id);
             if (comma) s << ',';
             comma = true;
             s << "{\"number\":" << t.id << ",\"owned\":" << ours
-              << ",\"attackable\":" << frame.CanLaunchTerritoryBattle(t.id);
+              << ",\"attackable\":" << attackable;
             if (ours) s << ",\"remaining\":" << frame.m_territoryResources.at(t.id).remaining;
             s << '}';
+            if (!frame.m_selectedUnitsForMission.empty() && attackable) {
+                const auto token = frame.ResolveMissionTokenForTerritory(t.id);
+                if (!frame.ResolveMapDefPathForMissionToken(token).empty())
+                    actions.push_back({"launch " + std::to_string(t.id), Kind::Launch, t.id});
+            }
         }
         s << "],\"companies\":[";
         for (size_t i = 0; i < frame.m_playerUnits.size(); ++i) {
             const auto& company = frame.m_playerUnits[i];
             const auto& state = frame.m_unitStates.at(i);
+            if (company.count != 1 || !state.uid || state.uid != frame.m_rosterRowUids.at(i))
+                throw std::runtime_error("inconsistent roster identity");
             if (i) s << ',';
             s << "{\"name\":" << text(frame.GetUnitDisplayName(company.unit_id))
               << ",\"health\":" << company.health << ",\"level\":" << state.level
-              << ",\"temporary\":" << state.temporary << ",\"cooldown\":" << state.cooldown_turns << '}';
+              << ",\"temporary\":" << state.temporary << ",\"cooldown\":" << state.cooldown_turns
+              << ",\"selected\":" << frame.m_selectedUnitsForMission.contains(state.uid) << '}';
+            if (!frame.IsRosterUidOnCooldown(state.uid))
+                actions.push_back({"company " + std::to_string(i + 1), Kind::Company, int(i)});
         }
         s << "],\"messages\":[";
         for (size_t i = 0; i < frame.m_pendingStrategicEventTexts.size(); ++i) {
@@ -113,9 +129,51 @@ class CampaignSession {
         return s.str() + "]}";
     }
 
-    void dispatch(const Order& order) {
+    bool battle(int territory) {
+        auto& map = *controller.GetSpellMap();
+        // OnLaunch clears the selection. Match exact identities across all
+        // three representations before accepting any tactical command.
+        const auto selected = frame.m_selectedUnitsForMission;
+        frame.m_selectedTerritory = territory;
+        wxCommandEvent event;
+        frame.OnLaunch(event);
+        const auto pending = frame.m_pendingMission;
+        if (!pending.valid || pending.territory_id != territory || pending.sent_unit_uids.size() != selected.size() ||
+            !map.IsLoaded() || !map.isGameMode() || map.IsDeploymentMode())
+            throw std::runtime_error("strategic launch failed");
+        auto unsent = selected;
+        for (auto uid : pending.sent_unit_uids)
+            if (!unsent.erase(uid)) throw std::runtime_error("pending company mismatch");
+        auto missing = selected;
+        for (const auto* unit : map.units)
+            if (unit && !unit->is_enemy && unit->strategic_uid && !missing.erase(unit->strategic_uid))
+                throw std::runtime_error("unexpected deployed company");
+        if (!missing.empty()) throw std::runtime_error("missing deployed company");
+        frame.m_pendingMission.verified_roster = true;
+        if (!PlayBattle(map, advance, true, [&] { controller.OnTacticalRetreat(); })) return false;
+        SpellMap::MissionEndRequest end;
+        if (!map.ConsumeMissionEndRequest(end)) throw std::runtime_error("lost battle result");
+        if (end.campaign_defeat) {
+            std::cout << R"({"ok":true,"state":{"phase":"defeat","actions":[]}})" << std::endl;
+            return false;
+        }
+        lastWon = end.success;
+        frame.HandleMissionResult(territory, end.success, pending.mission_token);
+        if (frame.m_pendingMission.valid) throw std::runtime_error("unconsumed battle");
+        return true;
+    }
+
+    bool dispatch(const Order& order) {
         frame.m_pendingStrategicEventTexts.clear();
         switch (order.kind) {
+        case Kind::Company: {
+            const auto uid = frame.m_unitStates.at(order.value).uid;
+            auto& selection = frame.m_selectedUnitsForMission;
+            if (!selection.erase(uid)) selection.insert(uid);
+            break;
+        }
+        case Kind::Launch:
+            return battle(order.value);
         case Kind::EndTurn: {
             wxCommandEvent event;
             frame.OnEndTurn(event);
@@ -128,10 +186,14 @@ class CampaignSession {
             if (!frame.StartResearchIndex(order.value)) throw std::runtime_error("research start failed");
             break;
         }
+        return true;
     }
 
 public:
-    explicit CampaignSession(SpellMap& map) : frame(*map.spelldata, firstChapter(map)) {
+    CampaignSession(SpellMap& map, const ReplayAdvance& step)
+        : controller(&map, map.spelldata), frame(*map.spelldata, firstChapter(map)), advance(step) {
+        frame.m_main = &controller;
+        controller.m_strategicLevel = &frame;
         const auto losses = map.GetMissionLossStats();
         frame.StartFreshGameMode(Frame::EarnedCompanies(map));
         frame.RecordStandaloneMissionStatistics(
@@ -160,7 +222,7 @@ public:
             const auto it = std::find_if(actions.begin(), actions.end(),
                 [&](const Order& order) { return order.label == line; });
             if (it == actions.end()) continue;
-            dispatch(*it);
+            if (!dispatch(*it)) return;
             state = observe();
             ok = true;
         }
@@ -176,5 +238,5 @@ void PlayCampaign(SpellMap& map, const ReplayAdvance& advance) {
         std::cout << R"({"ok":true,"state":{"phase":"defeat","actions":[]}})" << std::endl;
         return;
     }
-    CampaignSession(map).run();
+    CampaignSession(map, advance).run();
 }

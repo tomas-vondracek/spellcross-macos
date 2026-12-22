@@ -15,13 +15,13 @@ ROOT = Path(__file__).resolve().parents[1]
 LOCAL = ROOT / 'local'
 
 
-def start_pilot(*, blind=False):
+def start_pilot(*, blind=False, patrol=False):
     # Load the trusted policy before sandboxing, so the child needs no read
     # access to the project, game files, history or private engine output.
     python = Path(sys.executable).resolve()
     library = Path(sysconfig.get_path('stdlib')).resolve().parent
     common = Path(__file__).with_name('tactics.py').read_text()
-    policy = Path(__file__).with_name('blind.py' if blind else 'pilot.py')
+    policy = Path(__file__).with_name('patrol.py' if patrol else 'blind.py' if blind else 'pilot.py')
     script = common + '\n' + policy.read_text()
     profile = Path(__file__).with_name('pilot.sb').resolve()
     return subprocess.Popen(['/usr/bin/sandbox-exec', '-D', f'PYTHON={python}', '-D', f'LIBDIR={library}',
@@ -29,17 +29,29 @@ def start_pilot(*, blind=False):
                             cwd='/', env={}, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
 
 
-def session(folder, live, limit, commander=None):
+def player_state(reply, order):
+    if reply.get('ok') is not True:
+        raise RuntimeError(f'engine rejected advertised order: {order}')
+    if set(reply) != {'ok', 'state'} or not isinstance(reply['state'], dict):
+        raise RuntimeError('invalid player response envelope')
+    return reply['state']
+
+
+def session(folder, live, limit, commander=None, campaign=False, *, executable=None):
     cz = LOCAL / 'reloaded/game_data/cz'
-    command = [LOCAL / 'replay-release/tactical_replay', '--spectate' if live else '--player',
+    mode = '--campaign' if campaign else '--spectate' if live else '--player'
+    command = [executable or LOCAL / 'replay-release/tactical_replay', mode,
                LOCAL / 'reference/50894730597/czturn001.scsave', cz, cz,
                LOCAL / 'spellcross-reloaded/spellcross-remaster-main/data', 'scratch', '197', '100000', 'original']
-    with (start_pilot(blind=commander is not None) as pilot,
+    with (ExitStack() as agents,
           (folder / 'commands.txt').open('w') as history,
           (folder / 'responses.jsonl').open('wb') as replies,
           (folder / 'engine.log').open('wb') as log,
           subprocess.Popen(command, cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log) as game):
+        pilot = None
+        in_chapter = in_battle = False
         try:
+            pilot = agents.enter_context(start_pilot(blind=commander is not None))
             order = 'observe'
             for step in range(limit + 1):
                 if live and step:
@@ -55,25 +67,33 @@ def session(folder, live, limit, commander=None):
                     raise RuntimeError('engine stopped before responding')
                 replies.write(line)
                 replies.flush()
-                reply = json.loads(line)
-                if not reply['ok']:
-                    raise RuntimeError(f'engine rejected advertised order: {order}')
-                state = reply['state']
-                if state['phase'] != 'player':
+                state = player_state(json.loads(line), order)
+                if campaign and state['phase'] == 'strategy':
+                    print(step, 'strategy', state['turn'], order, 'money', state['money'], flush=True)
+                    if in_battle:
+                        break
+                    if not in_chapter:
+                        pilot.stdin.close()
+                        pilot.wait(timeout=5)
+                        pilot = agents.enter_context(start_pilot(patrol=True))
+                        in_chapter = True
+                elif state['phase'] == 'player':
+                    in_battle = in_chapter
+                    friends = [u for u in state['units'] if u['side'] == 'friendly']
+                    pos = [(u['x'], u['y'], u['ap'], u['healthBar']) for u in friends]
+                    print(step, state['mission'], 'turn', state['turn'], order, pos, 'known', len(state['tiles']), flush=True)
+                else:
                     break
-                friends = [u for u in state['units'] if u['side'] == 'friendly']
-                pos = [(u['x'], u['y'], u['ap'], u['healthBar']) for u in friends]
-                print(step, 'turn', state['turn'], order, pos, 'known', len(state['tiles']), flush=True)
                 if live:
                     live.update(state)
                     if step == 0:
                         live.wait_for_start()
                 if step == limit:
                     break
-                if commander is not None:
-                    plan = commander.decide(state, live.announce if live else None)
-                    line = json.dumps(dict(state=state, plan=plan), ensure_ascii=False).encode() + b'\n'
-                pilot.stdin.write(line)
+                packet = {'state': state}
+                if commander is not None and not in_chapter:
+                    packet['plan'] = commander.decide(state, live.announce if live else None)
+                pilot.stdin.write(json.dumps(packet, ensure_ascii=False).encode() + b'\n')
                 pilot.stdin.flush()
                 if not select.select([pilot.stdout], [], [], 5)[0]:
                     raise TimeoutError('no pilot response')
@@ -84,13 +104,17 @@ def session(folder, live, limit, commander=None):
             if game.wait(timeout=10):
                 raise RuntimeError('engine failed during shutdown')
         finally:
-            if pilot.poll() is None:
+            if pilot is not None and pilot.poll() is None:
                 pilot.kill()
                 pilot.wait()
             if game.poll() is None:
                 game.kill()
                 game.wait()
-    outcome = state['phase'] if state['phase'] != 'player' else 'action limit'
+    outcome = state['phase']
+    if outcome == 'strategy' and in_battle:
+        outcome = state['lastBattle']
+    elif outcome in ('player', 'strategy'):
+        outcome = 'action limit'
     print('Result:', outcome, flush=True)
     return outcome
 
@@ -98,11 +122,17 @@ def session(folder, live, limit, commander=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--headless', action='store_true', help='fast simulation without spectator frames')
-    parser.add_argument('--limit', type=int, default=450)
+    parser.add_argument('--limit', type=int)
+    parser.add_argument('--campaign', action='store_true', help='continue through one strategic sortie')
     parser.add_argument('--nemo', action='store_true', help='blind play with the local NemoChonk commander')
     args = parser.parse_args()
-    if not 1 <= args.limit <= 500:
-        parser.error('expected a limit from 1 to 500')
+    maximum = 1500 if args.campaign else 500
+    if args.limit is None:
+        args.limit = 1200 if args.campaign else 450
+    if not 1 <= args.limit <= maximum:
+        parser.error(f'expected a limit from 1 to {maximum}')
+    if args.campaign and not args.headless:
+        parser.error('campaign requires --headless')
     folder = Path(tempfile.mkdtemp(prefix='mission-', dir=LOCAL))
     print('Session:', folder, flush=True)
     with ExitStack() as stack:
@@ -113,7 +143,7 @@ def main():
         if not args.headless:
             from .viewer import Viewer
             live = stack.enter_context(Viewer(folder))
-        outcome = session(folder, live, args.limit, commander)
+        outcome = session(folder, live, args.limit, commander, args.campaign)
         if live:
             live.finish(outcome)
 
