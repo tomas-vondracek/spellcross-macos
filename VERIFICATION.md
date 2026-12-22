@@ -31,7 +31,11 @@ The [native preview](WORKSPACE.md#native-mac-preview) checks the ad-hoc signatur
 
 The control probe also decodes six retail cursors, checks hover and inspection against public unit positions, rejects fog inspection, exercises map navigation, settings and the HUD buttons, then compares the attack, move and enemy turn with a clean session. Switching air/ground twice must keep Alexander selected; the loaded tile chain can contain a second entry outside the live roster.
 
-The probe does not open a window. In Finder, check cursor changes over a friendly, an enemy and open ground. Inspect the orcs with a right-click, dismiss without firing, then check map navigation and settings. Check orientation, resize, fullscreen, physical clicks and keyboard shortcuts, then restart and quit during animation. Check the same clicks at Retina scale. These graphical checks require a user session.
+`check_ui.py` runs a second, windowless AppKit check on every package build. `--ui-probe` attaches the real `Battlefield` to an offscreen view, passes local `NSEvent` objects to its responders, hit-tests footer buttons, and runs the normal asynchronous engine pipeline. It supplies pointer positions, records cursor images instead of installing them and answers the constructed alerts without displaying them. It never posts system events or reads the desktop.
+
+The 39 steps check hover and inspection (including a click queued behind a hover), Escape, settings, roster selection, map travel and double-click suppression, disabled controls, zoom, resized combat and input during the enemy turn. Twelve rendered images check sprite and HUD orientation, footer text, map exit, settings restoration, letterboxing and 2× drawing. The centered wide view must match all 710,680 original canvas pixels. State and exact order checks catch unintended actions even when the last frame looks right.
+
+**Outside this check:** physical event delivery, the system's visible cursor, modal window presentation, focus and fullscreen transitions, a real Retina display, and restart/quit during animation. These are separate integration checks; routine gameplay and view regressions do not require a graphical login or manual approval.
 
 ## First checks
 

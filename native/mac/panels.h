@@ -13,7 +13,9 @@ static NSDictionary *visibleUnit(NSDictionary *state, NSString *key) {
     return nil;
 }
 
-static void inspectUnit(NSDictionary *unit) {
+typedef NSModalResponse (^PresentAlert)(NSAlert *);
+
+static void inspectUnit(NSDictionary *unit, PresentAlert present) {
     if (!unit) return;
     NSAlert *alert = [NSAlert new];
     alert.messageText = unit[@"name"];
@@ -26,10 +28,10 @@ static void inspectUnit(NSDictionary *unit) {
     if (unit[@"ap"]) [text appendFormat:@"\nAction points: %@     Shots: %@", unit[@"ap"], unit[@"shots"]];
     alert.informativeText = text;
     [alert addButtonWithTitle:@"Close"];
-    [alert runModal];
+    present(alert);
 }
 
-static NSString *chooseCompany(NSDictionary *state) {
+static NSString *chooseCompany(NSDictionary *state, PresentAlert present) {
     NSAlert *alert = [NSAlert new];
     alert.messageText = @"Select a company";
     id objective = state[@"objectives"][@"next"];
@@ -48,11 +50,11 @@ static NSString *chooseCompany(NSDictionary *state) {
     alert.accessoryView = list;
     [alert addButtonWithTitle:@"Select"];
     [alert addButtonWithTitle:@"Cancel"];
-    if (alert.runModal != NSAlertFirstButtonReturn || list.indexOfSelectedItem < 0) return nil;
+    if (present(alert) != NSAlertFirstButtonReturn || list.indexOfSelectedItem < 0) return nil;
     return [@"focus " stringByAppendingString:keys[list.indexOfSelectedItem]];
 }
 
-static NSString *displayOptions(NSDictionary *settings) {
+static NSString *displayOptions(NSDictionary *settings, PresentAlert present) {
     NSAlert *alert = [NSAlert new];
     alert.messageText = @"Battlefield settings";
     alert.informativeText = @"Gamma (0.7 – 2.0)\nChanges apply to this mission.";
@@ -74,7 +76,7 @@ static NSString *displayOptions(NSDictionary *settings) {
     [alert addButtonWithTitle:@"Apply"];
     [alert addButtonWithTitle:@"Cancel"];
     [alert addButtonWithTitle:@"Defaults"];
-    switch (alert.runModal) {
+    switch (present(alert)) {
         case NSAlertFirstButtonReturn:
             return [NSString stringWithFormat:@"display %d %d %d", gamma.intValue, (int)shadows.state, (int)smooth.state];
         case NSAlertThirdButtonReturn: return @"display 13 1 1";
@@ -82,11 +84,11 @@ static NSString *displayOptions(NSDictionary *settings) {
     }
 }
 
-static void confirmLeave(NSWindow *window) {
+static void confirmLeave(NSWindow *window, PresentAlert present) {
     NSAlert *alert = [NSAlert new];
     alert.messageText = @"Leave the opening mission?";
     alert.informativeText = @"Closing the preview discards this battle. No strategic retreat will be recorded.";
     [alert addButtonWithTitle:@"Cancel"];
     [alert addButtonWithTitle:@"Close Mission"];
-    if (alert.runModal == NSAlertSecondButtonReturn) [window performClose:nil];
+    if (present(alert) == NSAlertSecondButtonReturn) [window performClose:nil];
 }

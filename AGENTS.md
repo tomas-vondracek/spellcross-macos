@@ -1,6 +1,8 @@
 # Testing Spellcross Reloaded
 
-Use `./agent.sh` to test UI interactions in a disposable, offline Linux Wine desktop. `./play.sh` is for the user's interactive macOS session. Do not control or capture the host desktop. Keep `local/` (including retail content, saves, and test images) private.
+For the native Mac app, run `python3 -B native/mac/check_ui.py local/Spellcross.app` to exercise AppKit responders and rendering in memory. `native/mac/package.py` runs it automatically before installing a build. See `WORKSPACE.md` for prerequisites. Never launch the regular GUI for automated checks, route input to the host, or read the desktop. For local DeepSeek delegation, enable thinking: medium for bounded tasks, high for complex debugging or review.
+
+For the Windows reference, use `./agent.sh` to test UI interactions in a disposable, offline Linux Wine desktop. `./play.sh` is for the user's interactive macOS session. Do not control or capture the host desktop. Keep `local/` (including retail content, saves, and test images) private.
 
 - Prerequisites: local Docker Desktop with linux/amd64 support, `bsdtar`, and this workspace's `local/reloaded/Spellcross.exe`, DLLs, `data/`, `locales/` and Czech `game_data/cz/` archives. Run `./agent.sh build` once or after Dockerfile changes. The image contains tools only.
 - Regression: `./agent.sh smoke` starts a fresh game, clicks **nová hra** and checks that mission `M01_01A` opens, then removes the container. Inspect `local/agent/smoke-menu.png` and `local/agent/smoke-mission.png`. The mission might still have a video overlay. A passing smoke test is not a gameplay check.

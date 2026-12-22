@@ -12,7 +12,7 @@ Double-click **`local/Spellcross.app`** in Finder. This private Apple Silicon bu
 - Scroll or use the arrow keys to pan, **+ / −** to zoom, **C** to center. Use the green window button for fullscreen. **⌘R** restarts with confirmation. **⌘Q** quits. There is no tactical save yet.
 - This is the silent opening mission only. The original menus, subsequent strategy screens, sound, cinematics and English edition are not in the window yet. The separate campaign harness still exercises strategy.
 
-To rebuild on this Mac, first configure the [native replay](#native-tactical-replay) in `local/replay-release`. You'll need the patched checkout in `local/spellcross-reloaded`, Xcode Command Line Tools, Python 3.11+, the seven Czech game archives under `local/reloaded/game_data/cz` and the [opening fixture](#replay-the-czech-opening-turn) `local/reference/50894730597/czturn001.scsave`.
+To rebuild on this Mac, first configure the [native replay](#native-tactical-replay) in `local/replay-release`. You'll need the patched checkout in `local/spellcross-reloaded`, Xcode Command Line Tools, Python 3.11+ with Pillow for the rendering checks, the seven Czech game archives under `local/reloaded/game_data/cz` and the [opening fixture](#replay-the-czech-opening-turn) `local/reference/50894730597/czturn001.scsave`.
 
 ```sh
 cmake --build local/replay-release --target tactical_replay -j 6
@@ -20,9 +20,12 @@ python3 -B native/mac/package.py
 # Repeat just the checks on an existing private bundle:
 bash native/mac/check_bundle.sh local/Spellcross.app
 python3 -B native/mac/check_input.py local/Spellcross.app
+python3 -B native/mac/check_ui.py local/Spellcross.app
 ```
 
-Packaging stages a fresh bundle, copies and relinks its dependencies, signs it and runs both checks before replacing the previous build. Prior bundles stay under `local/previous-app-*`. The Cocoa process starts a fresh `SpellEngine` at each restart. Only the child changes directories, decodes the archives and advances the game. Temporary session files are removed on normal exit. The `--probe` check runs without a window. Verify visible rendering and input separately in a graphical login session.
+Packaging stages a fresh bundle, copies and relinks its dependencies, signs it and runs all three checks before replacing the previous build. Prior bundles stay under `local/previous-app-*`. The Cocoa process starts a fresh `SpellEngine` at each restart. Only the child changes directories, decodes the archives and advances the game. Temporary session files are removed on normal exit.
+
+Use `check_ui.py` for autonomous [AppKit verification](VERIFICATION.md#mac-bundle-checks). It runs the packaged `--ui-probe` in the background without opening a window. Add event sequences to `STEPS`: coordinates are logical points from the top left of the view, including letterboxing and footer. Events within one step arrive before the first reply. Steps wait for the engine and automatic hover refresh to settle. `capture=1` or `2` draws the view into memory at that scale. Keep any exported images under `local/`. Never launch an older app with a new probe flag; older versions can open a window on unknown arguments.
 
 ## Play Reloaded under Wine (default prototype)
 

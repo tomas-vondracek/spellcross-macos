@@ -290,22 +290,33 @@ static BOOL checkViewport(void) {
     cursors[@"button"] = NSCursor.pointingHandCursor;
     _cursors = cursors;
 }
+// Keep WindowServer effects at this boundary. The offscreen driver supplies
+// only local pointer positions, records cursor choices and answers alerts.
+- (BOOL)pointerLocation:(NSPoint *)location {
+    if (!self.window.isKeyWindow) return NO;
+    *location = self.window.mouseLocationOutsideOfEventStream;
+    return YES;
+}
+- (void)applyCursor:(NSCursor *)cursor { [cursor set]; }
+- (NSModalResponse)present:(NSAlert *)alert { return alert.runModal; }
+- (BOOL)busy { return _busy; }
 - (NSString *)currentHit {
-    if (!self.window.isKeyWindow) return nil;
-    NSPoint point = [self convertPoint:self.window.mouseLocationOutsideOfEventStream fromView:nil];
+    NSPoint location;
+    if (![self pointerLocation:&location]) return nil;
+    NSPoint point = [self convertPoint:location fromView:nil];
     return clickAt(self.bounds.size, point);
 }
 - (void)trackPointer {
     if (_finished || _modal) return;
     NSString *hit = [self currentHit];
-    if (!hit) [NSCursor.arrowCursor set];
-    else if (_overview) { [NSCursor.crosshairCursor set]; return; }
-    else if (_busy && !_hovering) { [_cursors[@"wait"] set]; return; }
+    if (!hit) [self applyCursor:NSCursor.arrowCursor];
+    else if (_overview) { [self applyCursor:NSCursor.crosshairCursor]; return; }
+    else if (_busy && !_hovering) { [self applyCursor:_cursors[@"wait"]]; return; }
     if (_overview) return;
     NSString *hover = hit ? [@"hover" stringByAppendingString:[hit substringFromIndex:5]] : @"hover -1 -1";
     if ([hover isEqual:_lastHover]) return;
     if (_busy) {
-        if (hit && _hovering) [_cursors[_inspecting ? @"info" : @"pointer"] set];
+        if (hit && _hovering) [self applyCursor:_cursors[_inspecting ? @"info" : @"pointer"]];
         return;
     }
     [self send:hover];
@@ -313,15 +324,15 @@ static BOOL checkViewport(void) {
 - (void)mouseMoved:(NSEvent *)event { [self trackPointer]; }
 - (void)mouseEntered:(NSEvent *)event { [self trackPointer]; }
 - (void)cursorUpdate:(NSEvent *)event { _lastHover = nil; [self trackPointer]; }
-- (void)mouseExited:(NSEvent *)event { [NSCursor.arrowCursor set]; [self trackPointer]; }
+- (void)mouseExited:(NSEvent *)event { [self applyCursor:NSCursor.arrowCursor]; [self trackPointer]; }
 - (void)showHover:(NSDictionary *)ui state:(NSDictionary *)state {
     if (![self currentHit]) {
-        [NSCursor.arrowCursor set];
+        [self applyCursor:NSCursor.arrowCursor];
         _status.stringValue = _normalStatus;
         return;
     }
     NSString *cursor = _inspecting ? @"info" : ui[@"cursor"];
-    [(_cursors[cursor] ?: NSCursor.arrowCursor) set];
+    [self applyCursor:_cursors[cursor] ?: NSCursor.arrowCursor];
     NSDictionary *unit = visibleUnit(state, ui[@"unit"]);
     NSDictionary *buttons = @{@"map":@"Map (M)", @"layer":@"Switch ground / air priority", @"roster":@"Company list",
         @"end_turn":@"End turn (Return)", @"bars":@"Toggle unit indicators", @"info":@"Inspect a unit (I)",
@@ -338,7 +349,7 @@ static BOOL checkViewport(void) {
     NSDictionary *state = reply[@"state"];
     if (![state[@"phase"] isEqual:@"player"]) {
         _finished = YES;
-        [NSCursor.arrowCursor set];
+        [self applyCursor:NSCursor.arrowCursor];
         _status.stringValue = state ? [NSString stringWithFormat:@"Mission: %@   ·   ⌘R to restart", state[@"phase"]]
                                     : @"Engine stopped. Check the bundle or restart with ⌘R.";
         return;
@@ -374,15 +385,16 @@ static BOOL checkViewport(void) {
     if (_overview) { _pendingPan = NSZeroPoint; [self trackPointer]; return; }
     NSString *follow = nil;
     _modal = YES;
-    [NSCursor.arrowCursor set];
+    [self applyCursor:NSCursor.arrowCursor];
+    PresentAlert present = ^NSModalResponse(NSAlert *alert) { return [self present:alert]; };
     if ([panel isEqual:@"info"]) _inspecting = !_inspecting;
     else if ([panel isEqual:@"inspect"]) {
         _inspecting = NO; // only a confirmed inspection consumes info mode
-        inspectUnit(visibleUnit(state, ui[@"unit"]));
+        inspectUnit(visibleUnit(state, ui[@"unit"]), present);
     }
-    else if ([panel isEqual:@"settings"]) follow = displayOptions(ui);
-    else if ([panel isEqual:@"roster"]) follow = chooseCompany(state);
-    else if ([panel isEqual:@"leave"]) { confirmLeave(self.window); if (!self.window.isVisible) return; }
+    else if ([panel isEqual:@"settings"]) follow = displayOptions(ui, present);
+    else if ([panel isEqual:@"roster"]) follow = chooseCompany(state, present);
+    else if ([panel isEqual:@"leave"]) { confirmLeave(self.window, present); if (self.window && !self.window.isVisible) return; }
     _modal = NO;
     if (follow) { [self send:follow]; return; }
     [self flushPan];
@@ -401,7 +413,7 @@ static BOOL checkViewport(void) {
     _lastHover = _hovering ? order : nil;
     if (!_hovering) {
         for (NSButton *button in _buttons) button.enabled = NO;
-        if ([self currentHit]) [_cursors[@"wait"] set];
+        if ([self currentHit]) [self applyCursor:_cursors[@"wait"]];
     }
     if ([order isEqual:@"end_turn"]) _status.stringValue = @"Enemy turn…";
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -472,6 +484,8 @@ static BOOL checkViewport(void) {
 }
 @end
 
+#import "ui_probe.h"
+
 @interface Game : NSObject <NSApplicationDelegate>
 @end
 @implementation Game {
@@ -533,7 +547,10 @@ static BOOL checkViewport(void) {
 int main(int argc, const char *argv[]) {
     @autoreleasepool {
         signal(SIGPIPE, SIG_IGN);
-        if (argc == 2 && !strcmp(argv[1], "--probe")) return probe();
+        for (int i = 1; i < argc; ++i) {
+            if (!strcmp(argv[i], "--probe")) return argc == 2 ? probe() : 2;
+            if (!strcmp(argv[i], "--ui-probe")) return argc == 2 ? probeView() : 2;
+        }
         NSApplication *app = NSApplication.sharedApplication;
         __attribute__((objc_precise_lifetime)) Game *game = [Game new];
         app.delegate = game;

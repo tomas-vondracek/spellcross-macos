@@ -73,6 +73,7 @@ def build(app):
     run('bash', HERE / 'check_bundle.sh', app)
     # Don't replace a working app with a stale or incompatible engine.
     run(sys.executable, '-B', HERE / 'check_input.py', app)
+    run(sys.executable, '-B', HERE / 'check_ui.py', app)
 
 
 if __name__ == '__main__':
