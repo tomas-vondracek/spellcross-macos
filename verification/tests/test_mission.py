@@ -8,11 +8,31 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from mission.patrol import Patrol
 from mission.pilot import Scout
 from mission.play import start_pilot
 from mission.viewer import Viewer
 from verification.mission import check_heal, check_orders, check_outcome
 from verification.tests.test_player import opening
+
+
+class PatrolTests(unittest.TestCase):
+    def test_slow_column_moves_in_fog_but_reserves_fire_on_contact(self):
+        gun = dict(name='gun', x=5, y=0, layer='land', side='friendly', ap=30, shots=1, selected=True)
+        state = dict(phase='player', turn=1, size=[12, 1], markers=[],
+                     units=[gun, *(dict(gun, x=i, selected=False, ap=0) for i in range(5))],
+                     tiles=[[x, 0, 2, 0, 'ground'] for x in range(7)], actions=['move 6 0', 'end_turn'])
+        pilot = Patrol()
+        self.assertEqual(pilot.choose(state), 'move 6 0')
+        state['turn'] += 1
+        state['units'].pop()
+        state['units'].append(dict(x=7, y=0, layer='land', side='enemy', healthBar=112))
+        state['tiles'].append([7, 0, 2, 0, 'ground'])
+        self.assertEqual(pilot.choose(state), 'end_turn')
+        self.assertTrue(pilot.column)
+        state['turn'] += 1
+        state['actions'].append('attack 7 0 land')
+        self.assertEqual(pilot.choose(state), 'attack 7 0 land')
 
 
 class ScoutTests(unittest.TestCase):

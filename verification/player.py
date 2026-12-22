@@ -63,7 +63,7 @@ def run(exe, cwd, folder, command, scenario):
 
 def check_view(state, mission='M01_01A'):
     dimensions = {'M01_01A': (100, 84), 'M02_02A': (45, 65), 'M02_02B': (45, 65),
-                  'M02_02': (45, 65), 'M03_02A': (60, 80)}
+                  'M02_02': (45, 65), 'M02_04A': (35, 85), 'M03_02A': (60, 80)}
     require(mission in dimensions, 'unverified battlefield')
     sortie = mission != 'M01_01A'
     keys = {'phase', 'turn', 'mission', 'objectives', 'markers', 'tiles', 'units', 'actions'}
@@ -75,7 +75,10 @@ def check_view(state, mission='M01_01A'):
     label = 'Zničení všech jednotek' if sortie else 'Probojovat se na základnu'
     if mission == 'M02_02':
         label = 'Destroy all enemies'
-    require(state['objectives'] == {'done': 0, 'total': 1, 'next': label}, 'wrong public objectives')
+    total = 6 if mission == 'M02_04A' else 1
+    done = state['objectives']['done']
+    require(type(done) is int and 0 <= done < total and
+            state['objectives'] == {'done': done, 'total': total, 'next': label}, 'wrong public objectives')
     for x, y in state['markers']:
         require(0 <= x < width and 0 <= y < height, 'invalid minimap marker')
     tiles = {}

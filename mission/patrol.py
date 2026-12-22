@@ -13,6 +13,7 @@ class Patrol(Squad):
         super().__init__()
         self.last_turn = self.known = self.last_search = self.target = None
         self.stalled = 0
+        self.column = self.contact = False
 
     def choose(self, state):
         if state['phase'] == 'strategy':
@@ -29,6 +30,9 @@ class Patrol(Squad):
 
     def prepare(self, state, leader):
         friends = [position(u) for u in state['units'] if u['side'] == 'friendly']
+        if self.last_turn is None:
+            # Keep the initial spacing policy even after casualties.
+            self.column = len(friends) >= 6
         self.center = tuple(round(sum(axis) / len(friends)) for axis in zip(*friends))
         if self.last_turn != state['turn']:
             self.last_turn = state['turn']
@@ -39,6 +43,7 @@ class Patrol(Squad):
             if self.stalled >= 2 and self.target is not None:
                 self.visits[self.target] += 5
         enemies = [position(u) for u in state['units'] if u['side'] == 'enemy']
+        self.contact = bool(enemies)
         if enemies:
             self.target = min(enemies, key=lambda p: distance(self.center, p))
             # Regroup under fire, but close on a contact if nobody can shoot.
@@ -76,13 +81,21 @@ class Patrol(Squad):
         # A two-shot company must still be able to close on a contact beyond
         # firing range. Don't spend its last shot advancing through fog.
         self.reserve = 34 if unit['shots'] else 0
+        # A long column can stall behind slow guns. Outside contact, use a
+        # fixed movement margin even after the last shot: avoid a final dash
+        # into fog with no covering fire.
+        if self.column and not self.contact and (self.stalled or unit['ap'] < 50):
+            self.reserve = 15
         # Every company shares the same fire/healing rules and destination,
         # rather than acting as an escort to a single mission-critical unit.
         return super().order(state, unit, unit)
 
     def navigate(self, pos, markers):
+        radius = 3 if self.column else 2
+        cohesion = 0.8 if self.column and not self.contact else 1.6
+
         def score(p):
-            return distance(p, self.target) + 1.6 * max(0, distance(p, self.center) - 2)
+            return distance(p, self.target) + cohesion * max(0, distance(p, self.center) - radius)
         return self.target, self.reserve, lambda dest: score(pos) - score(dest)
 
 

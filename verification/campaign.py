@@ -360,7 +360,7 @@ def verify(exe, opening, out, record, *, patrol=False, render=False):
         resume.verify_surrender(exe, args, out, snapshots)
         generated.verify(exe, args, out, snapshots, check_strategy, GENERATED_PLACEMENT, check_placement)
         record['counterattackEvidence'] = counterattack.verify(exe, args, out, snapshots, check_strategy, evidence)
-        record.update(generatedPlacement='PASS', recapture='PASS', defenceVictory='PASS')
+        record.update(generatedPlacement='PASS', recapture='PASS', defenceVictory='PASS', sectorFour='PASS')
         hierarchy.verify(exe, args, out, snapshots, check_strategy)
         record.update(depletion='PASS', surrender='PASS', hierarchy='PASS')
         record['chapterSlotHashes'] = chapters.verify(exe, args, out, snapshots, canonical, check_strategy)
