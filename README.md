@@ -17,9 +17,9 @@ An independent project to bring Spellcross to Apple Silicon. A [native Mac previ
 
 | Milestone | What we'll demonstrate |
 | --- | --- |
-| **Gameplay verification** | Review combat outcomes independently and compare more actions, saves and editions. |
-| **Playable mission** | Verify the updated cursors, enemy inspection, HUD controls and fullscreen on a Mac. |
-| **Campaign and release** | Save, resume and progress in both editions, with sound and cinematics in a standalone Mac app. |
+| **Tactical interface** | Replace the preview's Mac alerts with Spellcross's original unit, roster, settings and mission screens. |
+| **Native campaign** | Connect the original menus, strategic screens and deployment to the playable Mac app. Save and resume tactical and strategic progress. |
+| **Standalone release** | Play both retail editions with sound, cinematics and fullscreen support on Apple Silicon. |
 
 [Verification](VERIFICATION.md) uses player-visible state to guide the agent and a separate engine record to check outcomes. [Porting decisions](PORTING.md) cover the native scope and how we adopt upstream changes.
 
