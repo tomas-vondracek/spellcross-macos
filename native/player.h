@@ -13,6 +13,7 @@ bool PlayBattle(SpellMap& map, const ReplayAdvance& advance, bool campaign,
 void PlaySession(SpellMap& map, const ReplayAdvance& advance);
 struct CampaignSave;
 class wxImage;
+class StrategicLevelFrame;
 void PublishStrategicFrame(const wxImage& image);
 void PlayCampaign(SpellMap& map, const ReplayAdvance& advance, CampaignSave& slot, bool spectate);
 void CheckChapterTransfers(SpellMap& map, const ReplayAdvance& advance, CampaignSave& slot);
@@ -24,7 +25,10 @@ struct DesktopChannel {
     std::function<bool(const std::string&,bool)> output;
     TranslateOrder tactical;
     std::function<void(bool)> checkpoint;
-    std::function<void(const wxImage&)> strategy;
+    std::function<void(StrategicLevelFrame&)> strategy;
+    std::function<bool(const std::wstring&,bool)> dialog;
+    std::function<void(SpellMap&,bool)> deployment;
+    TranslateOrder place;
     std::function<void(SpellMap&, bool)> mission;
 };
 inline thread_local DesktopChannel* desktopChannel = nullptr;

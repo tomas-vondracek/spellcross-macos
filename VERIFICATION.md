@@ -39,6 +39,8 @@ The tactical steps check hover and inspection (including a click queued behind a
 
 `check_saves.py` uses disposable directories exclusively. It checks AppKit save/load clicks, overwrite and cancellation, manual and automatic recovery in new processes, and continued play after truncated or modified slots. `check_campaign.py` uses the 353 accepted legal orders after the initial observation, skips intermediate animation waits, acknowledges information messages and checks earned chapter 2, strategic save/load before and after allocating research, and re-entry into a deployed battle. These are native same-build slots, not Windows save interchange. The saved strategic checkpoint plus battle journal must reproduce the entire public observation and both random streams before the launcher swaps engines.
 
+`check_campaign.py` also runs `check_strategy.py` using a copy of the just-earned chapter-2 save. Its 61 offscreen AppKit steps cover all nine pages, research allocation and advancement, explicit decisions, three notifications, hiring and posting Kalinin, secondary-click removal, both deployment modes, tactical reload and retreat from `M02_04A`. Automated strategy play and manual UI coverage are separate claims. Re-run the UI portion alone with `python3 -B native/mac/check_strategy.py local/Spellcross.app local/app-campaign-<id>`.
+
 **Outside this check:** physical event delivery, the system's visible cursor, modal window presentation, focus and fullscreen transitions, a real Retina display, and restart/quit during animation. These are separate integration checks; routine gameplay and view regressions do not require a graphical login or manual approval.
 
 ## First checks

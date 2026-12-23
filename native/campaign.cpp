@@ -54,10 +54,15 @@ std::string text(const wxString& value) {
 
 namespace { struct DecisionEof {}; }
 
+void spellcross_dialog_ui::ReplayInformation(const wxString& message) {
+    if (desktopChannel && !message.empty()) desktopChannel->dialog(message.ToStdWstring(),false);
+}
+
 int spellcross_dialog_ui::ReplayDecision(const wxString& title, const wxString& message) {
     // Suspend the production handler at its modal decision. No other orders
     // or checkpoints are allowed while the strategic turn is half applied.
     if (message.empty()) throw std::runtime_error("empty strategic decision");
+    if (desktopChannel) return desktopChannel->dialog(message.ToStdWstring(),true) ? wxYES : wxNO;
     const auto state = R"({"phase":"decision","title":)" + text(title) + ",\"message\":" + text(message) +
                        R"(,"actions":["yes","no"]})";
     bool ok = true;
@@ -268,13 +273,14 @@ class CampaignSession {
     // Placement pauses tactical time. Only expose selected roster rows and
     // their legal START actions, never the contents of the underlying map.
     bool deploy() {
-        enum class Action { Pick, Place, Swap, Finish };
+        enum class Action { Pick, Place, Swap, Finish, Auto };
         struct Choice { std::string label; Action kind; size_t index = 0; MapXY tile{}; };
         const auto& units = controller.m_deployment_units;
         const auto& placed = controller.m_deployment_placed;
         const auto& frame = current->frame;
         const auto& rows = frame.m_pendingMission.sent_unit_indices;
         auto& map = *controller.GetSpellMap();
+        bool first = true;
         if (units.empty() || units.size() != placed.size() || units.size() != rows.size())
             throw std::runtime_error("invalid deployment queue");
         bool ok = true;
@@ -304,14 +310,21 @@ class CampaignSession {
                 if (std::none_of(choices.begin(), choices.end(), [&](const Choice& c) { return c.label == label; }))
                     choices.push_back({label, swap ? Action::Swap : Action::Place, 0, tile});
             }
+            if (desktopChannel && std::find(placed.begin(), placed.end(), true) == placed.end())
+                choices.push_back({"auto", Action::Auto});
             if (std::find(placed.begin(), placed.end(), false) == placed.end())
                 choices.push_back({"finish", Action::Finish});
             s << "],\"actions\":[";
             for (size_t i = 0; i < choices.size(); ++i)
                 s << (i ? "," : "") << jsonString(choices[i].label);
+            if (desktopChannel) desktopChannel->deployment(map,first);
+            first = false;
             replyToPlayer(s.str() + "]}", ok);
             std::string line;
             if (!readPlayerOrder(line)) return false;
+            if (desktopChannel) line = desktopChannel->place(line, [&](const std::string& action) {
+                return std::any_of(choices.begin(), choices.end(), [&](const Choice& c) { return c.label == action; });
+            });
             const auto it = std::find_if(choices.begin(), choices.end(), [&](const Choice& c) { return c.label == line; });
             ok = line == "observe" || it != choices.end();
             if (it == choices.end()) continue;
@@ -319,6 +332,10 @@ class CampaignSession {
             case Action::Pick: controller.SelectDeploymentUnit(it->index); break;
             case Action::Place: controller.PlaceDeploymentUnit(it->tile); break;
             case Action::Swap: controller.PlaceDeploymentUnit(it->tile, true); break;
+            case Action::Auto:
+                if (controller.AutoDeployUnits()) return true;
+                ok = false;
+                break;
             case Action::Finish: controller.FinishDeployment(); return true;
             }
         }
@@ -633,8 +650,7 @@ public:
         view.RefreshOriginalStrategicView(&image);
         if (streams != spellcross_tactical::rng::CaptureStreams())
             throw std::runtime_error("spectator changed strategic randomness");
-        if (desktopChannel) desktopChannel->strategy(image);
-        else PublishStrategicFrame(image);
+        PublishStrategicFrame(image);
     }
 
     void run(bool spectate) {
@@ -657,7 +673,8 @@ public:
                     desktopChannel->checkpoint(ready);
                     dirty = !ready;
                 }
-                if (saved && (spectate || desktopChannel)) render(checkpoint, last);
+                if (desktopChannel) desktopChannel->strategy(current->frame);
+                else if (spectate) render(checkpoint, last);
             }
             // A fresh campaign owes a reply to the winning tactical order.
             // A resumed session waits for its first command (usually observe).
@@ -667,11 +684,21 @@ public:
             if (!readPlayerOrder(line)) return;
             ok = line == "observe";
             if (ok) continue;
+            if (desktopChannel && line == "screen_changed") {
+                state = observe();
+                dirty = ok = true;
+                continue;
+            }
             const auto it = std::find_if(actions.begin(), actions.end(),
                 [&](const Order& order) { return order.label == line; });
-            if (it == actions.end()) continue;
-            if (it->kind != Kind::Save) last = *it;
-            if (!dispatch(*it, checkpoint)) return;
+            if (it == actions.end() && desktopChannel && line == "end_turn") {
+                // The original handler explicitly confirms unused research.
+                dispatch({line,Kind::EndTurn},checkpoint);
+            } else if (it == actions.end()) continue;
+            else {
+                if (it->kind != Kind::Save) last = *it;
+                if (!dispatch(*it, checkpoint)) return;
+            }
             if (current->frame.m_campaignCompleted) {
                 replyToPlayer(R"({"phase":"victory","actions":[]})", true);
                 return;

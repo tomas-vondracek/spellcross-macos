@@ -307,7 +307,7 @@ static BOOL checkViewport(void) {
 @implementation Battlefield {
     NSImage *_frameImage;
     NSTextField *_status;
-    NSString *_overlay;
+    NSString *_overlay, *_phase;
     BOOL _busy, _finished, _hovering, _overview, _inspecting, _panelClick;
     NSPoint _pendingPan;
     NSString *_queuedOrder, *_lastHover, *_normalStatus;
@@ -441,7 +441,8 @@ static BOOL checkViewport(void) {
         [self send:@"return_menu"];
         return;
     }
-    if (![state[@"phase"] isEqual:@"player"] && ![state[@"phase"] isEqual:@"strategy"]) {
+    _phase = state[@"phase"];
+    if (![_phase isEqual:@"player"] && ![_phase isEqual:@"strategy"] && ![_phase isEqual:@"deployment"]) {
         _finished = YES;
         [self applyCursor:NSCursor.arrowCursor];
         _status.stringValue = state ? [NSString stringWithFormat:@"Mission: %@   ·   ⌘R to restart", state[@"phase"]]
@@ -473,6 +474,15 @@ static BOOL checkViewport(void) {
     }
     _normalStatus = [NSString stringWithFormat:@"Turn %@   ·   %@%@", state[@"turn"], detail,
                      [reply[@"ok"] boolValue] ? @"" : @"   ·   Unavailable"];
+    if ([_phase isEqual:@"strategy"]) {
+        _normalStatus = [NSString stringWithFormat:@"Chapter %@   ·   Turn %@   ·   %@ credits   ·   Select a territory and companies to attack%@",
+                         state[@"chapter"], state[@"turn"], state[@"money"], [reply[@"ok"] boolValue] ? @"" : @"   ·   Unavailable"];
+    } else if ([_phase isEqual:@"deployment"]) {
+        NSArray *actions = state[@"actions"];
+        NSString *hint = [actions containsObject:@"finish"] ? @"Return to begin" :
+            ([actions containsObject:@"auto"] ? @"Return for automatic placement" : @"Place remaining companies");
+        _normalStatus = [@"Click a START cross   ·   N cycles companies   ·   " stringByAppendingString:hint];
+    }
     if ([panel isEqual:@"saved"]) _normalStatus = [@"Saved   ·   " stringByAppendingString:_normalStatus];
     if ([panel isEqual:@"loaded"]) _normalStatus = [@"Loaded   ·   " stringByAppendingString:_normalStatus];
     if ([panel isEqual:@"load_failed"]) _normalStatus = @"Cannot load this slot. Your game is unchanged.";
@@ -523,7 +533,7 @@ static BOOL checkViewport(void) {
 - (void)mouseDown:(NSEvent *)event {
     // Neither opening nor dismissing a panel can pass a double-click through.
     if (event.clickCount > 1 && (_panelClick || _overview || _overlay.length)) return;
-    _panelClick = _overview || _overlay.length;
+    _panelClick = _overview || _overlay.length || [_phase isEqual:@"strategy"] || [_phase isEqual:@"deployment"];
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     NSString *order = clickAt(self.bounds.size, p);
     if (!order) return;
@@ -536,7 +546,8 @@ static BOOL checkViewport(void) {
     if (_overview || _overlay.length) { [self send:@"dismiss"]; return; }
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     NSString *hit = clickAt(self.bounds.size, p);
-    if (hit) [self send:[@"inspect" stringByAppendingString:[hit substringFromIndex:5]]];
+    NSString *verb = [_phase isEqual:@"strategy"] ? @"secondary" : @"inspect";
+    if (hit) [self send:[verb stringByAppendingString:[hit substringFromIndex:5]]];
 }
 - (void)flushPan {
     if (_busy || _finished) return;
@@ -547,6 +558,11 @@ static BOOL checkViewport(void) {
 }
 - (void)scrollWheel:(NSEvent *)event {
     if (_overview) return;
+    if (!_overlay.length && [_phase isEqual:@"strategy"]) {
+        NSString *hit = [self currentHit];
+        if (hit && event.scrollingDeltaY) [self send:[(event.scrollingDeltaY < 0 ? @"down" : @"up") stringByAppendingString:[hit substringFromIndex:5]]];
+        return;
+    }
     if (_overlay.length) {
         if ([_overlay isEqual:@"message"] || [_overlay isEqual:@"slots"]) return;
         if (event.scrollingDeltaY) [self send:event.scrollingDeltaY < 0 ? @"down" : @"up"];
@@ -579,6 +595,7 @@ static BOOL checkViewport(void) {
         }
         return;
     }
+    if ([_phase isEqual:@"strategy"] && key != 27 && key != 'l' && key != 'k' && key != '\r') return;
     switch (key) {
         case NSLeftArrowFunctionKey: [self send:@"pan -96 0"]; break;
         case NSRightArrowFunctionKey: [self send:@"pan 96 0"]; break;

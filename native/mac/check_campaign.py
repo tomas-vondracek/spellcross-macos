@@ -72,6 +72,8 @@ def check(app, opening):
     resumed = play(app,folder,['observe','restore 3','end_turn'])
     require(resumed[1:] == battle[-2:], 'deployed tactical slot diverged')
     print('PASS: packaged 353-order victory, chapter 2, two strategic slots and fresh continuation')
+    from check_strategy import check as check_strategy
+    check_strategy(app,folder)
 
 
 def retail_check(app):

@@ -11,6 +11,7 @@
 #include "slots.h"
 #include "menu.h"
 #include "main.h"
+#include "strategy.h"
 #include <chrono>
 #include <iostream>
 #include <sstream>
@@ -32,6 +33,9 @@ struct Viewport {
     Overview overview;
     Overlays overlays;
     GameSlots slots;
+    NativeStrategy strategy;
+    bool placement = false, drawPlacement = false;
+    int nextPick = 0;
     bool slotPanel = false, writing = false, switchedLayer = false;
     bool fastCheck = std::getenv("SC_FAST_PROBE") != nullptr;
     int confirm = -1, menuRow = -1;
@@ -47,13 +51,17 @@ struct Viewport {
     void center(SpellMap& map) const {
         auto* unit = map.GetSelectedUnit();
         if (!unit || unit->is_enemy || unit->isDead() || !unit->coor.IsSelected()) return;
+        centerOn(map,unit->coor);
+    }
+
+    void centerOn(SpellMap& map, MapXY tile) const {
         auto& camera = map.scroller;
         const int w = MapExtent(LogicalExtent(CanvasWidth), zoom.Percent());
         const int h = MapExtent(LogicalExtent(CanvasHeight), zoom.Percent());
         camera.SetSurface(w, h);
         camera.SetPos(0, 0);
         if (map.RenderPrepare()) throw std::runtime_error("cannot position camera");
-        const auto [x, y] = map.GetSurfPos(unit->coor);
+        const auto [x, y] = map.GetSurfPos(tile);
         camera.SetPos(x + 40 - w / 2, y + 24 - MapExtent(LogicalExtent(CanvasHeight) - 80, zoom.Percent()) / 2);
     }
 
@@ -68,7 +76,7 @@ struct Viewport {
 
     // Suspend the actual handler. Never re-enter Tick or render a partially
     // updated map from a notification; use the last presented surface.
-    bool message(SpellMap& map, const std::wstring& text, bool question = false) const {
+    bool message(SpellMap& map, const std::wstring& text, bool question = false, bool explicitAnswer = false) const {
         auto* font = map.spelldata->font;
         std::vector<std::wstring> lines;
         std::wstring current;
@@ -113,7 +121,7 @@ struct Viewport {
             int x, y;
             bool clicked = (parser >> verb >> x >> y) && verb == "click" && !(parser >> extra) &&
                 x >= left && x < left+675 && y >= top && y < top+height*3/2;
-            if (input == "dismiss") return false;
+            if (input == "dismiss" && !explicitAnswer) return false;
             if (question && !more) {
                 if (!clicked || y < top+(height-41)*3/2 || y >= top+(height-17)*3/2) continue;
                 if (x >= left+352 && x < left+637) return true;
@@ -132,7 +140,7 @@ struct Viewport {
             ExportCursors(map.spelldata->gres);
             map.SetRender(true, true, true, true, true, true, false, false, false, false);
         }
-        if (pixels.empty() || focusNext) center(map);
+        if (!placement && (pixels.empty() || focusNext)) center(map);
         focusNext = false;
         if (preview.empty()) map.scroller.Move(-1, -1);
         std::this_thread::sleep_until(next);
@@ -195,6 +203,7 @@ struct Viewport {
                   << ",\"overlay\":" << jsonString(slotPanel ? "slots" : menu ? "menu" : overlays.panel)
                   << ",\"unit\":" << jsonString(overlays.panel == "inspect" ? overlays.inspected() : hit.unit)
                   << ",\"action\":" << jsonString(hit.action)
+                  << ",\"screen\":" << (strategy.active() ? strategy.page() : -1)
                   << ",\"gamma\":" << int(settings.gamma * 10 + 0.5) << ",\"shadows\":" << int(settings.original_shadows)
                   << ",\"smooth\":" << int(settings.smooth_scaling) << "}}\n";
     }
@@ -366,8 +375,70 @@ struct Viewport {
         if (!slots.replaying) sendFrame(pixels);
     }
 
+    void deploy(SpellMap& map, bool first) {
+        strategy.detach();
+        placement = true;
+        if (slots.replaying) return;
+        if (first) {
+            preview.clear();
+            pixels.clear();
+            nextPick = 0;
+            if (map.start.empty()) throw std::runtime_error("empty deployment zone");
+            centerOn(map,map.start.front());
+        }
+        if (first || drawPlacement) render(map);
+        drawPlacement = false;
+    }
+
+    std::string place(SpellMap& map, const std::string& line, const CanOrder& allowed) {
+        if (slots.replaying) return line;
+        drawPlacement = true;
+        if (line == "end_turn") return allowed("finish") ? "finish" : allowed("auto") ? "auto" : "observe";
+        if (line == "next") {
+            for (int i=0; i<128; ++i) {
+                nextPick = nextPick % 128 + 1;
+                auto pick = "pick " + std::to_string(nextPick);
+                if (allowed(pick)) return pick;
+            }
+            return "observe";
+        }
+        std::istringstream input(line);
+        std::string verb;
+        int x,y;
+        if (!(input >> verb >> x >> y)) return line;
+        if (verb == "pan") {
+            map.scroller.PanBy(MapPixel(std::clamp(x,-2048,2048),zoom.Percent()),
+                               MapPixel(std::clamp(y,-2048,2048),zoom.Percent()));
+            return "observe";
+        }
+        if (verb != "hover" && verb != "click") return line;
+        std::string action;
+        if (x>=0 && x<CanvasWidth && y>=0 && y<CanvasHeight) {
+            const int lx=ToLogical(x), ly=ToLogical(y);
+            if (ly >= map.GetHUDtop(lx)) {
+                const auto button = pick(map,x,y,allowed).action;
+                if (button == "unused" || button == "next") action = "next";
+                if (button == "special") action = "end_turn";
+            } else {
+                map.scroller.Move(MapPixel(lx,zoom.Percent()),MapPixel(ly,zoom.Percent()));
+                const auto tile = map.GetSelection();
+                const auto pos = std::to_string(tile.x) + ' ' + std::to_string(tile.y);
+                for (auto prefix : {"place ","swap "}) if (allowed(prefix+pos)) action = prefix+pos;
+            }
+        }
+        if (verb == "hover") {
+            drawPlacement = false;
+            ui("hover",{action,action.empty() ? "pointer" : "move",{}});
+            return "observe";
+        }
+        if (action == "next" || action == "end_turn") return place(map,action,allowed);
+        return action.empty() ? "observe" : action;
+    }
+
     void mission(SpellMap& map, bool opening) {
         if (opening) {
+            strategy.detach();
+            placement = false;
             map.m_start_text_pending = false;
             if (slots.replaying) return;
             preview.clear();
@@ -488,6 +559,15 @@ struct Viewport {
             }
             slotPanel=false;
             sendFrame(pixels);
+        } else if (verb=="write_slot" && strategy.active() && (input>>n) && n>=1 && n<=4) {
+            writing=true;
+            if (slots.available(n)) {
+                slotPanel=true;
+                confirm=n;
+                slotScreen(map);
+                ui("slots");
+                return true;
+            }
         } else if (line=="save_menu" || line=="load_menu") {
             slotPanel=true;
             writing=line=="save_menu";
@@ -501,6 +581,7 @@ struct Viewport {
             writing=verb=="store";
         }
         auto result = writing ? (slots.save(n) ? "saved" : "save_failed") : (slots.available(n) ? "restore" : "load_failed");
+        if (strategy.active() && !menu && writing) strategic(strategy.draw());
         ui(result,{std::to_string(n),"pointer",{}});
         return true;
     }
@@ -560,6 +641,13 @@ int RunDesktop(const std::vector<std::wstring>& args) {
                     line = "observe";
                     return true;
                 }
+                if (stable && view.strategy.active() && !view.menu && !view.slotPanel) {
+                    const bool hover = line.starts_with("hover ");
+                    line = view.strategy.input(line);
+                    if (line == "redraw") { view.strategic(view.strategy.draw()); line = "observe"; }
+                    if (hover) view.ui("hover",{"",view.strategy.hot() ? "button" : "pointer",{}});
+                    slots.pending = line;
+                }
                 if (!view.slotPanel && (view.startup || view.menu || (stable && line == "menu"))) {
                     view.mainMenu(map,line);
                     if (slots.state.empty()) { line = "observe"; return true; }
@@ -590,7 +678,26 @@ int RunDesktop(const std::vector<std::wstring>& args) {
         };
         driver.mission = [&](SpellMap& battle, bool opening) { view.mission(battle,opening); };
         driver.checkpoint = [&](bool ready) { slots.strategy(ready); };
-        driver.strategy = [&](const wxImage& image) { view.strategic(image); view.focusNext = true; };
+        driver.dialog = [&](const std::wstring& text, bool question) {
+            if (slots.replaying) throw std::runtime_error("prompt while restoring settled checkpoint");
+            // A negative counterattack answer immediately surrenders the sector.
+            return view.message(map,text,question,question);
+        };
+        driver.strategy = [&](StrategicLevelFrame& frame) {
+            view.strategy.attach(frame,slots);
+            view.strategic(view.strategy.draw());
+            view.focusNext = true;
+            const auto notifications = view.strategy.notifications();
+            if (!slots.replaying) {
+                for (const auto& text : notifications) view.message(map,text);
+                if (!notifications.empty()) view.sendFrame(view.pixels);
+                view.ui("strategy");
+            }
+        };
+        driver.deployment = [&](SpellMap& battle, bool first) { view.deploy(battle,first); };
+        driver.place = [&](const std::string& line, const CanOrder& allowed) {
+            return slots.pending = view.place(map,line,allowed);
+        };
         desktopChannel = &driver;
         struct Reset { ~Reset(){ desktopChannel=nullptr; } } reset;
         PlayCampaign(map,advance,campaign,false);

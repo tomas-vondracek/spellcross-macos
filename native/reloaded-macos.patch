@@ -1,10 +1,12 @@
 diff --git a/docs/legal/CHANGES.md b/docs/legal/CHANGES.md
-index 8df9e48c906868ab4a02cf1e735c29a0e90c603e..7a4719a7bac3f32a209464d315860291775a3721 100644
+index 8df9e48c906868ab4a02cf1e735c29a0e90c603e..223e4cf8996fe1f6c9f514df77bdea2f950f888a 100644
 --- a/docs/legal/CHANGES.md
 +++ b/docs/legal/CHANGES.md
-@@ -1,5 +1,37 @@
+@@ -1,5 +1,39 @@
  # Changes to Covered Code
  
++- 2026-12-23: Independent macOS strategy UI derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Share strategic pointer handlers and briefings with the windowless surface. Keep display-dependent actions with the host, require confirmations for interactive disband and rearm, and reject hierarchy assignments to departed companies.
++
 +- 2026-12-23: Independent macOS campaign startup derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Allow the native desktop to start the tactical driver from the retail mission definition via an optional callback. Replay fixtures retain the existing file loader and idle-state checks.
 +
 +- 2026-12-23: Independent macOS tactical UI derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Share the original unit dossier's INFO.FS decoder, layout, statistics and research restrictions with a windowless wxImage surface. Restrict inspected enemy data to visible strength and type, share special-action eligibility checks and drain synchronous mission notifications.
@@ -450,7 +452,7 @@ index 4d257e20ee31774f9dc80d88b9cf641db55f5d19..76cbee35e44f7f2c02c8dbeadeb5ad6f
  #error "CxxMidi: OSX Midi output not yet implemented"
  #elif __unix  // Linux, *BSD, Mac OS X
 diff --git a/spellcross-remaster-main/source/forms/form_level.cpp b/spellcross-remaster-main/source/forms/form_level.cpp
-index 5eb8fddbb9fdfeeff9bd91557badc395c7446cd5..ac91e6887040a1c3c740d820830a36be0da0f6e8 100644
+index 5eb8fddbb9fdfeeff9bd91557badc395c7446cd5..922e84ec927d259b2637617742a5923673400e54 100644
 --- a/spellcross-remaster-main/source/forms/form_level.cpp
 +++ b/spellcross-remaster-main/source/forms/form_level.cpp
 @@ -178,6 +178,9 @@ std::filesystem::path spellcross_level_detail::BundledDataDir()
@@ -539,6 +541,28 @@ index 5eb8fddbb9fdfeeff9bd91557badc395c7446cd5..ac91e6887040a1c3c740d820830a36be
      if (m_lblMoneyValue)
          m_lblMoneyValue->SetLabel(wxString::Format("%d", m_money));
      if (m_lblResearchValue)
+@@ -2807,7 +2838,10 @@ void StrategicLevelFrame::OnTerritory(wxCommandEvent& ev)
+         }
+     }
+ 
+-    // Show in the scrollbox under the map (no popup)
++    // Original rendering also reads the briefing without legacy widgets.
++    m_originalBriefingText = info;
++    m_originalBriefingScroll = 0;
++    m_originalStrategicDirty = true;
+     if (!m_mapPanel)
+     {
+         RefreshUI();
+@@ -2819,9 +2853,6 @@ void StrategicLevelFrame::OnTerritory(wxCommandEvent& ev)
+         box->SetValue(info);
+         box->ShowPosition(0);
+     }
+-    m_originalBriefingText = info;
+-    m_originalBriefingScroll = 0; // new territory begins at the first line
+-    m_originalStrategicDirty = true;
+     RefreshUI();
+ }
+ 
 @@ -2989,6 +3020,8 @@ void StrategicLevelFrame::PlayVideo(const std::string& video_file)
  
      // Delegate to MainFrame for video playback
@@ -549,7 +573,7 @@ index 5eb8fddbb9fdfeeff9bd91557badc395c7446cd5..ac91e6887040a1c3c740d820830a36be
  }
  
 diff --git a/spellcross-remaster-main/source/forms/form_level.h b/spellcross-remaster-main/source/forms/form_level.h
-index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..2bd4eb4d7bdb3edeec5ebf5cef8f7f875684ebfc 100644
+index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..869efa7e74fd3c3a120c3ce3894d690c09b627e1 100644
 --- a/spellcross-remaster-main/source/forms/form_level.h
 +++ b/spellcross-remaster-main/source/forms/form_level.h
 @@ -16,6 +16,7 @@
@@ -560,7 +584,7 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..2bd4eb4d7bdb3edeec5ebf5cef8f7f87
  #include <unordered_map>
  #include <unordered_set>
  #include <set>
-@@ -45,6 +46,13 @@ class StrategicLevelFrame : public wxFrame
+@@ -45,6 +46,15 @@ class StrategicLevelFrame : public wxFrame
  {
  public:
      StrategicLevelFrame(MainFrame* parent, const LevelData& level, bool skipAutosave = false);
@@ -569,12 +593,14 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..2bd4eb4d7bdb3edeec5ebf5cef8f7f87
 +    // No Create(), parent window, timers, autosave lookup or display connection.
 +    StrategicLevelFrame(SpellData& data, const LevelData& level);
 +    friend class CampaignSession;
++    friend class NativeStrategy;
++    std::function<wxString(int)> nativeSlotLabel;
 +    friend class CampaignHierarchy;
 +#endif
  
      void BuildUI();
      void RefreshUI();
-@@ -107,6 +115,7 @@ public:
+@@ -107,6 +117,7 @@ public:
      void RefreshUnitsActionButton();
      void OnUnitsAction(wxCommandEvent& ev);
      void OnUnitsDisband(wxCommandEvent& ev);
@@ -582,7 +608,7 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..2bd4eb4d7bdb3edeec5ebf5cef8f7f87
      void OnUnitsTabChange(int tab);
      void ApplyUnitsCooldownTick();  // Called at end of turn
      void CompletePendingUnitOperation(size_t unitIndex);
-@@ -154,7 +163,7 @@ public:
+@@ -154,7 +165,7 @@ public:
      void OnStrategicUiCurrent(wxCommandEvent& ev);
      void OnStrategicUiOriginal(wxCommandEvent& ev);
      void SetOriginalStrategicUi(bool enabled);
@@ -591,7 +617,7 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..2bd4eb4d7bdb3edeec5ebf5cef8f7f87
      void OnOriginalStrategicPaint(wxPaintEvent& ev);
      void OnOriginalStrategicLeftDown(wxMouseEvent& ev);
      void OnOriginalStrategicRightDown(wxMouseEvent& ev);
-@@ -235,6 +244,7 @@ public:
+@@ -235,6 +246,7 @@ public:
      wxString GetGeneratedBattleBriefing(int territory_id) const;
      std::wstring ResolveMapDefPathForMissionToken(const std::string& mission_token) const;
      std::wstring ResolveMapDtaPathForMissionToken(const std::string& mission_token) const;
@@ -599,7 +625,7 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..2bd4eb4d7bdb3edeec5ebf5cef8f7f87
      const LevelMission* FindMissionByNameUpper(const std::string& name_upper) const;
  
      // ============================================================
-@@ -265,6 +275,9 @@ public:
+@@ -265,6 +277,9 @@ public:
          // authoritative identity for hierarchy/commander loss tracking.
          std::vector<size_t> sent_unit_indices;
          std::vector<uint32_t> sent_unit_uids;
@@ -609,7 +635,7 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..2bd4eb4d7bdb3edeec5ebf5cef8f7f87
      };
      
      // Counter-attack state for owned territories
-@@ -368,6 +381,12 @@ public:
+@@ -368,6 +383,12 @@ public:
      
      // Advance to next level (load next DEF)
      void AdvanceToNextLevel();
@@ -622,7 +648,7 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..2bd4eb4d7bdb3edeec5ebf5cef8f7f87
      
      // Get remaining turns until timeout for territory (-1 if no timeout)
      int GetTerritoryTimeoutRemaining(int territory_id) const;
-@@ -453,6 +472,7 @@ private:
+@@ -453,6 +474,7 @@ private:
      };
  
      std::vector<OriginalBuyRow> BuildOriginalBuyRows();
@@ -630,7 +656,7 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..2bd4eb4d7bdb3edeec5ebf5cef8f7f87
      void GetOriginalBuyLimits(int& maxUnits, int& maxCommanders);
  
      // stats page helpers (integrated from former form_strategic.*)
-@@ -486,6 +506,7 @@ public:
+@@ -486,6 +508,7 @@ public:
      void ChooseUnitForHierarchySlot(const std::string& unitSlotId);
      void ChooseCommanderForHierarchySlot(const std::string& commanderSlotId);
      void ChooseAssignedUnitForCommanderAssignmentSlot(const std::string& assignmentSlotId);
@@ -638,7 +664,7 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..2bd4eb4d7bdb3edeec5ebf5cef8f7f87
      bool AssignCommanderToHierarchySlot(const std::string& commanderSlotId,
          uint32_t commanderUid,
          int rank,
-@@ -520,6 +541,10 @@ public:
+@@ -520,6 +543,10 @@ public:
      wxString FindHodnostiDefPath() const;
      wxString FindStrategicStatsPath() const;
  
@@ -649,7 +675,7 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..2bd4eb4d7bdb3edeec5ebf5cef8f7f87
      MainFrame* m_main = nullptr;
      SpellData* m_spellData = nullptr;
      LevelData m_level;
-@@ -836,7 +861,8 @@ public:
+@@ -836,7 +863,8 @@ public:
      std::vector<uint32_t> GetUnitsUnderCommander(uint32_t commander_uid) const;
      HierarchyBattleMeta GetHierarchyBattleMeta(uint32_t unit_uid,
          const std::unordered_set<uint32_t>& participating_units) const;
@@ -659,7 +685,7 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..2bd4eb4d7bdb3edeec5ebf5cef8f7f87
      std::vector<uint32_t> GetActiveFormationCommanderUids() const;
      void ToggleCommanderFormationForMission(uint32_t commander_uid);
      void RemoveCommandersHostedByDeadUnits(const std::unordered_set<uint32_t>& dead_uids);
-@@ -935,7 +961,9 @@ public:
+@@ -935,7 +963,9 @@ public:
  
      // Native strategic-map interaction/animation state. These values are only
      // used by the reconstructed 640x480 branch and never affect legacy wx UI.
@@ -1205,7 +1231,7 @@ index 8bbcfd33f8cdf2f76dd4953981949bc3111d2a7b..a4ff54ce931f864385c4cbdbc171709b
  }
  
 diff --git a/spellcross-remaster-main/source/forms/strategic/level_hierarchy.cpp b/spellcross-remaster-main/source/forms/strategic/level_hierarchy.cpp
-index 58b2c5714991406fd4a2d07ab5caa43009933c5c..d437f75f357c595ce1e1c8107180349b275f7b10 100644
+index 58b2c5714991406fd4a2d07ab5caa43009933c5c..16dc2a5e40084bc5881ce239d6f715f90ccf5779 100644
 --- a/spellcross-remaster-main/source/forms/strategic/level_hierarchy.cpp
 +++ b/spellcross-remaster-main/source/forms/strategic/level_hierarchy.cpp
 @@ -855,8 +855,11 @@ void StrategicLevelFrame::ClearHierarchySlot(const std::string& slotId)
@@ -1268,7 +1294,17 @@ index 58b2c5714991406fd4a2d07ab5caa43009933c5c..d437f75f357c595ce1e1c8107180349b
      if (rank < requiredRank)
      {
          spellcross_dialog_ui::ShowThemedMessage(
-@@ -1017,9 +1022,9 @@ bool StrategicLevelFrame::AssignUnitToHierarchySlot(const std::string& unitSlotI
+@@ -996,7 +1001,8 @@ bool StrategicLevelFrame::AssignUnitToHierarchySlot(const std::string& unitSlotI
+         return false;
+ 
+     const int rosterIndex = FindUnitIndexByUid(unitUid);
+-    if (rosterIndex >= 0 && IsTemporaryUnitIndex(static_cast<size_t>(rosterIndex)))
++    if (rosterIndex < 0) return false;
++    if (IsTemporaryUnitIndex(static_cast<size_t>(rosterIndex)))
+     {
+         spellcross_dialog_ui::ShowThemedMessage("Support units cannot be assigned to higher combat formations.",
+             "Hierarchy", wxOK | wxICON_INFORMATION, this);
+@@ -1017,9 +1023,9 @@ bool StrategicLevelFrame::AssignUnitToHierarchySlot(const std::string& unitSlotI
          if (itc == m_hierarchySlotIndex.end())
              return false;
          HierarchySlot& cslot = m_hierarchySlots[itc->second];
@@ -1280,7 +1316,7 @@ index 58b2c5714991406fd4a2d07ab5caa43009933c5c..d437f75f357c595ce1e1c8107180349b
          {
              spellcross_dialog_ui::ShowThemedMessage(
                  "Assign a commander first, then choose which of their units they are part of.",
-@@ -1104,8 +1109,11 @@ bool StrategicLevelFrame::AssignUnitToHierarchySlot(const std::string& unitSlotI
+@@ -1104,8 +1110,11 @@ bool StrategicLevelFrame::AssignUnitToHierarchySlot(const std::string& unitSlotI
  
          slot.unit_uid = unitUid;
          slot.unit_display = unitDisplay;
@@ -1294,7 +1330,7 @@ index 58b2c5714991406fd4a2d07ab5caa43009933c5c..d437f75f357c595ce1e1c8107180349b
  
          cslot.assigned_unit_uid = unitUid;
          cslot.assigned_unit_display = unitDisplay;
-@@ -1141,8 +1149,11 @@ bool StrategicLevelFrame::AssignUnitToHierarchySlot(const std::string& unitSlotI
+@@ -1141,8 +1150,11 @@ bool StrategicLevelFrame::AssignUnitToHierarchySlot(const std::string& unitSlotI
          ClearHierarchySlot(unitSlotId);
      slot.unit_uid = unitUid;
      slot.unit_display = unitDisplay;
@@ -1308,7 +1344,7 @@ index 58b2c5714991406fd4a2d07ab5caa43009933c5c..d437f75f357c595ce1e1c8107180349b
  
      if (oldUid != 0 && oldUid != unitUid)
      {
-@@ -1688,7 +1699,7 @@ void StrategicLevelFrame::TryAssignCommanderToUnitSlot(const std::string& unitSl
+@@ -1688,7 +1700,7 @@ void StrategicLevelFrame::TryAssignCommanderToUnitSlot(const std::string& unitSl
          return;
  
      HierarchySlot& cs = m_hierarchySlots[itc->second];
@@ -1317,7 +1353,7 @@ index 58b2c5714991406fd4a2d07ab5caa43009933c5c..d437f75f357c595ce1e1c8107180349b
          return;
  
      if (cs.commander_uid == 0)
-@@ -1707,7 +1718,7 @@ void StrategicLevelFrame::UpdateCommanderHierarchyLabel(const std::string& comma
+@@ -1707,7 +1719,7 @@ void StrategicLevelFrame::UpdateCommanderHierarchyLabel(const std::string& comma
          return;
  
      HierarchySlot& cs = m_hierarchySlots[it->second];
@@ -1326,7 +1362,7 @@ index 58b2c5714991406fd4a2d07ab5caa43009933c5c..d437f75f357c595ce1e1c8107180349b
          return;
  
      const std::string hostSlotId = cs.id.rfind("battalion_", 0) == 0
-@@ -1723,6 +1734,7 @@ void StrategicLevelFrame::UpdateCommanderHierarchyLabel(const std::string& comma
+@@ -1723,6 +1735,7 @@ void StrategicLevelFrame::UpdateCommanderHierarchyLabel(const std::string& comma
              host.label->SetLabel(host.unit_uid != 0 ? host.unit_display : host.placeholder);
      }
  
@@ -1334,7 +1370,7 @@ index 58b2c5714991406fd4a2d07ab5caa43009933c5c..d437f75f357c595ce1e1c8107180349b
      if (cs.commander_name.empty())
      {
          // Best effort fallback: try to parse label (may already include rank)
-@@ -2038,7 +2050,8 @@ StrategicLevelFrame::HierarchyBattleMeta StrategicLevelFrame::GetHierarchyBattle
+@@ -2038,7 +2051,8 @@ StrategicLevelFrame::HierarchyBattleMeta StrategicLevelFrame::GetHierarchyBattle
      return meta;
  }
  
@@ -1344,7 +1380,7 @@ index 58b2c5714991406fd4a2d07ab5caa43009933c5c..d437f75f357c595ce1e1c8107180349b
  {
      if (commander_uid == 0)
          return false;
-@@ -2057,7 +2070,7 @@ bool StrategicLevelFrame::IsCommanderFormationActive(uint32_t commander_uid) con
+@@ -2057,7 +2071,7 @@ bool StrategicLevelFrame::IsCommanderFormationActive(uint32_t commander_uid) con
  
      std::unordered_set<uint32_t> participating;
      for (uint32_t uid : GetUnitsUnderCommander(commander_uid))
@@ -1353,7 +1389,7 @@ index 58b2c5714991406fd4a2d07ab5caa43009933c5c..d437f75f357c595ce1e1c8107180349b
              participating.insert(uid);
      if (participating.empty())
          return false;
-@@ -2124,8 +2137,10 @@ void StrategicLevelFrame::ToggleCommanderFormationForMission(uint32_t commander_
+@@ -2124,8 +2138,10 @@ void StrategicLevelFrame::ToggleCommanderFormationForMission(uint32_t commander_
                  m_selectedUnitsForMission.insert(uid);
      }
  
@@ -1365,10 +1401,31 @@ index 58b2c5714991406fd4a2d07ab5caa43009933c5c..d437f75f357c595ce1e1c8107180349b
      if (m_originalStrategicUi && m_originalStrategicPanel)
          m_originalStrategicPanel->Refresh(false);
 diff --git a/spellcross-remaster-main/source/forms/strategic/level_original_input.cpp b/spellcross-remaster-main/source/forms/strategic/level_original_input.cpp
-index 2565767029e4e3ae4bfde3df09b54ce54a03a2cc..c283d3ea43e78d666acf5b693ccaf014a8e50b23 100644
+index 2565767029e4e3ae4bfde3df09b54ce54a03a2cc..f05743d416592ff4c5047389a2f71e4b8523ab63 100644
 --- a/spellcross-remaster-main/source/forms/strategic/level_original_input.cpp
 +++ b/spellcross-remaster-main/source/forms/strategic/level_original_input.cpp
-@@ -787,70 +787,11 @@ void StrategicLevelFrame::OnOriginalStrategicLeftDown(wxMouseEvent& ev)
+@@ -115,9 +115,11 @@ using spellcross_level_detail::LoadMenuIcon;
+ using spellcross_level_detail::strategic_english;
+ using namespace spellcross_original_ui_detail;
+ 
++// A windowless surface supplies the same draw rectangle. Refresh and mouse
++// capture are optional; hit tests and game handlers are shared.
+ void StrategicLevelFrame::OnOriginalStrategicLeftDown(wxMouseEvent& ev)
+ {
+-    if (!m_originalStrategicPanel || m_originalStrategicDrawRect.width <= 0 ||
++    if (m_originalStrategicDrawRect.width <= 0 ||
+         m_originalStrategicDrawRect.height <= 0)
+     {
+         ev.Skip();
+@@ -154,6 +156,7 @@ void StrategicLevelFrame::OnOriginalStrategicLeftDown(wxMouseEvent& ev)
+         {
+             if (thumb.Contains(lx, ly))
+             {
++                if (!m_originalStrategicPanel) return;
+                 m_originalScrollbarDragging = true;
+                 m_originalScrollbarDragOffset = ly - thumb.y;
+                 m_originalStrategicPanel->CaptureMouse();
+@@ -787,70 +790,11 @@ void StrategicLevelFrame::OnOriginalStrategicLeftDown(wxMouseEvent& ev)
          // Native Koupit button.
          if (wxRect(496, 442, 69, 26).Contains(lx, ly))
          {
@@ -1443,8 +1500,203 @@ index 2565767029e4e3ae4bfde3df09b54ce54a03a2cc..c283d3ea43e78d666acf5b693ccaf014
              refreshRestored();
              return;
          }
+@@ -1099,6 +1043,7 @@ void StrategicLevelFrame::OnOriginalStrategicLeftDown(wxMouseEvent& ev)
+ 
+         if (m_originalStrategicScreen == OriginalStrategicScreen::Options)
+         {
++#ifndef SPELLCROSS_SILENT_REPLAY
+             // Nine native save/load rows inside the STROPT.QH columns.
+             // Row 0 is y=22..49 inclusive and rows repeat every 31 px.
+             for (int i = 0; i < kOptSaveSlotCount; ++i)
+@@ -1121,6 +1066,7 @@ void StrategicLevelFrame::OnOriginalStrategicLeftDown(wxMouseEvent& ev)
+                 }
+             }
+ 
++#endif
+             auto sliderPercentFromX = [](int x)
+             {
+                 // 140 px groove x=47..186; 10 px thumb travels x=47..177.
+@@ -1203,7 +1149,9 @@ void StrategicLevelFrame::OnOriginalStrategicLeftDown(wxMouseEvent& ev)
+                 if (changed)
+                 {
+                     m_main->SetGameDifficulty(chosen);
++#ifndef SPELLCROSS_SILENT_REPLAY
+                     SyncDifficultyMenu();
++#endif
+                     SaveStrategicState();
+                     refreshRestored();
+                 }
+@@ -1222,6 +1170,7 @@ void StrategicLevelFrame::OnOriginalStrategicLeftDown(wxMouseEvent& ev)
+                 return;
+             }
+ 
++#ifndef SPELLCROSS_SILENT_REPLAY
+             // STROPT.QH #3: Exit saves the active campaign for Continue.
+             if (wxRect(kOptExit.x, kOptExit.y, kOptExit.w, kOptExit.h).Contains(lx, ly))
+             {
+@@ -1232,6 +1181,7 @@ void StrategicLevelFrame::OnOriginalStrategicLeftDown(wxMouseEvent& ev)
+             return;
+             }
+             return;
++#endif
+         }
+ 
+         // Statistics is informational; toolbar and end-turn are its only controls.
+@@ -1467,7 +1417,7 @@ void StrategicLevelFrame::OnOriginalStrategicRightDown(wxMouseEvent& ev)
+     // for 10x allocation steps; other strategic screens retain their handlers.
+     if ((m_originalStrategicScreen != OriginalStrategicScreen::Resources &&
+          m_originalStrategicScreen != OriginalStrategicScreen::Hierarchy) ||
+-        !m_originalStrategicPanel || m_originalStrategicDrawRect.width <= 0 ||
++        m_originalStrategicDrawRect.width <= 0 ||
+         m_originalStrategicDrawRect.height <= 0)
+     {
+         ev.Skip();
+@@ -1498,12 +1448,12 @@ void StrategicLevelFrame::OnOriginalStrategicRightDown(wxMouseEvent& ev)
+             ClearOriginalHierarchyPoolSelection();
+             SaveStrategicState();
+             m_originalStrategicDirty = true;
+-            m_originalStrategicPanel->Refresh();
++            if (m_originalStrategicPanel) m_originalStrategicPanel->Refresh();
+             return;
+         }
+         ClearOriginalHierarchyPoolSelection();
+         m_originalStrategicDirty = true;
+-        m_originalStrategicPanel->Refresh();
++        if (m_originalStrategicPanel) m_originalStrategicPanel->Refresh();
+         return;
+     }
+ 
+@@ -1520,12 +1470,12 @@ void StrategicLevelFrame::OnOriginalStrategicRightDown(wxMouseEvent& ev)
+     SaveStrategicState();
+     RefreshResourcesPage();
+     m_originalStrategicDirty = true;
+-    m_originalStrategicPanel->Refresh();
++    if (m_originalStrategicPanel) m_originalStrategicPanel->Refresh();
+ }
+ 
+ void StrategicLevelFrame::OnOriginalStrategicMouseWheel(wxMouseEvent& ev)
+ {
+-    if (!m_originalStrategicPanel || m_originalStrategicDrawRect.width <= 0 ||
++    if (m_originalStrategicDrawRect.width <= 0 ||
+         m_originalStrategicDrawRect.height <= 0)
+     {
+         ev.Skip();
+@@ -1570,7 +1520,7 @@ void StrategicLevelFrame::OnOriginalStrategicMouseWheel(wxMouseEvent& ev)
+         m_originalHierarchyUnitScroll = std::clamp(
+             m_originalHierarchyUnitScroll - steps * 3, 0, maxScroll);
+         m_originalStrategicDirty = true;
+-        m_originalStrategicPanel->Refresh();
++        if (m_originalStrategicPanel) m_originalStrategicPanel->Refresh();
+         return;
+     }
+ 
+@@ -1604,7 +1554,7 @@ void StrategicLevelFrame::OnOriginalStrategicMouseWheel(wxMouseEvent& ev)
+             {
+                 m_originalUnitsOptionScroll = std::clamp(m_originalUnitsOptionScroll - steps * 3, 0, maxScroll);
+                 m_originalStrategicDirty = true;
+-                m_originalStrategicPanel->Refresh();
++                if (m_originalStrategicPanel) m_originalStrategicPanel->Refresh();
+             }
+             return;
+         }
+@@ -1633,7 +1583,7 @@ void StrategicLevelFrame::OnOriginalStrategicMouseWheel(wxMouseEvent& ev)
+         m_originalBuyListScroll = std::clamp(
+             m_originalBuyListScroll - steps * 3, 0, maxScroll);
+         m_originalStrategicDirty = true;
+-        m_originalStrategicPanel->Refresh();
++        if (m_originalStrategicPanel) m_originalStrategicPanel->Refresh();
+         return;
+     }
+ 
+@@ -1661,7 +1611,7 @@ void StrategicLevelFrame::OnOriginalStrategicMouseWheel(wxMouseEvent& ev)
+                 m_originalResearchListScroll = std::clamp(
+                     m_originalResearchListScroll - steps * 3, 0, maxScroll);
+                 m_originalStrategicDirty = true;
+-                m_originalStrategicPanel->Refresh();
++                if (m_originalStrategicPanel) m_originalStrategicPanel->Refresh();
+             }
+             return;
+         }
+@@ -1682,7 +1632,7 @@ void StrategicLevelFrame::OnOriginalStrategicMouseWheel(wxMouseEvent& ev)
+                 m_originalResearchActiveTextScroll = std::clamp(
+                     m_originalResearchActiveTextScroll - steps * 3, 0, maxScroll);
+                 m_originalStrategicDirty = true;
+-                m_originalStrategicPanel->Refresh();
++                if (m_originalStrategicPanel) m_originalStrategicPanel->Refresh();
+             }
+             return;
+         }
+@@ -1703,7 +1653,7 @@ void StrategicLevelFrame::OnOriginalStrategicMouseWheel(wxMouseEvent& ev)
+                 m_originalResearchBrowseTextScroll = std::clamp(
+                     m_originalResearchBrowseTextScroll - steps * 3, 0, maxScroll);
+                 m_originalStrategicDirty = true;
+-                m_originalStrategicPanel->Refresh();
++                if (m_originalStrategicPanel) m_originalStrategicPanel->Refresh();
+             }
+             return;
+         }
+@@ -1733,7 +1683,7 @@ void StrategicLevelFrame::OnOriginalStrategicMouseWheel(wxMouseEvent& ev)
+             {
+                 m_originalInfoListScroll = std::clamp(m_originalInfoListScroll - steps * 3, 0, maxScroll);
+                 m_originalStrategicDirty = true;
+-                m_originalStrategicPanel->Refresh();
++                if (m_originalStrategicPanel) m_originalStrategicPanel->Refresh();
+             }
+             return;
+         }
+@@ -1751,7 +1701,7 @@ void StrategicLevelFrame::OnOriginalStrategicMouseWheel(wxMouseEvent& ev)
+             {
+                 m_originalInfoTextScroll = std::clamp(m_originalInfoTextScroll - steps * 3, 0, maxScroll);
+                 m_originalStrategicDirty = true;
+-                m_originalStrategicPanel->Refresh();
++                if (m_originalStrategicPanel) m_originalStrategicPanel->Refresh();
+             }
+             return;
+         }
+@@ -1777,7 +1727,7 @@ void StrategicLevelFrame::OnOriginalStrategicMouseWheel(wxMouseEvent& ev)
+         const int maxScroll = std::max(0, static_cast<int>(lines.size()) - 9);
+         m_originalBriefingScroll = std::clamp(m_originalBriefingScroll - steps * 3, 0, maxScroll);
+         m_originalStrategicDirty = true;
+-        m_originalStrategicPanel->Refresh();
++        if (m_originalStrategicPanel) m_originalStrategicPanel->Refresh();
+         return;
+     }
+ 
+@@ -1798,12 +1748,12 @@ void StrategicLevelFrame::OnOriginalStrategicMouseWheel(wxMouseEvent& ev)
+ 
+     m_originalUnitScroll = std::clamp(m_originalUnitScroll - steps * 3, 0, maxScroll);
+     m_originalStrategicDirty = true;
+-    m_originalStrategicPanel->Refresh();
++    if (m_originalStrategicPanel) m_originalStrategicPanel->Refresh();
+ }
+ 
+ void StrategicLevelFrame::OnOriginalStrategicMouseMove(wxMouseEvent& ev)
+ {
+-    if (!m_originalStrategicPanel || m_originalStrategicDrawRect.width <= 0 ||
++    if (m_originalStrategicDrawRect.width <= 0 ||
+         m_originalStrategicDrawRect.height <= 0)
+     {
+         ev.Skip();
+@@ -1829,7 +1779,7 @@ void StrategicLevelFrame::OnOriginalStrategicMouseMove(wxMouseEvent& ev)
+         {
+             *m_originalScrollbarValue = newScroll;
+             m_originalStrategicDirty = true;
+-            m_originalStrategicPanel->Refresh(false);
++            if (m_originalStrategicPanel) m_originalStrategicPanel->Refresh(false);
+         }
+         return;
+     }
+@@ -1898,7 +1848,7 @@ void StrategicLevelFrame::OnOriginalStrategicMouseMove(wxMouseEvent& ev)
+         m_originalEndTurnHover = newEndTurn;
+         m_hoverTerritory = newTerritory;
+         m_originalStrategicDirty = true;
+-        m_originalStrategicPanel->Refresh(false);
++        if (m_originalStrategicPanel) m_originalStrategicPanel->Refresh(false);
+     }
+ 
+     ev.Skip();
 diff --git a/spellcross-remaster-main/source/forms/strategic/level_original_render.cpp b/spellcross-remaster-main/source/forms/strategic/level_original_render.cpp
-index 24376ae87e1cc7fcf43719ed246e89d9495507b4..b31671d8dfe88717b98af880a8b4bb65ef78c96b 100644
+index 24376ae87e1cc7fcf43719ed246e89d9495507b4..902c805aeffeefc84aaa7f81e45584ac0ece2ced 100644
 --- a/spellcross-remaster-main/source/forms/strategic/level_original_render.cpp
 +++ b/spellcross-remaster-main/source/forms/strategic/level_original_render.cpp
 @@ -115,8 +115,21 @@ using spellcross_level_detail::LoadMenuIcon;
@@ -1503,7 +1755,25 @@ index 24376ae87e1cc7fcf43719ed246e89d9495507b4..b31671d8dfe88717b98af880a8b4bb65
      wxImage image(rgb.width, rgb.height, true);
      if (image.IsOk() && image.GetData())
          std::memcpy(image.GetData(), rgb.rgb.data(), rgb.rgb.size());
-@@ -2336,6 +2357,58 @@ void StrategicLevelFrame::RefreshOriginalStrategicView()
+@@ -2181,6 +2202,17 @@ void StrategicLevelFrame::RefreshOriginalStrategicView()
+                 kOptSavedRow0.h
+             };
+ 
++#ifdef SPELLCROSS_SILENT_REPLAY
++            if (nativeSlotLabel) {
++                if (slot > 5) continue;
++                const auto label = nativeSlotLabel(slot);
++                OriginalDrawOptionsButton(image, font, loader, nativeUiPal, loadButton, spellcross_ui_locale::Tr("options.load", "Load"), !label.empty());
++                OriginalDrawOptionsButton(image, font, loader, nativeUiPal, saveButton, spellcross_ui_locale::Tr("options.save", "Save"), slot < 5);
++                OriginalDrawSpellText(image, font, label.empty() ? spellcross_ui_locale::Tr("options.empty", "-= EMPTY =-") : label,
++                    slotRow.x, OriginalCenteredTextY(font, slotRow.y, slotRow.h), label.empty() ? dim : green, slotRow.w, true);
++                continue;
++            }
++#endif
+             const auto path = GetStrategicSaveSlotPath(m_level, slot);
+             std::error_code ec;
+             const bool exists = std::filesystem::exists(path, ec);
+@@ -2336,6 +2368,58 @@ void StrategicLevelFrame::RefreshOriginalStrategicView()
              m_originalScrollbarMax, m_originalScrollbarVisible);
      }
  
@@ -1562,7 +1832,7 @@ index 24376ae87e1cc7fcf43719ed246e89d9495507b4..b31671d8dfe88717b98af880a8b4bb65
      m_originalStrategicBitmap = image.IsOk() ? wxBitmap(image) : wxBitmap();
      if (!m_originalStrategicBitmap.IsOk())
          m_originalStrategicError = "Original UI: wxImage/wxBitmap creation failed after successful render.";
-@@ -2417,6 +2490,7 @@ void StrategicLevelFrame::RefreshOriginalStrategicView()
+@@ -2417,6 +2501,7 @@ void StrategicLevelFrame::RefreshOriginalStrategicView()
      m_originalStrategicDirty = false;
      m_originalStrategicPanel->SetToolTip(m_originalStrategicError);
      m_originalStrategicPanel->Refresh();
@@ -1608,7 +1878,7 @@ index 477cce9e939ee5e41e3a54adc2e93a14134b1dee..c99b585c832724f409c43be002917154
  
      return ok;
 diff --git a/spellcross-remaster-main/source/forms/strategic/level_units.cpp b/spellcross-remaster-main/source/forms/strategic/level_units.cpp
-index faa90dc100087884264b86de290b3c42f59bdf02..4eb719bc97f88e7dd60b7646fb3bbf5e88a23b66 100644
+index faa90dc100087884264b86de290b3c42f59bdf02..fa4119de3cc82b360cb28df0da7d69cdccb1de23 100644
 --- a/spellcross-remaster-main/source/forms/strategic/level_units.cpp
 +++ b/spellcross-remaster-main/source/forms/strategic/level_units.cpp
 @@ -1032,8 +1032,12 @@ void StrategicLevelFrame::OnUnitsAction(wxCommandEvent&)
@@ -1624,24 +1894,26 @@ index faa90dc100087884264b86de290b3c42f59bdf02..4eb719bc97f88e7dd60b7646fb3bbf5e
          if (m_unitsSelectedUpgrade >= 0 &&
              ((m_unitsShopList && m_unitsShopList->GetSelectedItemCount() > 0) || restoredUnits))
          {
-@@ -1118,6 +1122,8 @@ void StrategicLevelFrame::OnUnitsAction(wxCommandEvent&)
+@@ -1118,6 +1122,10 @@ void StrategicLevelFrame::OnUnitsAction(wxCommandEvent&)
              return;
          }
  
-+#ifndef SPELLCROSS_SILENT_REPLAY
-+        // The player channel requires the explicit confirm_rearm order.
++#ifdef SPELLCROSS_SILENT_REPLAY
++        if (m_originalStrategicUi) // headless orders already require confirm_rearm
++#endif
++        {
          wxString fromName = GetUnitDisplayName(u.unit_id);
          wxString toName = GetUnitDisplayName(toUnitId);
  
-@@ -1128,6 +1134,7 @@ void StrategicLevelFrame::OnUnitsAction(wxCommandEvent&)
+@@ -1128,6 +1136,7 @@ void StrategicLevelFrame::OnUnitsAction(wxCommandEvent&)
  
          if (result != wxYES)
              return;
-+#endif
++        }
  
          // Original BIG_MAP.SAV stores the current type and pending re-arm type
          // separately. Apply the type swap only when the timer completes.
-@@ -1143,22 +1150,16 @@ void StrategicLevelFrame::OnUnitsAction(wxCommandEvent&)
+@@ -1143,22 +1152,16 @@ void StrategicLevelFrame::OnUnitsAction(wxCommandEvent&)
      break;
  
      case UNITS_TAB_INFO:
@@ -1667,23 +1939,25 @@ index faa90dc100087884264b86de290b3c42f59bdf02..4eb719bc97f88e7dd60b7646fb3bbf5e
  }
  
  
-@@ -1180,12 +1181,15 @@ void StrategicLevelFrame::OnUnitsDisband(wxCommandEvent&)
+@@ -1180,12 +1183,17 @@ void StrategicLevelFrame::OnUnitsDisband(wxCommandEvent&)
      int cost = GetUnitBuyCost(u.unit_id);
      int refund = cost > 0 ? cost / 2 : 0;
  
-+#ifndef SPELLCROSS_SILENT_REPLAY
-+    // The player channel requires the explicit confirm_disband order.
++#ifdef SPELLCROSS_SILENT_REPLAY
++    if (m_originalStrategicUi) // headless orders already require confirm_disband
++#endif
++    {
      int result = spellcross_dialog_ui::ShowThemedMessage(
          wxString::Format("Disband this unit for %d credits?", refund),
          "Disband", wxYES_NO | wxICON_QUESTION, this);
  
      if (result != wxYES)
          return;
-+#endif
++    }
  
      m_money += refund;
  
-@@ -1215,8 +1219,14 @@ void StrategicLevelFrame::OnUnitsDisband(wxCommandEvent&)
+@@ -1215,8 +1223,14 @@ void StrategicLevelFrame::OnUnitsDisband(wxCommandEvent&)
      m_unitsSelectedUpgrade = (m_unitsCurrentTab == UNITS_TAB_RECRUIT) ? 1 : -1;
      m_unitsSelectedRearmUnitId = -1;
  
@@ -1698,7 +1972,7 @@ index faa90dc100087884264b86de290b3c42f59bdf02..4eb719bc97f88e7dd60b7646fb3bbf5e
      RefreshUnitsRoster();
      RefreshUnitsShopList();
      RefreshUnitsInfo(m_unitsSelectedUnit);
-@@ -1224,6 +1234,7 @@ void StrategicLevelFrame::OnUnitsDisband(wxCommandEvent&)
+@@ -1224,6 +1238,7 @@ void StrategicLevelFrame::OnUnitsDisband(wxCommandEvent&)
  
      if (m_unitsLblMoneyValue)
          m_unitsLblMoneyValue->SetLabel(wxString::Format("%d", m_money));
@@ -2586,15 +2860,16 @@ index de60093c3d54d45eeff0b635bb493797159ddc94..90970255b8e3a318b6305a8111b16bd2
  		std::wstring aux_data_path;
  
 diff --git a/spellcross-remaster-main/source/game_dialogs.h b/spellcross-remaster-main/source/game_dialogs.h
-index 268174d58a4085f6686d14a0255eba47ec9224fc..3cd279209e8b68c28f0ee4f9f8ca38fe075c8674 100644
+index 268174d58a4085f6686d14a0255eba47ec9224fc..f2df5ded1bdabfa5d093e72d07b46345a092ede1 100644
 --- a/spellcross-remaster-main/source/game_dialogs.h
 +++ b/spellcross-remaster-main/source/game_dialogs.h
-@@ -62,12 +62,21 @@ namespace spellcross_dialog_ui
+@@ -62,12 +62,23 @@ namespace spellcross_dialog_ui
          return dialog.ShowModal();
      }
  
 +#ifdef SPELLCROSS_SILENT_REPLAY
 +    int ReplayDecision(const wxString& title, const wxString& message);
++    void ReplayInformation(const wxString& message);
 +#endif
 +
      // Styled replacement for the strategic game's standard wxMessageBox calls.
@@ -2606,6 +2881,7 @@ index 268174d58a4085f6686d14a0255eba47ec9224fc..3cd279209e8b68c28f0ee4f9f8ca38fe
 +#ifdef SPELLCROSS_SILENT_REPLAY
 +        if (style & wxCANCEL) throw std::runtime_error("unsupported cancel prompt");
 +        if ((style & wxYES_NO) == wxYES_NO) return ReplayDecision(title, message);
++        ReplayInformation(message);
 +        return wxOK;
 +#endif
          wxDialog dialog(parent, wxID_ANY, title, wxDefaultPosition,

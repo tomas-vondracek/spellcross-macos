@@ -11,7 +11,8 @@ Double-click **`local/Spellcross.app`** in Finder. This private Apple Silicon bu
 - **Space** cycles movement range, attack range and normal view. **N** selects the next company, **H** heals when available, **Return** ends the turn. The middle HUD button triggers the selected unit’s advertised special ability. The right HUD panel also has ground/air priority, company list and unit indicators. The exit arrow asks before closing the opening mission or retreating in a campaign battle. Retreat loses units outside the START squares.
 - Scroll or use the arrow keys to pan, **+ / −** to zoom, **C** to center. Use the green window button for fullscreen. **Esc** from the battlefield pauses at the main menu. **⌘R** discards the session with confirmation. **⌘Q** quits.
 - **K** saves and **L** loads. Settings also has Save and Load. Pick a numbered row; click again to confirm overwriting an existing save. **Esc** cancels. Slot 0 auto-saves after a tactical end turn. Four manual slots are available during settled player and strategic phases. Saves live in `~/Library/Application Support/Spellcross Mac/Saves/CZ/`, outside the app. Use only your own slots with this build and data. A tactical load replays validated actions from the start of the battle without animation, so longer battles take longer to load. Camera and display options reset.
-- The silent Czech preview now reaches the first strategic map. Graphical strategic controls, sound, cinematics (including Credits and Intro) and the English edition are still pending.
+- Chapter 2 opens the original strategic map. Use the right toolbar to manage formations, units, purchases, research, information, resources, statistics and settings. Click a territory for its briefing, select available companies and press **Útok**. In deployment click the blue START crosses; **N** changes the selected company. Press **Return** or the third top HUD button before placement to deploy automatically, or after placing everyone to start. Strategic questions require a click on an explicit answer; Escape never surrenders a sector.
+- The Czech preview is silent. Sound, cinematics (including Credits and Intro) and the English edition are still pending.
 
 To rebuild on this Mac, first configure the [native replay](#native-tactical-replay) in `local/replay-release`. You'll need the patched checkout in `local/spellcross-reloaded`, Xcode Command Line Tools, Python 3.11+ with Pillow for the rendering checks, the seven Czech game archives under `local/reloaded/game_data/cz` and the [opening fixture](#replay-the-czech-opening-turn) `local/reference/50894730597/czturn001.scsave`.
 
@@ -25,7 +26,8 @@ python3 -B native/mac/check_ui.py local/Spellcross.app
 python3 -B native/mac/check_saves.py local/Spellcross.app
 python3 -B native/mac/check_menu.py local/Spellcross.app
 python3 -B native/mac/check_campaign.py local/Spellcross.app --retail
-# Separate fixture test, requires the accepted private opening orders:
+# Separate fixture test including AppKit strategic clicks and deployment.
+# Requires the accepted private opening orders:
 python3 -B native/mac/check_campaign.py local/Spellcross.app local/mission-oq2tr2pi
 ```
 
