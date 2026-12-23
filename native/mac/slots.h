@@ -45,6 +45,9 @@ class GameSlots {
         for (unsigned char c : data) value = (value ^ c) * 1099511628211ULL;
         return value;
     }
+    static bool validLength(const std::string& command) {
+        return !command.empty() && command.size() < (command.starts_with("members ") ? 4096u : 128u);
+    }
     void unpack(const Path& file) {
         const auto bytes = read(file);
         std::istringstream input(bytes);
@@ -59,7 +62,7 @@ class GameSlots {
             count <= 100000 && baseSize <= limit && publicSize && publicSize <= limit);
         moves.resize(count);
         for (auto& command : moves)
-            require(std::getline(input,command) && !command.empty() && command.size() < 128);
+            require(std::getline(input,command) && validLength(command));
         base.resize(baseSize);
         expected.resize(publicSize);
         require(input.read(base.data(), baseSize) && input.read(expected.data(),publicSize) && input.peek() == EOF);
@@ -127,7 +130,10 @@ public:
             std::ostringstream data;
             data << moves.size() << ' ' << base.size() << ' ' << state.size() << ' '
                  << std::quoted(spellcross_tactical::rng::CaptureStreams()) << '\n';
-            for (const auto& order : moves) data << order << '\n';
+            for (const auto& order : moves) {
+                require(validLength(order));
+                data << order << '\n';
+            }
             data << base << state;
             const auto body = data.str();
             require(body.size()+128 <= limit && moves.size() <= 100000);

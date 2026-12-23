@@ -7,7 +7,7 @@ name=spellcross-agent
 out="$PWD/local/agent"
 
 usage() {
-    echo 'Usage: ./agent.sh build | smoke | start | reference | watch | shot | move X Y | click X Y | right X Y | rdown | rup | wheel up|down|left|right | key KEYSYM | tap KEYSYM | keydown KEYSYM | keyup KEYSYM | logs | stop' >&2
+    echo 'Usage: ./agent.sh build | smoke | start | reference | watch | shot | move X Y | click X Y | right X Y | ldown [shift|ctrl] | lup [shift|ctrl] | rdown | rup | wheel up|down|left|right | key KEYSYM | tap KEYSYM | keydown KEYSYM | keyup KEYSYM | logs | stop' >&2
     exit 2
 }
 
@@ -102,7 +102,7 @@ case "${1:-}" in
             [[ -z "$current" ]] || break
             sleep 1
         done ;;
-    shot|move|click|right|rdown|rup|wheel|key|tap|keydown|keyup|logs|stop) ;;
+    shot|move|click|right|ldown|lup|rdown|rup|wheel|key|tap|keydown|keyup|logs|stop) ;;
     *) usage ;;
 esac
 
@@ -110,7 +110,15 @@ identity=$(docker inspect --type container -f '{{.Id}} {{index .Config.Labels "s
 id=${identity%% *}
 [[ "${identity#* }" == "$PWD" ]] || { echo 'Container belongs to another workspace.' >&2; exit 1; }
 case "$1" in
-    stop) exec docker stop -t 2 "$id" ;;
+    stop)
+        docker stop -t 2 "$id"
+        # --rm releases the fixed name asynchronously. Wait for this exact
+        # container before a subsequent parity case starts another session.
+        for ((i=0; i<40; ++i)); do
+            docker inspect --type container "$id" >/dev/null 2>&1 || exit 0
+            sleep 0.1
+        done
+        echo 'Stopped container was not removed in time.' >&2; exit 1 ;;
     watch) watch_game; exit ;;
     logs) logs; exit ;;
     shot) shot; exit ;;
@@ -122,6 +130,20 @@ case "$1" in
             click) run xdotool click 1 ;;
             right) run xdotool click 3 ;;
         esac ;;
+    ldown|lup)
+        case "${2:-}" in
+            shift) mod=Shift_L ;;
+            ctrl) mod=Control_L ;;
+            '') mod='' ;;
+            *) usage ;;
+        esac
+        if [[ $1 == ldown ]]; then
+            [[ -z $mod ]] || run xdotool keydown "$mod"
+            run xdotool mousedown 1
+        else
+            run xdotool mouseup 1
+            [[ -z $mod ]] || run xdotool keyup "$mod"
+        fi ;;
     rdown) run xdotool mousedown 3 ;;
     rup) run xdotool mouseup 3 ;;
     wheel)

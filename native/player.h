@@ -24,6 +24,7 @@ struct DesktopChannel {
     std::function<bool(std::string&)> input;
     std::function<bool(const std::string&,bool)> output;
     TranslateOrder tactical;
+    bool selectionChanged = false; // group controls change the available actions without changing the selected unit
     std::function<void(bool)> checkpoint;
     std::function<void(StrategicLevelFrame&)> strategy;
     std::function<bool(const std::wstring&,bool)> dialog;

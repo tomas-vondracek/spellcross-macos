@@ -23,6 +23,15 @@ CATALOG = Path(__file__).with_name('catalog.json')
 # Exclude the HUD (the Wine client height varies with window decorations).
 MODES = {
     'normal': '0e095f0bba17f6df5e683a2432a8d3b3b4cb19ba6e86b9c324a50a8669dd5bff',
+    'group': 'c11e3fd232439cd8cccb65fce3f303c8d910930a2e906a8ccc7a80c55d6fc0f3',
+    'box-start': 'cb3cbb5cdce689b9725c5ecb389befbdd09387cbc621c462dadf5623f8bc77f5',
+    'marquee': 'f11eaa5441c343f81e136d8a9186464aa5241e990879936e1e6c71fc02ce410c',
+    'box-end': '1a047608e9de31f698f2f285a7f2d19f29d6e22fdd813fd728bcaecf83ec34e7',
+    'boxed': 'a2d96a14795d6ea21f55a478b0655f8595f474715897e3dec54e4286fbf518fe',
+    'dragging': '2fc30bcd48b3ac578785a6802b4ddc91c46adeaf01b31a11c9b02c287e13b3de',
+    'cancel-move': '893406ab1cbe973a0426d69bb66984b4eee256d971d8e3f6858f7609f7751711',
+    'cancel-end': '1812eba5f44a2c2e23a81ba7a78aec0d90ebf5ac4c9922244a197b1e99da385e',
+    'moved': 'eb706ccb32fb6f343d94dfd2812448279d336573a18d1bb8e2735f36096b293a',
     'move': '9dc60996a23eef2c86ee81f1b75166c62f963cbc222ce84d0a0c9e6a10db97cc',
     'attack': 'c4a738113232b9e4f3b2e9d92dff61f2b363e99d729d42686afe660dcbbe6b02',
     'zoom75': 'd7f6f4b932c5d995dd18a6312a01b80f35e902a44a4031f251f1d5fb79fdd236',
@@ -41,6 +50,16 @@ MODES = {
 }
 # Commands are allowlisted here, never interpreted as shell input from an audit.
 EVENTS = {
+    'slot1': (['tap', '1'], ['key', '1']),
+    'slot2': (['tap', '2'], ['key', '2']),
+    'pad1': (['tap', 'KP_1'], ['keypad', '1']),
+    'all': (['tap', 'alt+a'], ['altkey', 'a']),
+    'leave': (['tap', 'Escape'], ['key', '\x1b']),
+    'corner': (['move', 395, 195], ['move', 300, 100]),
+    'box': (['move', 215, 105], ['ldrag', 120, 10]),
+    'short-box': (['move', 330, 230], ['ldrag', 235, 135]),
+    **{'l' + mod + sign: ([kind, mod] if mod else [kind], [mod + '_' + kind if mod else kind])
+       for mod in ('', 'ctrl', 'shift') for sign, kind in [('+', 'ldown'), ('-', 'lup')]},
     'field': (['move', 450, 300], ['move', 355, 205]),
     'upper': (['move', 640, 140], ['move', 545, 45]),
     'tile': (['move', 245, 195], ['move', 150, 100]),
@@ -70,18 +89,24 @@ def catalog(path=CATALOG):
         require(name.replace('-', '').isalnum() and name not in seen and case['lines'], 'bad case ID/source')
         seen.add(name)
     for case in spec['cases']:
-        held = set()
-        for action, mode in case['steps']:
+        held = {}
+        if 'groups' in case:
+            require(len(case['groups']) == len(case['steps']) and all(n in range(-1, 9) for n in case['groups']),
+                    'invalid expected groups')
+        for index, (action, mode) in enumerate(case['steps']):
             require(action in EVENTS and mode in MODES, f'unknown step: {action} / {mode}')
+            if mode == 'moved':
+                require(index == len(case['steps'])-1 and action in ('lshift-', 'lctrl-'), 'unexpected movement')
             if action.endswith('+'):
                 require(action[0] not in held, 'duplicate press')
-                held.add(action[0])
+                held[action[0]] = action[:-1]
             elif action.endswith('-'):
-                require(action[0] in held, 'orphan release')
-                held.remove(action[0])
+                require(held.pop(action[0], None) == action[:-1], 'orphan or mismatched release')
             elif action in ('hold', 'drag'):
                 require('r' in held, 'button not held')
-        require(not held and case['steps'] and case['steps'][-1][1] == 'normal', 'case must restore normal')
+            elif action in ('box', 'short-box'):
+                require('l' in held, 'left button not held')
+        require(not held and case['steps'] and case['steps'][-1][1] in ('normal', 'moved'), 'invalid case end')
     return spec
 
 
@@ -89,8 +114,12 @@ def rgb(image, box):
     return hashlib.sha256(image.crop(box).tobytes()).hexdigest()
 
 
-def measure(canvas):
+def measure(canvas, moved=False):
     require(canvas.size == SIZE and canvas.mode == 'RGB', 'invalid canvas')
+    if moved:
+        # Only the post-move arrow oscillates; keep the AP bars and sprite.
+        canvas = canvas.copy()
+        canvas.paste((0, 0, 0), (140, 50, 160, 79))
     field = rgb(canvas, (0, 0, 1090, 526))
     mode = next((name for name, value in MODES.items() if field == value), 'unknown')
     return dict(mode=mode, field=field, selection=rgb(canvas, (235, 555, 438, 643)))
@@ -148,6 +177,14 @@ def windows_session(out):
 
 
 def windows_run(out, cases):
+    # A real move consumes AP. Give each such case its own fresh battle.
+    windows_batch(out, [c for c in cases if c['steps'][-1][1] == 'normal'])
+    for case in cases:
+        if case['steps'][-1][1] == 'moved':
+            windows_batch(out / case['id'], [case])
+
+
+def windows_batch(out, cases):
     with windows_session(out) as (send, hud):
         for case in cases:
             frame = send('move', 640, 410)
@@ -157,9 +194,10 @@ def windows_run(out, cases):
                     time.sleep(.5)
                 frame = send(*EVENTS[action][0])
                 frame.save(out / f'{case["id"]}-{i}.png')
-                observed = measure(frame.crop(CANVAS))
+                observed = measure(frame.crop(CANVAS), expected == 'moved')
                 case['windows'].append(observed)
-                require(observed['mode'] == expected and observed['selection'] == hud,
+                selection = '81f31b42279da1e29ab5c9f2f2571f1edc4b5e5574e4b7076cce38b1da8eb8a4' if expected == 'moved' else hud
+                require(observed['mode'] == expected and observed['selection'] == selection,
                         f'{case["id"]} step {i} {action}: reference {observed}, expected {expected}')
 
 
@@ -173,9 +211,9 @@ def mac_run(app, out, case):
     pointer = [545, 315]
     for action, _ in case['steps']:
         event = EVENTS[action][1]
-        if event[0] in ('move', 'rdrag'):
+        if event[0] in ('move', 'rdrag', 'ldrag'):
             pointer = event[1:]
-        if action in ('r+', 'r-'):
+        if action in ('r+', 'r-') or event[0].endswith(('ldown', 'lup')):
             event = [event[0], *pointer]
         events.append([event])
     data = ''.join(json.dumps(dict(events=row, capture=1)) + '\n' for row in events)
@@ -190,7 +228,8 @@ def mac_run(app, out, case):
         (out / f'{case["id"]}-{i}.png').write_bytes(png)
         with Image.open(io.BytesIO(png)) as image:
             require(image.size == (1090, 696), 'wrong Mac view')
-            current = measure(image.convert('RGB').crop((0, 0, *SIZE)))
+            moved = i >= 0 and case['steps'][i][1] == 'moved'
+            current = measure(image.convert('RGB').crop((0, 0, *SIZE)), moved)
         if i == -2:
             state, hud = row['state'], current['selection']
             require(state['phase'] == 'player' and state['mission'] == 'M01_01A' and state['turn'] == 1 and
@@ -198,9 +237,26 @@ def mac_run(app, out, case):
                         for u in state['units']), 'wrong fixture')
         orders = [r['order'] for r in row['responses']]
         ui = row['responses'][-1]['ui'] if orders else {}
+        now = row['state']
+        units = now.get('units', [])
+        group = now.get('group', 0)
+        members = [[u['x'], u['y']] for u in units if u.get('member')]
+        selected = [[u['x'], u['y'], u['ap']] for u in units if u.get('selected')]
+        public = dict(now)
+        if group:
+            # Only group membership and the corresponding legal commands may change.
+            legal = {'member 5 39 land', 'focus 5 39 land', 'end_turn'}
+            if members:
+                legal.update(f'{verb} {x} {y}' for x, y, sight, *_ in state['tiles'] if sight == 2
+                             for verb in ('group_move', 'reserve_move'))
+            public.pop('group')
+            public['units'] = [{k: v for k, v in u.items() if k != 'member'} for u in units]
+            if sorted(now['actions']) == sorted(legal):
+                public['actions'] = state['actions']
         current.update(orders=orders, cursor=row['cursor'], action=ui.get('action'), zoom=ui.get('zoom'),
-                       accepted=all(r['ok'] for r in row['responses']), unchanged=row['state'] == state and
-                       current['selection'] == hud)
+                       group=group, members=members, selected=selected, accepted=all(r['ok'] for r in row['responses']),
+                       sameTurn=all(now.get(k) == state[k] for k in ('phase', 'mission', 'turn')),
+                       unchanged=public == state and current['selection'] == hud)
         if i < 0:
             require(matches(current, 'normal') and orders and orders[0] == ('pan 396 197' if i == -2 else 'hover 545 315'),
                     f'wrong Mac entry: {current}')
@@ -209,6 +265,10 @@ def mac_run(app, out, case):
 
 
 def matches(observed, expected):
+    if expected == 'moved':
+        return (observed['mode'] == expected and observed['accepted'] and observed['sameTurn'] and
+                observed['selected'] == [[6, 43, 47]] and observed['cursor'] == 'select' and
+                observed['action'] == 'select 6 43 land' and observed['orders'][-1:] == ['hover 150 100'])
     if expected.startswith('tile') and not (
             observed['cursor'] == 'move' and observed['action'] == 'move 6 43' and
             observed['zoom'] == int(expected[4:]) and observed['orders'][-1:] == ['hover 150 100']):
@@ -222,15 +282,23 @@ def compare(case, paired):
             'incomplete observations')
     held = set()
     pointer = [545, 315]
+    groups = case.get('groups', [0]*count)
     for i, (action, expected) in enumerate(case['steps']):
         mac = case['mac'][i]
         required = []
         event = EVENTS[action][1]
-        if event[0] in ('move', 'rdrag'):
+        if event[0] in ('move', 'rdrag', 'ldrag'):
             pointer = event[1:]
+        elif action in ('slot1', 'pad1', 'slot2', 'leave', 'all'):
+            required = ['group_all' if action == 'all' else 'group ' + ('0' if action == 'leave' else action[-1])]
+        elif event[0].endswith(('ldown', 'lup')):
+            if expected == 'box-end':
+                required = ['box 300 100 120 10']
+            elif expected == 'moved':
+                required = ['click 150 100']
         elif event[0] == 'wheel' and event[2]:
             required = [f'wheel {pointer[0]} {pointer[1]} {event[2]}']
-        elif action.endswith(('+', '-')):
+        elif action.endswith(('+', '-')) and not groups[i]:
             if action.endswith('+'):
                 held.add(action[0])
             else:
@@ -239,9 +307,16 @@ def compare(case, paired):
         elif action == 'space':
             required = ['range']
         actual = [order for order in mac['orders'] if not order.startswith('hover ')]
-        if actual != required or not matches(mac, expected) or (paired and mac['field'] != case['windows'][i]['field']):
+        members = [[5, 39]] if expected in ('group', 'boxed', 'box-end') else []
+        selection = mac.get('group', 0) == groups[i] and mac.get('members', []) == members
+        if event[0].endswith('ldown'):
+            result = mac['mode'] == expected and mac['unchanged'] and not mac['orders']
+        else:
+            result = matches(mac, expected)
+        if not selection or actual != required or not result or (paired and mac['field'] != case['windows'][i]['field']):
             case['firstDifference'] = dict(index=i, input=action, expected=expected, observed=mac['mode'],
-                                           expectedOrders=required, actualOrders=actual)
+                                           expectedOrders=required, actualOrders=actual,
+                                           expectedGroup=groups[i], expectedMembers=members)
             return 'DIFFERENT'
     return 'MATCH' if paired else 'MAC PASS'
 

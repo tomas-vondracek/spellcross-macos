@@ -52,6 +52,12 @@ def check(app, fixture):
             'options':page(8), 'store':step(hit(510,98)), 'load3':step(hit(50,98)),
             'all':step(hit(480,32)), 'sector':step(hit(170,72)), 'deploy':step(hit(451,453)),
             'automatic':enter, 'begin':enter,
+            'group':step(['key','1']), 'join':step(['altkey','a']),
+            'before_save':step(['key','k']), 'before':step(['click',540,407]),
+            'reserve':step(['alt',545,216]), 'rewind':step(['key','l']), 'ready':step(['click',540,407]),
+            'march':step(['click',545,216]), 'stand':escape, 'recall':step(['keypad','1']),
+            'group_save':step(['key','k']), 'overwrite':step(['click',540,407]), 'stored':step(['click',540,407]),
+            'group_load':step(['key','l']), 'resumed':step(['click',540,407]),
         })
     for group in (rows,army):
         for name,row in group.items():
@@ -93,7 +99,22 @@ def check(app, fixture):
             army['load3']['state']==army['appoint']['state'], 'commander assignment not restored')
     require(len(army['deploy']['state']['companies'])==5 and army['automatic']['state']['phase']=='message' and
             army['begin']['state']['mission']=='M02_04A', 'automatic deployment failed')
-    print(f'PASS: {len(rows)+len(army)} strategic AppKit steps, all nine pages, research, army, deployment, save and retreat')
+    def formation(name):
+        return sorted((u['x'], u['y'], u['ap'], u.get('member',False)) for u in army[name]['state']['units']
+                      if u['side']=='friendly')
+    require(formation('begin')==formation('group') and len(formation('join'))==5 and
+            all(member for *_,member in formation('join')), 'group initialization or add-all')
+    reserved = [(11,55,29), (11,56,34), (12,56,88), (12,57,54), (13,57,60)]
+    require(formation('reserve')==[(*unit,True) for unit in reserved] and
+            all(u['shots'] >= 1 for u in army['reserve']['state']['units'] if u['side']=='friendly') and
+            army['reserve']['responses'][0]['order']=='group_reserve 545 216', 'reserve-shot formation')
+    require(army['ready']['state']==army['join']['state'], 'pre-move group restore')
+    expected = [(12,55,27), (12,56,88), (12,57,54), (13,55,3), (13,57,60)]
+    require(formation('march')==[(*unit,True) for unit in expected] and
+            formation('stand')==[(*unit,False) for unit in expected], 'five-company movement or exit')
+    require(army['recall']['state']==army['march']['state']==army['resumed']['state'] and
+            army['resumed']['responses'][0]['ui']['panel']=='loaded', 'group recall or replay')
+    print(f'PASS: {len(rows)+len(army)} strategic AppKit steps, all nine pages, research, army, deployment, group move, save and retreat')
 
 
 if __name__ == '__main__':

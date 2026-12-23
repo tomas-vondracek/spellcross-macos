@@ -27,7 +27,20 @@ def check_slots(run):
     require(b == [a[0], a[2], a[4], a[5]] and c == [a[0], a[4], a[5], a[5]], 'continuation divergence')
     d = go(['observe', 'store 3', 'end_turn', 'restore 3', 'click 445 96'], [71,71,71,71,54])
     require(d[3:] == a[:2], 'empty history did not restore opening RNG')
-    return a
+    return a, go
+
+
+def check_groups(go):
+    # Box coordinates depend on the viewport, so a fresh process must restore
+    # the resolved members even though it never replays the pan or zoom.
+    grouped = go(['observe', 'group 1', 'click 545 275', 'store 3', 'group 0', 'pan 396 197',
+                  'wheel 545 45 -1', 'box 300 100 120 10', 'store 4', 'group_move 5 37', 'group 1'],
+                 [71]*9 + [61,61])
+    boxed = go(['observe', 'restore 4', 'group_move 5 37', 'group 1'], [71,71,61,61])
+    numbered = go(['observe','restore 3','group_move 5 37','store 4','group 0'], [71,71,61,61,61])
+    moved = go(['observe','restore 4','group 0'], [71,61,61])
+    require(grouped[7].get('group') == -1 and boxed[1:] == grouped[8:] and numbered[1] == grouped[3] and
+            numbered[2] == grouped[-1] and moved[1:] == numbered[3:], 'group journal or continuation mismatch')
 
 
 def check(app):
@@ -45,7 +58,7 @@ def check(app):
             require(len(replies) == len(commands), 'wrong response count')
             return replies
 
-        a = check_slots(run)
+        a, go = check_slots(run)
         # Use the same AppKit event handlers as normal play, including the
         # explicit second click on a populated manual slot and cancellation.
         events = [['key','k'], ['click',540,277], ['key','\x1b'], ['click',445,96],
@@ -59,6 +72,7 @@ def check(app):
         require(ui[10]['responses'][0]['ui']['panel']=='slots' and
                 ui[11]['responses'][0]['ui']['panel']=='saved', 'missing overwrite confirmation')
         require(run(['observe','restore 2'])[1]['state']==a[1], 'wrong overwritten slot')
+        check_groups(go)
         slot = folder / 'slot-1.scmac'
         data = slot.read_bytes()
         require(data.startswith(b'SC-MAC-1 CZ 197 original\n'), 'wrong slot format')

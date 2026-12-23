@@ -17,7 +17,8 @@ class ParityTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as root:
             path = Path(root) / 'cases.json'
             for steps in ([], [['r-', 'normal']], [['a+', 'attack']], [['r+', 'move'], ['r+', 'move']],
-                          [['drag', 'normal']], [['shell', 'normal']], [['space', 'unknown']]):
+                          [['drag', 'normal']], [['shell', 'normal']], [['space', 'unknown']],
+                          [['lshift+', 'normal'], ['lctrl-', 'moved']], [['box', 'normal']], [['space','moved']]):
                 spec['cases'][0]['steps'] = steps
                 path.write_text(json.dumps(spec))
                 with self.subTest(steps=steps), self.assertRaises(ValueError):
@@ -61,6 +62,29 @@ class ParityTests(unittest.TestCase):
                        dict(orders=['wheel 150 100 1']), dict(orders=['wheel 545 315 1', 'hover 150 100'])):
             altered = deepcopy(case)
             altered['mac'][1].update(change)
+            self.assertEqual(audit.compare(altered, True), 'DIFFERENT')
+
+    def test_group_needs_membership_and_exact_order(self):
+        mac = [dict(mode='group', field=audit.MODES['group'], group=1, members=[[5,39]],
+                    orders=['group_all'], accepted=True, unchanged=True)]
+        case = dict(steps=[('all','group')], groups=[1], mac=mac, windows=deepcopy(mac))
+        self.assertEqual(audit.compare(case, True), 'MATCH')
+        for change in (dict(members=[]), dict(group=-1), dict(orders=['group_all','end_turn'])):
+            altered = deepcopy(case)
+            altered['mac'][0].update(change)
+            self.assertEqual(audit.compare(altered, True), 'DIFFERENT')
+
+    def test_move_only_on_release(self):
+        mac = [dict(mode='tile100', field=audit.MODES['tile100'], orders=[], unchanged=True),
+               dict(mode='moved', field=audit.MODES['moved'], orders=['click 150 100', 'hover 150 100'],
+                    selected=[[6,43,47]], cursor='select', action='select 6 43 land', accepted=True, sameTurn=True)]
+        case = dict(steps=[('lshift+', 'tile100'), ('lshift-', 'moved')], mac=mac, windows=deepcopy(mac))
+        self.assertEqual(audit.compare(case, True), 'MATCH')
+        for index, change in [(0, dict(orders=['click 150 100'])), (1, dict(selected=[[6,43,71]])),
+                              (1, dict(sameTurn=False)), (1, dict(cursor='move')), (1, dict(orders=['click 150 100'])),
+                              (1, dict(orders=['inspect 150 100', 'hover 150 100']))]:
+            altered = deepcopy(case)
+            altered['mac'][index].update(change)
             self.assertEqual(audit.compare(altered, True), 'DIFFERENT')
 
     def test_failed_start_does_not_stop_another_session(self):

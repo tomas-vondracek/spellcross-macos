@@ -79,16 +79,18 @@
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.5]];
         return YES;
     }
-    if ([@[@"key", @"keydown", @"keyup", @"repeat", @"shiftkey"] containsObject:kind] && event.count == 2) {
+    if ([@[@"key", @"keydown", @"keyup", @"repeat", @"shiftkey", @"altkey", @"keypad", @"physical1"] containsObject:kind] && event.count == 2) {
         NSString *key = event[1];
         if (![key isKindOfClass:NSString.class] || key.length != 1 ||
-            ![@"acinmoshtkl +-=\r\033\uF700\uF701\uF702\uF703" containsString:key]) return NO;
+            ![@"12345678acinmoshtkl +-=\r\033\uF700\uF701\uF702\uF703" containsString:key]) return NO;
         for (int up = [kind isEqual:@"keyup"]; up <= 1; ++up) {
             NSEvent *e = [NSEvent keyEventWithType:up ? NSEventTypeKeyUp : NSEventTypeKeyDown location:self.pointer
-                modifierFlags:[kind isEqual:@"shiftkey"] ? NSEventModifierFlagShift : 0 timestamp:0 windowNumber:0
-                context:nil characters:key charactersIgnoringModifiers:key isARepeat:[kind isEqual:@"repeat"] keyCode:0];
+                modifierFlags:[kind isEqual:@"shiftkey"] ? NSEventModifierFlagShift :
+                    [kind isEqual:@"altkey"] ? NSEventModifierFlagOption : [kind isEqual:@"keypad"] ? NSEventModifierFlagNumericPad : 0
+                timestamp:0 windowNumber:0 context:nil characters:key charactersIgnoringModifiers:key
+                isARepeat:[kind isEqual:@"repeat"] keyCode:[kind isEqual:@"physical1"] ? 0x12 : 0];
             if (up) [self keyUp:e]; else [self keyDown:e];
-            if (![kind isEqual:@"key"] && ![kind isEqual:@"shiftkey"]) break;
+            if ([kind isEqual:@"keydown"] || [kind isEqual:@"repeat"]) break;
         }
         return YES;
     }
@@ -121,27 +123,34 @@
         [self.superview layoutSubtreeIfNeeded];
         return YES;
     }
-    if (![@[@"move", @"click", @"right", @"shift", @"double", @"shiftright", @"rdown", @"rup",
+    if (![@[@"move", @"click", @"right", @"shift", @"ctrl", @"alt", @"double", @"shiftright", @"rdown", @"rup",
+            @"ldown", @"lup", @"ldrag", @"shift_ldown", @"ctrl_ldown", @"shift_lup", @"ctrl_lup",
             @"rdrag", @"shift_rdown", @"shift_rup", @"shift_rdrag"] containsObject:kind]) return NO;
     // Test coordinates are top-left points. AppKit events use a bottom-left
     // origin; convert through the actual flipped view hierarchy in mouseDown:.
     self.pointer = NSMakePoint(x + 0.5, NSHeight(self.superview.bounds) - y - 0.5);
     BOOL right = [kind hasSuffix:@"right"];
     NSEventType type = [kind isEqual:@"move"] ? NSEventTypeMouseMoved :
+        [kind hasSuffix:@"lup"] ? NSEventTypeLeftMouseUp : [kind isEqual:@"ldrag"] ? NSEventTypeLeftMouseDragged :
         [kind hasSuffix:@"rup"] ? NSEventTypeRightMouseUp : [kind hasSuffix:@"rdrag"] ? NSEventTypeRightMouseDragged :
         (right || [kind hasSuffix:@"rdown"]) ? NSEventTypeRightMouseDown : NSEventTypeLeftMouseDown;
     for (;;) {
         NSEvent *e = [NSEvent mouseEventWithType:type location:self.pointer
-            modifierFlags:[kind hasPrefix:@"shift"] ? NSEventModifierFlagShift : 0 timestamp:0 windowNumber:0
+            modifierFlags:[kind hasPrefix:@"shift"] ? NSEventModifierFlagShift :
+                [kind hasPrefix:@"ctrl"] ? NSEventModifierFlagControl : [kind isEqual:@"alt"] ? NSEventModifierFlagOption : 0
+            timestamp:0 windowNumber:0
             context:nil eventNumber:1 clickCount:[kind isEqual:@"double"] ? 2 : 1 pressure:1];
         if (type == NSEventTypeMouseMoved) [self mouseMoved:e];
+        else if (type == NSEventTypeLeftMouseUp) [self mouseUp:e];
+        else if (type == NSEventTypeLeftMouseDragged) [self mouseDragged:e];
         else if (type == NSEventTypeRightMouseUp) [self rightMouseUp:e];
         else if (type == NSEventTypeRightMouseDragged) [self rightMouseDragged:e];
         else if ([self.superview hitTest:self.pointer] != self) return NO;
         else if (type == NSEventTypeRightMouseDown) [self rightMouseDown:e];
         else [self mouseDown:e];
-        if (!right || type == NSEventTypeRightMouseUp) break;
-        type = NSEventTypeRightMouseUp;
+        if (right && type == NSEventTypeRightMouseDown) type = NSEventTypeRightMouseUp;
+        else if (type == NSEventTypeLeftMouseDown && ![kind hasSuffix:@"ldown"]) type = NSEventTypeLeftMouseUp;
+        else break;
     }
     return YES;
 }

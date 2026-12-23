@@ -46,7 +46,7 @@ bool readPlayerOrder(std::string& line) {
 }
 
 namespace {
-enum class Kind { Select, Move, Attack, Object, Special, Heal, EndTurn, Retreat };
+enum class Kind { Select, Focus, Member, Move, GroupMove, ReserveMove, Attack, Object, Special, Heal, EndTurn, Retreat };
 using Special = void (SpellMap::*)();
 
 // The same five actions offered by the original middle HUD button.
@@ -106,9 +106,19 @@ const char* terrain(const MapSprite& tile) {
     return tile.flags == 0 ? "ground" : "other";
 }
 
+MapUnit* memberAt(SpellMap& map, MapXY tile, bool air) {
+    if (auto* u = map.GetSelectableUnit(tile, air, true)) return u;
+    // A panicking member cannot take orders, but can still be removed so
+    // the rest of the group can move. Never grant it ordinary selection.
+    for (auto* u : map.units)
+        if (u && u->unit && !u->is_enemy && !u->hide && !u->isDead() && u->panic_turns > 0 &&
+            u->coor == tile && bool(u->unit->isAir()) == air && map.IsUnitInActiveGroup(u)) return u;
+    return nullptr;
+}
+
 Observation observe(SpellMap& map, bool allowRetreat, bool desktop, bool afterAttack = false) {
     if (!map.isGameMode() || map.IsShowMapCheatEnabled() || map.IsDeploymentMode() ||
-        map.IsGroupMode() || !map.unit_view || !map.unit_range)
+        (map.IsGroupMode() && !desktop) || !map.unit_view || !map.unit_range)
         throw std::runtime_error("unsupported player session");
     const auto& end = map.m_mission_end_req;
     if (end.pending)
@@ -144,6 +154,9 @@ Observation observe(SpellMap& map, bool allowRetreat, bool desktop, bool afterAt
         << jsonString(std::filesystem::path(map.GetTopPath()).stem().string())
         << ",\"turn\":" << std::abs(map.GetTacticalRound()) << ',';
     objectives(out, map);
+    const bool group = map.IsGroupMode();
+    bool hasMembers = false, blockedMember = false;
+    if (group) out << ",\"group\":" << (map.IsBoxGroupMode() ? -1 : map.GetActiveGroup());
     if (allowRetreat) out << ",\"size\":[" << map.x_size << ',' << map.y_size << ']';
     out << ",\"markers\":[";
     bool first = true;
@@ -171,7 +184,7 @@ Observation observe(SpellMap& map, bool allowRetreat, bool desktop, bool afterAt
             << ",\"men\":" << u->man << ",\"wounded\":" << u->wounded;
         if (u->is_enemy) {
             out << ",\"side\":\"enemy\"";
-            if (selected && (air ? map.CanUnitAttackAir(pos) : map.CanUnitAttackLand(pos)) == u)
+            if (!group && selected && (air ? map.CanUnitAttackAir(pos) : map.CanUnitAttackLand(pos)) == u)
                 result.actions.push_back({"attack " + target, Kind::Attack, pos, air});
         } else {
             out << ",\"side\":\"friendly\",\"selected\":" << (u == selected ? "true" : "false")
@@ -189,8 +202,17 @@ Observation observe(SpellMap& map, bool allowRetreat, bool desktop, bool afterAt
                     << ",\"defence\":" << u->upgrade_defence_bonus << ",\"attack\":" << u->upgrade_attack_bonus
                     << ",\"shots\":" << u->upgrade_attack_count_bonus << ",\"range\":" << u->upgrade_range_bonus << '}';
             }
-            if (map.GetSelectableUnit(pos, air, true) == u)
-                result.actions.push_back({"select " + target, Kind::Select, pos, air});
+            if (group && map.IsUnitInActiveGroup(u)) {
+                out << ",\"member\":true";
+                hasMembers = true;
+                if (u->panic_turns > 0) blockedMember = true;
+            }
+            if (group && memberAt(map, pos, air) == u)
+                result.actions.push_back({"member " + target, Kind::Member, pos, air});
+            if (map.GetSelectableUnit(pos, air, true) == u) {
+                if (group) result.actions.push_back({"focus " + target, Kind::Focus, pos, air});
+                else result.actions.push_back({"select " + target, Kind::Select, pos, air});
+            }
         }
         out << '}';
     }
@@ -205,14 +227,24 @@ Observation observe(SpellMap& map, bool allowRetreat, bool desktop, bool afterAt
         out << '[' << x << ',' << y << ',' << (sight[index] >= 2 ? 2 : 1) << ','
             << tile.elev << ",\"" << terrain(tile) << "\"]";
         MapXY pos(x, y);
+        if (group) {
+            // Advertise command points, not individual destinations. The
+            // engine sorts and replans the formation as each member moves.
+            if (hasMembers && !blockedMember && sight[index] >= 2) {
+                const auto point = std::to_string(x) + ' ' + std::to_string(y);
+                result.actions.push_back({"group_move " + point, Kind::GroupMove, pos});
+                result.actions.push_back({"reserve_move " + point, Kind::ReserveMove, pos});
+            }
+            continue;
+        }
         if (desktop && sight[index] >= 2 && selected && pos != selected->coor &&
             map.CanUnitAttackObject(pos) && !map.CanUnitAttackLand(pos))
             result.actions.push_back({"object " + std::to_string(x) + ' ' + std::to_string(y), Kind::Object, pos});
         if (sight[index] >= 2 && selected && pos != selected->coor && map.CanUnitMove(pos))
             result.actions.push_back({"move " + std::to_string(x) + ' ' + std::to_string(y), Kind::Move, pos});
     }
-    if (desktop && specialAction(map, selected)) result.actions.push_back({"special", Kind::Special, {}});
-    if (selected && selected->isActive() && selected->CanHeal())
+    if (!group && desktop && specialAction(map, selected)) result.actions.push_back({"special", Kind::Special, {}});
+    if (!group && selected && selected->isActive() && selected->CanHeal())
         result.actions.push_back({"heal", Kind::Heal, {}});
     if (allowRetreat && !map.start.empty())
         result.actions.push_back({"confirm_retreat", Kind::Retreat, {}});
@@ -251,10 +283,23 @@ void recordContacts(SpellMap& map) {
 bool dispatch(SpellMap& map, const Order& order, const ReplayAdvance& advance,
               const std::function<void()>& retreat) {
     switch (order.kind) {
+    case Kind::Focus:
     case Kind::Select: {
         auto* unit = map.GetSelectableUnit(order.tile, order.air, true);
-        return unit && map.SelectUnit(unit) == unit;
+        if (!unit) return false;
+        if (order.kind == Kind::Focus) map.SetActiveGroup(0);
+        return map.SelectUnit(unit) == unit;
     }
+    case Kind::Member: {
+        auto* unit = memberAt(map, order.tile, order.air);
+        if (!unit || !map.IsGroupMode()) return false;
+        map.SelectUnit(unit); // toggles membership without replacing the solo selection
+        return true;
+    }
+    case Kind::GroupMove:
+    case Kind::ReserveMove:
+        if (!map.IsGroupMode() || map.MoveUnit(order.tile, order.kind == Kind::ReserveMove)) return false;
+        break;
     case Kind::Move:
         if (map.MoveUnit(order.tile)) return false;
         break;
@@ -312,7 +357,8 @@ bool PlayBattle(SpellMap& map, const ReplayAdvance& advance, bool campaign,
             auto* before = map.GetSelectedUnit();
             line = translate(line, [&](const auto& text) { return findOrder(text) != state.actions.end(); });
             // Switching air/ground preference can select the other friendly layer.
-            if (before != map.GetSelectedUnit()) state = observe(map, bool(retreat), true);
+            if (before != map.GetSelectedUnit() || (desktopChannel && desktopChannel->selectionChanged))
+                state = observe(map, bool(retreat), true);
         }
         bool ok = line == "observe";
         if (!ok) {
@@ -320,7 +366,8 @@ bool PlayBattle(SpellMap& map, const ReplayAdvance& advance, bool campaign,
             // probes and arbitrary commands from reaching the engine.
             const auto it = findOrder(line);
             ok = it != state.actions.end() && dispatch(map, *it, advance, retreat);
-            if (ok && translate && it->kind != Kind::Select && it->kind != Kind::Retreat)
+            const bool selection = ok && (it->kind == Kind::Select || it->kind == Kind::Member || it->kind == Kind::Focus);
+            if (ok && translate && !selection && it->kind != Kind::Retreat)
                 map.FinishDesktopNotifications();
             if (ok && desktopChannel && desktopChannel->training) desktopChannel->training();
             if (ok && campaign && map.m_mission_end_req.pending) return true;
@@ -328,7 +375,7 @@ bool PlayBattle(SpellMap& map, const ReplayAdvance& advance, bool campaign,
                 const auto kind = it->kind;
                 const bool changed = kind == Kind::Attack || kind == Kind::Object || kind == Kind::Special;
                 state = observe(map, bool(retreat), bool(translate), changed);
-                if (kind == Kind::Select || (translate && changed))
+                if (selection || (translate && changed))
                     advance(ReplayAction::Refresh); // include the newly settled move range
             }
         }

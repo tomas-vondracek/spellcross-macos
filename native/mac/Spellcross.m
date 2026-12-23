@@ -338,13 +338,15 @@ static BOOL cameraOrder(NSString *order) {
     NSUInteger _movieRevision;
     NSNumber *_movieScene, *_skipMovie;
     BOOL _busy, _finished, _hovering, _overview, _inspecting, _panelClick, _smooth;
-    NSPoint _rightStart;
+    NSPoint _rightStart, _leftStart, _leftCurrent;
+    BOOL _leftPending, _selecting, _cancelledBox, _groupInput;
+    NSInteger _group;
     CGFloat _wheelRemainder;
     BOOL _preciseWheel;
     NSString *_wheelAnchor;
     BOOL _rightPressed, _rightDragged, _rangeInput, _cameraInput;
     unsigned _held;
-    NSMutableArray<NSString *> *_pendingInputs; // physical range transitions and camera moves, in delivery order
+    NSMutableArray<NSString *> *_pendingInputs; // range, camera and group transitions in delivery order
     NSString *_queuedOrder, *_lastHover, *_normalStatus;
     NSDictionary<NSString *, NSCursor *> *_cursors;
 }
@@ -369,10 +371,22 @@ static BOOL cameraOrder(NSString *order) {
     if (window) [center addObserver:self selector:@selector(lostFocus:) name:NSWindowDidResignKeyNotification object:window];
     [super viewWillMoveToWindow:window];
 }
+- (BOOL)groupPending {
+    if (_groupInput) return YES;
+    for (NSString *pending in _pendingInputs)
+        if ([pending hasPrefix:@"group "] || [pending hasPrefix:@"box "]) return YES;
+    return NO;
+}
+- (void)cancelLeft {
+    if (_selecting) self.needsDisplay = YES;
+    _leftPending = _selecting = NO;
+}
 - (void)discardCameraInput {
+    [self cancelLeft];
     _wheelAnchor = nil;
     for (NSString *order in [_pendingInputs copy]) {
-        if (cameraOrder(order)) [_pendingInputs removeObject:order];
+        if (cameraOrder(order) || [order hasPrefix:@"group"] || [order hasPrefix:@"box "])
+            [_pendingInputs removeObject:order];
     }
 }
 - (void)lostFocus:(NSNotification *)note {
@@ -409,6 +423,19 @@ static BOOL cameraOrder(NSString *order) {
     NSRectFill(dirty);
     NSGraphicsContext.currentContext.imageInterpolation = _smooth ? NSImageInterpolationHigh : NSImageInterpolationNone;
     [_frameImage drawInRect:viewport(self.bounds.size)];
+    if (_selecting) {
+        // Reloaded uses a one-point short-dash outline, starting top-right.
+        int left = floor(MIN(_leftStart.x, _leftCurrent.x)), top = floor(MIN(_leftStart.y, _leftCurrent.y));
+        int w = MAX(1, (int)fabs(floor(_leftCurrent.x) - floor(_leftStart.x)) - 1);
+        int h = MAX(1, (int)fabs(floor(_leftCurrent.y) - floor(_leftStart.y)) - 1);
+        [[NSColor colorWithSRGBRed:227/255.0 green:233/255.0 blue:24/255.0 alpha:1] setFill];
+        for (int i = 0; i < 2*(w+h); ++i) {
+            if (i % 4 == 3) continue;
+            int dx = i < w ? w-i : i < w+h ? 0 : i < 2*w+h ? i-w-h : w;
+            int dy = i < w ? 0 : i < w+h ? i-w : i < 2*w+h ? h : 2*(w+h)-i;
+            NSRectFill(NSMakeRect(left+dx, top+dy, 1, 1));
+        }
+    }
     CGFloat y = NSHeight(self.bounds) - Footer;
     [[NSColor colorWithWhite:0.105 alpha:1] setFill];
     NSRectFill(NSMakeRect(0, y, NSWidth(self.bounds), Footer));
@@ -452,7 +479,7 @@ static BOOL cameraOrder(NSString *order) {
     return clickAt(self.bounds.size, point);
 }
 - (void)trackPointer {
-    if (_finished) return;
+    if (_finished || _selecting || (_rightPressed && _cancelledBox)) return;
     NSString *hit = [self currentHit];
     if (!hit) [self applyCursor:NSCursor.arrowCursor];
     else if (_overview) { [self applyCursor:NSCursor.crosshairCursor]; return; }
@@ -471,6 +498,7 @@ static BOOL cameraOrder(NSString *order) {
     [self send:hover];
 }
 - (void)mouseMoved:(NSEvent *)event {
+    [self cancelLeft];
     // A non-drag motion after an interrupted gesture is not a right-up: it
     // must not inspect the new tile or satisfy a tutorial release gate.
     if (_rightPressed) [self cancelRanges];
@@ -499,13 +527,17 @@ static BOOL cameraOrder(NSString *order) {
     else _status.stringValue = buttons[ui[@"action"]] ?: _normalStatus;
 }
 - (void)settled:(NSDictionary *)reply {
-    BOOL hover = _hovering, transient = _rangeInput || _cameraInput;
+    BOOL hover = _hovering, transient = _rangeInput || _cameraInput || _groupInput;
     // Only the engine knows the exact HUD silhouette and zoom limits. A
     // pending hit survives only if every camera request was a confirmed no-op.
-    if (_cameraInput && !([reply[@"ok"] boolValue] && [reply[@"desktop"][@"panel"] isEqual:@"wheel_idle"]))
+    if (_cameraInput && !([reply[@"ok"] boolValue] && [reply[@"desktop"][@"panel"] isEqual:@"wheel_idle"])) {
+        [self cancelLeft];
         _queuedOrder = nil;
-    _busy = _hovering = _rangeInput = _cameraInput = NO;
+    }
+    _busy = _hovering = _rangeInput = _cameraInput = _groupInput = NO;
     NSDictionary *state = reply[@"state"];
+    if (![state[@"phase"] isEqual:@"player"] || [reply[@"desktop"][@"overlay"] length]) [self cancelLeft];
+    _group = [state[@"group"] integerValue];
     NSUInteger revision = ++_movieRevision;
     if (transient && ![state[@"phase"] isEqual:@"player"] && ![state[@"phase"] isEqual:@"deployment"]) {
         _rightPressed = NO;
@@ -562,9 +594,10 @@ static BOOL cameraOrder(NSString *order) {
         self.needsDisplay = YES;
     }
     if (hover || transient) {
-        if (_pendingInputs.count) {
+        while (_pendingInputs.count) {
             NSString *next = _pendingInputs.firstObject;
             [_pendingInputs removeObjectAtIndex:0];
+            if (!_group && ([next isEqual:@"group_all"] || [next isEqual:@"group 0"])) continue;
             [self send:next];
             return;
         }
@@ -587,6 +620,12 @@ static BOOL cameraOrder(NSString *order) {
             detail = [NSString stringWithFormat:@"%@   ·   %@ AP   ·   %@ shots", unit[@"name"], unit[@"ap"], unit[@"shots"]];
             break;
         }
+    }
+    if (_group) {
+        int count = 0;
+        for (NSDictionary *unit in state[@"units"]) if ([unit[@"member"] boolValue]) ++count;
+        NSString *name = _group < 0 ? @"Box selection" : [NSString stringWithFormat:@"Group %ld", (long)_group];
+        detail = [NSString stringWithFormat:@"%@   ·   %d units   ·   ⌥A add all   ·   Esc leave", name, count];
     }
     _normalStatus = [NSString stringWithFormat:@"Turn %@   ·   %@%@", state[@"turn"], detail,
                      [reply[@"ok"] boolValue] ? @"" : @"   ·   Unavailable"];
@@ -630,6 +669,7 @@ static BOOL cameraOrder(NSString *order) {
     BOOL range = [order hasPrefix:@"held "] || [order isEqual:@"cancel_ranges"] || [order isEqual:@"range"];
     BOOL hover = [order hasPrefix:@"hover "];
     BOOL camera = cameraOrder(order);
+    BOOL group = [order hasPrefix:@"group "] || [order isEqual:@"group_all"] || [order hasPrefix:@"box "];
     // Never replay a hit against a camera different from the one clicked,
     // including a wheel notch still queued behind a hover or range change.
     if (!range && !camera && !hover) {
@@ -644,7 +684,9 @@ static BOOL cameraOrder(NSString *order) {
     // hover. Keep the existing single-click limit; never replay gameplay orders.
     if (!range && !hover && !camera && (_held || _rightPressed)) [self cancelRanges];
     if (_busy) {
-        if (_hovering || _rangeInput || _cameraInput) {
+        if (group && (_groupInput || _hovering || _rangeInput) && !_queuedOrder && _pendingInputs.count < 24) {
+            [_pendingInputs addObject:order];
+        } else if (_hovering || _rangeInput || _cameraInput) {
             if (range) [_pendingInputs addObject:order];
             else if (camera) {
                 if (!_queuedOrder && _pendingInputs.count < 24) [_pendingInputs addObject:order];
@@ -654,6 +696,7 @@ static BOOL cameraOrder(NSString *order) {
     }
     _busy = YES;
     _cameraInput = camera;
+    _groupInput = group;
     _rangeInput = range;
     _hovering = hover;
     _lastHover = _hovering ? order : nil;
@@ -672,21 +715,54 @@ static BOOL cameraOrder(NSString *order) {
     });
 }
 - (void)mouseDown:(NSEvent *)event {
+    [self cancelLeft];
     // Neither opening nor dismissing a panel can pass a double-click through.
     if (event.clickCount > 1 && (_panelClick || _overview || _overlay.length)) return;
     _panelClick = _overview || _overlay.length || [_phase isEqual:@"strategy"] || [_phase isEqual:@"deployment"];
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     NSString *order = clickAt(self.bounds.size, p);
     if (!order) return;
-    if (!_overview && !_overlay.length && (_inspecting || (event.modifierFlags & (NSEventModifierFlagShift | NSEventModifierFlagControl)))) {
-        order = [@"inspect" stringByAppendingString:[order substringFromIndex:5]];
+    if (!_overview && !_overlay.length && [_phase isEqual:@"player"] && !_inspecting) {
+        if (_queuedOrder || [self groupPending] || (_busy && !_hovering && !_rangeInput && !_cameraInput)) return;
+        _leftStart = _leftCurrent = p;
+        _leftPending = YES;
+        return;
     }
+    if (!_overview && !_overlay.length && (_inspecting || ([_phase isEqual:@"strategy"] &&
+        (event.modifierFlags & (NSEventModifierFlagShift | NSEventModifierFlagControl)))))
+        order = [@"inspect" stringByAppendingString:[order substringFromIndex:5]];
+    [self send:order];
+}
+- (void)mouseDragged:(NSEvent *)event {
+    if (!_leftPending) return;
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    if (!clickAt(self.bounds.size, p)) { [self cancelLeft]; return; }
+    _leftCurrent = p;
+    if (fabs(p.x-_leftStart.x) >= 6 || fabs(p.y-_leftStart.y) >= 6) _selecting = YES;
+    if (_selecting) {
+        [self applyCursor:_cursors[@"pointer"]];
+        self.needsDisplay = YES;
+    }
+}
+- (void)mouseUp:(NSEvent *)event {
+    if (!_leftPending) return;
+    [self mouseDragged:event]; // test the release even if AppKit coalesced the drag
+    if (!_leftPending) return;
+    NSString *order = clickAt(self.bounds.size, _leftStart);
+    if (_selecting) {
+        NSString *end = clickAt(self.bounds.size, _leftCurrent);
+        order = [NSString stringWithFormat:@"box%@%@", [order substringFromIndex:5], [end substringFromIndex:5]];
+    } else if (_group && (event.modifierFlags & (NSEventModifierFlagShift | NSEventModifierFlagOption))) {
+        NSString *verb = event.modifierFlags & NSEventModifierFlagShift ? @"group_air" : @"group_reserve";
+        order = [verb stringByAppendingString:[order substringFromIndex:5]];
+    }
+    [self cancelLeft];
     [self send:order];
 }
 - (BOOL)canPreview {
     // Limit new presses, never remove an existing transition: cancel and
     // release have different tutorial semantics. At most three ups remain.
-    return [_phase isEqual:@"player"] && !_overview && !_overlay.length && !_queuedOrder &&
+    return [_phase isEqual:@"player"] && !_overview && !_overlay.length && !_queuedOrder && ![self groupPending] &&
         _pendingInputs.count < 24 && (!_busy || _hovering || _rangeInput || _cameraInput);
 }
 - (void)cancelRanges {
@@ -702,6 +778,9 @@ static BOOL cameraOrder(NSString *order) {
     [self send:[NSString stringWithFormat:@"held %d%d%d", !!(next & RangeRight), !!(next & RangeMove), !!(next & RangeAttack)]];
 }
 - (void)rightMouseDown:(NSEvent *)event {
+    // The marker stays on the press tile until RMB moves or releases.
+    _cancelledBox = _selecting;
+    [self cancelLeft];
     if (_overview || _overlay.length) { [self send:_overview ? @"map_right" : @"dismiss"]; return; }
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     NSString *hit = clickAt(self.bounds.size, p);
@@ -712,15 +791,17 @@ static BOOL cameraOrder(NSString *order) {
     _rightStart = p;
     _rightPressed = YES;
     _rightDragged = NO;
-    [self setRangeInput:RangeRight down:!_inspecting && !(event.modifierFlags & NSEventModifierFlagShift)];
+    [self setRangeInput:RangeRight down:!_group && !_inspecting && !(event.modifierFlags & NSEventModifierFlagShift)];
 }
 - (void)rightMouseDragged:(NSEvent *)event {
     if (!_rightPressed) return;
+    _cancelledBox = NO;
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     if (fabs(p.x - _rightStart.x) >= 6 || fabs(p.y - _rightStart.y) >= 6) _rightDragged = YES;
     [self trackPointer];
 }
 - (void)rightMouseUp:(NSEvent *)event {
+    [self cancelLeft];
     if (!_rightPressed) return;
     _rightPressed = NO;
     [self setRangeInput:RangeRight down:NO];
@@ -733,6 +814,7 @@ static BOOL cameraOrder(NSString *order) {
     return event.locationInWindow;
 }
 - (void)scrollWheel:(NSEvent *)event {
+    [self cancelLeft];
     if (_overview) return;
     if (!_overlay.length && [_phase isEqual:@"strategy"]) {
         NSString *hit = [self currentHit];
@@ -793,6 +875,26 @@ static BOOL cameraOrder(NSString *order) {
         }
         return;
     }
+    if (_leftPending) {
+        [self cancelLeft];
+        if (key == 27) return;
+    }
+    BOOL groupPending = [self groupPending];
+    if ([_phase isEqual:@"player"] && !_overview && !(event.modifierFlags & NSEventModifierFlagCommand)) {
+        // Physical top row on Czech layouts, plus logical and keypad digits.
+        static const unsigned short top[] = {0x12,0x13,0x14,0x15,0x17,0x16,0x1a,0x1c};
+        int slot = key >= '1' && key <= '8' ? key - '0' : 0;
+        for (int i = 0; !slot && i < 8; ++i) if (event.keyCode == top[i]) slot = i+1;
+        if (slot) {
+            if (!event.isARepeat) [self send:[NSString stringWithFormat:@"group %d", slot]];
+            return;
+        }
+        if ((_group || groupPending) && key == 'a' && (event.modifierFlags & NSEventModifierFlagOption)) {
+            if (!event.isARepeat) [self send:@"group_all"];
+            return;
+        }
+        if ((_group || groupPending) && (key == 'm' || key == 'a' || key == ' ' || key == 'n' || key == 'h')) return;
+    }
     if ([_phase isEqual:@"strategy"] && key != 27 && key != 'l' && key != 'k' && key != '\r') return;
     switch (key) {
         case NSLeftArrowFunctionKey: [self send:@"pan -96 0"]; break;
@@ -803,7 +905,7 @@ static BOOL cameraOrder(NSString *order) {
         case '-': [self send:@"zoom_out"]; break;
         case 27:
             if (_overview) [self send:@"dismiss"];
-            else if (!_inspecting && !event.isARepeat) [self send:@"menu"];
+            else if (!_inspecting && !event.isARepeat) [self send:(_group || groupPending) ? @"group 0" : @"menu"];
             else { _inspecting = NO; _lastHover = nil; [self trackPointer]; }
             break;
         case 'm': case 'a':

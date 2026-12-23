@@ -125,7 +125,7 @@ public:
             roster.clear();
             page = 0;
             for (auto* u : map.units) if (u && u->unit && !u->is_enemy && !u->hide && !u->isDead() &&
-                allowed("select " + unitAddress(*u))) roster.push_back(u);
+                allowed((map.IsGroupMode() ? "focus " : "select ") + unitAddress(*u))) roster.push_back(u);
             if (roster.empty()) return false;
             columns = std::min(cols, int(roster.size()));
             perPage = columns * ((CanvasHeight-66)/map.spelldata->gres.wm_map_units_list->y_size);

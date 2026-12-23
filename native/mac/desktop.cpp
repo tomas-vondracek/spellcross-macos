@@ -44,7 +44,8 @@ struct Viewport {
     bool rightHeld = false, moveHeld = false;
     bool placement = false, drawPlacement = false;
     int nextPick = 0;
-    bool slotPanel = false, writing = false, switchedLayer = false;
+    bool slotPanel = false, writing = false;
+    std::string selectionJournal;
     bool fastCheck = std::getenv("SC_FAST_PROBE") != nullptr;
     int confirm = -1, menuRow = -1;
     std::unique_ptr<MainMenu> menu;
@@ -194,7 +195,8 @@ struct Viewport {
         if (!startup) sendFrame(pixels);
     }
 
-    Hit pick(SpellMap& map, int x, int y, const CanOrder& allowed, MapXY* highlight = nullptr) const {
+    Hit pick(SpellMap& map, int x, int y, const CanOrder& allowed, MapXY* highlight = nullptr,
+             std::string_view gesture = {}) const {
         if (x < 0 || x >= CanvasWidth || y < 0 || y >= CanvasHeight) return {};
         x = ToLogical(x);
         y = ToLogical(y);
@@ -225,6 +227,16 @@ struct Viewport {
         // feed it a tile that is only remembered under fog.
         if (highlight && map.unit_view->view.at(map.ConvXY(tile.x, tile.y)) >= 2) *highlight = tile;
         const auto pos = std::to_string(tile.x) + ' ' + std::to_string(tile.y);
+        if (map.IsGroupMode() && gesture != "inspect") {
+            const bool airOnly = gesture == "group_air";
+            if (auto* own = map.GetGroupCursorUnit(airOnly)) {
+                const auto target = pos + (own->unit->isAir() ? " air" : " land");
+                const auto toggle = "member " + target;
+                return allowed(toggle) && !own->hide ? Hit{toggle,"select",target} : Hit{};
+            }
+            const auto move = (gesture == "group_reserve" ? "reserve_move " : "group_move ") + pos;
+            return !airOnly && allowed(move) ? Hit{move,"move",{}} : Hit{};
+        }
         auto* unit = map.GetCursorUnit();
         if (unit && unit->unit && !unit->hide && !unit->isDead() &&
             (!unit->is_enemy || CanTargetVisibleOpponent(false, unit->hide, unit->is_visible,
@@ -242,7 +254,8 @@ struct Viewport {
 
     Hit pointerHit(SpellMap& map, int x, int y, const CanOrder& allowed, const std::string& verb,
                    MapXY* highlight = nullptr) {
-        auto hit = pick(map, x, y, allowed, highlight);
+        auto hit = pick(map, x, y, allowed, highlight, verb);
+        if (map.IsGroupMode() && verb != "inspect") return hit;
         if (x < 0 || x >= CanvasWidth || y < 0 || y >= CanvasHeight || ToLogical(y) >= map.GetHUDtop(ToLogical(x)))
             return hit;
         if (training && verb == "click" && lessonStep == 7) {
@@ -254,7 +267,7 @@ struct Viewport {
         if (hit.unit.empty() && (hit.action.empty() || verb == "inspect")) {
             MapXY lowerTile;
             const int below = y + ToDevice(20 * zoom.Percent() / 100);
-            auto lower = pick(map, x, below, allowed, &lowerTile);
+            auto lower = pick(map, x, below, allowed, &lowerTile, verb);
             if (!lower.unit.empty()) {
                 if (highlight) *highlight = lowerTile;
                 return {"inspect", "info", lower.unit};
@@ -280,8 +293,43 @@ struct Viewport {
         std::cout << "}}\n";
     }
 
+    bool regroup(SpellMap& map, const std::string& input) {
+        if (!map.CanQuickSelectGroup()) return false;
+        if (input.size() == 7 && input.starts_with("group ") && input[6] >= '0' && input[6] <= '8') {
+            map.SetActiveGroup(input[6] - '0');
+        } else if (input == "group_all" && map.IsGroupMode()) {
+            map.AddAllUnitsToActiveGroup();
+        } else if (input.starts_with("members ") && slots.replaying) {
+            // Recreate a validated box from its friendly roster, independent
+            // of the camera, zoom and rendering disabled during slot replay.
+            std::istringstream parser(input.substr(8));
+            std::vector<int> ids;
+            int id;
+            while (parser >> id) ids.push_back(id);
+            if (!parser.eof() || ids.empty() || map.SelectQuickUnitGroup(ids, false) != int(ids.size())) return false;
+        } else if (input.starts_with("box ") && !slots.replaying) {
+            std::istringstream parser(input.substr(4));
+            int x, y, endX, endY;
+            std::string extra;
+            if (!(parser >> x >> y >> endX >> endY) || (parser >> extra) ||
+                x < 0 || x >= CanvasWidth || endX < 0 || endX >= CanvasWidth ||
+                y < 0 || y >= CanvasHeight || endY < 0 || endY >= CanvasHeight ||
+                ToLogical(y) >= map.GetHUDtop(ToLogical(x))) return false;
+            const auto point = [&](int p) { return MapPixel(ToLogical(p), zoom.Percent()); };
+            int count = map.SelectUnitsInScreenRect(NormalizeSelectionRect(point(x), point(y), point(endX), point(endY)));
+            if (count < 0) return false;
+            selectionJournal = count ? "members" : "group 0";
+            for (auto* u : map.units) if (map.IsUnitInActiveGroup(u)) selectionJournal += ' ' + std::to_string(u->id);
+            return true;
+        } else return false;
+        selectionJournal = input;
+        return true;
+    }
+
     std::string translate(SpellMap& map, const ReplayAdvance& advance, std::string input, const CanOrder& allowed) {
-        if (slots.replaying && input != "layer") return input;
+        const bool grouping = input.starts_with("group ") || input == "group_all" ||
+                              input.starts_with("box ") || input.starts_with("members ");
+        if (slots.replaying && input != "layer" && !grouping) return input;
         focusNext = false;
         std::istringstream parser(input);
         std::string verb, extra;
@@ -305,7 +353,7 @@ struct Viewport {
                 input != "up" && input != "down" && input != "text" && input != "accept") return {};
             auto result = overlays.action(map, verb, x, y);
             if (result.empty()) { ui(overlays.panel); return refresh(); }
-            if (result.starts_with("focus ") && !allowed("select " + result.substr(6))) {
+            if (result.starts_with("focus ") && !allowed(result) && !allowed("select " + result.substr(6))) {
                 ui(overlays.panel);
                 return refresh();
             }
@@ -326,10 +374,14 @@ struct Viewport {
             if (result.starts_with("focus ")) {
                 ui("focus");
                 focusNext = true;
-                return "select " + result.substr(6);
+                return map.IsGroupMode() ? result : "select " + result.substr(6);
             }
             input = result;
             verb = "display";
+        }
+        if (grouping) {
+            if (!regroup(map, input)) return {};
+            return refresh();
         }
         if (verb == "wheel") {
             const auto result = wheel(map, input, allowed);
@@ -359,7 +411,9 @@ struct Viewport {
             return refresh();
         }
         Hit hit;
-        if (pair && (verb == "click" || verb == "hover" || verb == "inspect")) {
+        const bool modifiedGroup = verb == "group_air" || verb == "group_reserve";
+        if (modifiedGroup && !map.IsGroupMode()) return {};
+        if (pair && (verb == "click" || modifiedGroup || verb == "hover" || verb == "inspect")) {
             MapXY highlight;
             hit = pointerHit(map, x, y, allowed, verb, &highlight);
             if (verb == "hover") {
@@ -368,6 +422,7 @@ struct Viewport {
                 preview = highlight;
                 return refresh(); // original tile diamond and right-hand unit HUD
             }
+            if (map.IsGroupMode() && verb != "inspect" && hit.action.empty()) return "observe";
             if (verb == "click" && (hit.action.starts_with("move ") || hit.action.starts_with("object ") ||
                                     hit.action.starts_with("attack ") || hit.action.starts_with("select "))) {
                 const auto tile = hit.unit.empty() ? hit.action.substr(hit.action.find(' ')+1) :
@@ -416,7 +471,7 @@ struct Viewport {
         } else if (pair && verb == "pan" && x >= -2048 && x <= 2048 && y >= -2048 && y <= 2048)
             map.scroller.PanBy(MapPixel(x, zoom.Percent()), MapPixel(y, zoom.Percent()));
         else if (input == "bars") map.OnHUDswitchUnitHUD();
-        else if (input == "layer") { map.OnHUDswitchAirLand(); switchedLayer = true; }
+        else if (input == "layer" && !map.IsGroupMode()) { map.OnHUDswitchAirLand(); selectionJournal = "layer"; }
         else if (input == "range" && !map.IsGroupMode()) map.SetUnitRangeViewMode(SpellMap::UNIT_RANGE_INCREMENT);
         else if (input == "center") center(map);
         else if (input == "zoom_in" || input == "zoom_out") {
@@ -852,9 +907,10 @@ int RunDesktop(const std::vector<std::wstring>& args) {
             return true;
         };
         driver.tactical = [&](const std::string& line, const CanOrder& allowed) {
-            view.switchedLayer = false;
+            view.selectionJournal.clear();
             auto order = view.translate(map,advance,line,allowed);
-            slots.pending = view.switchedLayer ? "layer" : order;
+            driver.selectionChanged = !view.selectionJournal.empty();
+            slots.pending = driver.selectionChanged ? view.selectionJournal : order;
             return order;
         };
         driver.movie = [&](const std::string& clip) { view.movie(map,clip); };

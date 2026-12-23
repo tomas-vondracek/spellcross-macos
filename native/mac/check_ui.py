@@ -27,8 +27,8 @@ STEPS = {
     'close_card': step(['click', 633, 484]),
     'card_double': step(['double', 633, 484]),
     'friendly': step(['move', 545, 275]),
-    'shift': step(['move', 445, 96], ['shift', 445, 96]),
-    'shift_close': step(['key', '\x1b']),
+    'queued_inspect': step(['move', 445, 96], ['shiftright', 445, 96]),
+    'inspect_close': step(['key', '\x1b']),
     'terrain': step(['move', 545, 216]),
     'fog': step(['move', 8, 8]),
     'sprite': step(['shiftright', 445, 60]),
@@ -276,6 +276,71 @@ def check_wheel(app):
     print(f'PASS: {len(rows)} AppKit wheel steps')
 
 
+def check_selection(app):
+    down = ['ldown', 545, 216]
+    up = ['lup', 545, 216]
+    drag = ['ldrag', 650, 345]
+    esc = ['key', '\x1b']
+    rows = run_view(app, {
+        'idle': step(['move', 545, 216]),
+        'focus': step(down, drag, ['blur'], up),
+        'orphan': step(down, ['move', 545, 216], up),
+        'outside': step(down, ['lup', -1, 200]),
+        'escape': step(down, drag, esc, up),
+        'resize': step(down, ['size', 1400, 696], ['size', 1090, 696], up),
+        'right-up': step(['rdown',545,216], down, ['rup',545,216], up),
+        'rapid-exit': step(['key','1'], esc),
+        'rapid-all': step(['move',545,275], ['key','2'], ['altkey','a']),
+        'rapid-reset': step(esc),
+        'threshold': step(down, ['lup', 551, 216]),
+        'return': step(down, drag, up),
+        'box': step(['ldown', 460, 180], drag, ['lup', 650, 345]),
+        'suppress': step(['key','a'], ['key','m'], ['key',' '], ['right', 545, 216]),
+        'remove': step(['click', 545, 275]),
+        'layout': step(['physical1', '+']),
+        'member': step(['click', 545, 275]),
+        'air': step(['shift', 545, 216]),
+        'ground': step(['shift', 545, 275]),
+        'off': step(['keypad','1']),
+        **{f'slot{i}':step(['key',str(i)]) for i in range(2,9)},
+        'roster': step(['click',775,580]),
+        'focus-group': step(['click',545,290]),
+        'recall': step(['key','1']),
+        'move': step(down, ['lup', 549, 217]),
+        'leave': step(esc),
+        'attack': step(['shift',445,96]),
+    })
+    def orders(name):
+        return [r['order'] for r in rows[name]['responses'] if not r['order'].startswith('hover ')]
+
+    for name, row in rows.items():
+        state = row['state']
+        require(all(r['ok'] for r in row['responses']), f'{name}: rejected {orders(name)}')
+        if name not in ('move', 'leave', 'attack'):
+            require(has_unit(state, 'friendly', selected=True, x=5, y=39, ap=71), f'{name}: premature order')
+        if name in ('focus', 'orphan', 'outside', 'escape', 'resize', 'remove', 'off',
+                    'right-up', 'rapid-exit', 'rapid-reset', 'focus-group'):
+            require(state == rows['idle']['state'], f'{name}: selection did not clear')
+        if name in ('box', 'suppress', 'member', 'air', 'ground', 'recall', 'move'):
+            require(state.get('group') == (-1 if name in ('box','suppress') else 1) and
+                    has_unit(state, 'friendly', member=True), f'{name}: group member missing')
+            require(not any(a.startswith(('attack ', 'move ', 'select ')) for a in state['actions']), 'solo order leaked')
+    for i in range(2,9):
+        require(rows[f'slot{i}']['state'].get('group') == i, f'slot {i} missing')
+    require(orders('right-up') == ['held 100', 'held 000'] and orders('rapid-exit') == ['group 1', 'group 0'] and
+            orders('rapid-all') == ['group 2', 'group_all'] and has_unit(rows['rapid-all']['state'],'friendly',member=True),
+            'lost a rapid group transition or failed reversed-button cancellation')
+    require(rows['roster']['responses'][0]['ui']['panel']=='roster', 'group roster unavailable')
+    require(orders('threshold') == ['box 545 216 551 216'] and orders('return') == ['box 545 216 545 216'],
+            'six-point threshold or latched drag failed')
+    require(not orders('suppress') and orders('layout') == ['group 1'], 'group shortcut priority')
+    require(orders('move') == ['click 545 216'] and has_unit(rows['leave']['state'], 'friendly', ap=61, x=5, y=37),
+            'sub-threshold release did not use press tile')
+    require(orders('attack') == ['click 445 96'] and has_unit(rows['attack']['state'], 'friendly', ap=44),
+            'Shift-left did not use ordinary combat routing')
+    print(f'PASS: {len(rows)} AppKit selection and group steps')
+
+
 def check(app, evidence=False):
     results = run_view(app)
     if evidence:
@@ -292,7 +357,7 @@ def check(app, evidence=False):
         elif name not in ('attack', 'move', 'end'):
             require(result['state'] == results['opening']['state'], f'{name}: changed gameplay')
     for name, orders in {
-        'shift': ['hover 445 96', 'inspect 445 96', 'hover 445 96'],
+        'queued_inspect': ['hover 445 96', 'inspect 445 96', 'hover 445 96'],
         'queued': ['hover 445 96', 'inspect 445 96', 'hover 445 96'],
         'focus': ['click 545 290', 'hover 545 290'],
         'end': ['end_turn', 'hover 446 97'],
@@ -308,7 +373,7 @@ def check(app, evidence=False):
         require(results[name]['cursor'] == expected, f'{name}: expected {expected}, got {results[name]["cursor"]}')
     require('Orkové' in results['enemy']['status'] and '71 AP' in results['cleared']['status'],
             'status did not follow pointer')
-    for name in ('inspect', 'shift', 'sprite', 'queued', 'offset', 'scaled'):
+    for name in ('inspect', 'queued_inspect', 'sprite', 'queued', 'offset', 'scaled'):
         ui = results[name]['responses'][-1]['ui']
         require(ui['overlay'] == 'inspect' and ui['unit'] == '4 33 land' and 'Orkové' in results[name]['status'],
                 f'{name}: incorrect enemy information: {ui}')
@@ -330,6 +395,7 @@ def check(app, evidence=False):
     check_pixels(results)
     check_gestures(app)
     check_wheel(app)
+    check_selection(app)
     print(f'PASS: {len(results)} offscreen AppKit steps, {sum("png" in r for r in results.values())} view renders')
 
 
