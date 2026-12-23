@@ -60,8 +60,9 @@ def check(app, portable):
             for i,y in enumerate((295,338,382,424),1):
                 events = {'panel':step(['click',525,409]), 'open':step(['click',525,y])}
                 if i==1:
-                    events.update({1:enter, 2:enter, 3:enter, 4:enter, 'map':step(['key','m']),
-                                   'right':step(['right',545,275]), 6:enter, 7:enter})
+                    events.update({1:enter, 2:enter, 3:enter, 4:enter, 'move':step(['key','m']),
+                                   'hold':step(['rdown',545,275]), 'right':step(['rup',545,275]),
+                                   6:enter, 7:step(['key','\r'], capture=1)})
                 if i==2:
                     events['brief'] = enter
                 lesson = run(app,root,events,edition='en')
@@ -70,9 +71,19 @@ def check(app, portable):
                 if i==1:
                     for key in ('open',1,2,3,'right',6):
                         require(lesson[key]['state']['phase']=='message', f'missing guide at {key}')
-                    require(lesson['map']['responses'][0]['ui']['training']==4 and
+                    require(lesson['move']['responses'][0]['ui']['training']==4 and
+                            lesson['hold']['state']==lesson[4]['state'] and
                             last['responses'][0]['ui']['training']==7 and last['state']==lesson[4]['state'],
-                            'Basic did not advance through the map and right-click gates')
+                            'Basic did not advance through the M and right-button release gates')
+                    # Holding M through the right-button release opens a modal
+                    # while the movement preview is still requested.
+                    interrupted = step(['rdown',545,275], ['move',545,275], *([['key','m']] * 8), ['keydown','m'])
+                    held = run(app, root, {**events, 'move':interrupted,
+                                          6:step(['keyup','m'], ['key','\r'])}, edition='en')
+                    require(held['move']['state']==lesson[4]['state'] and held['hold']['state']==lesson[4]['state'],
+                            'cancelled RMB advanced the Basic guide')
+                    require(held['right']['state']['phase']=='message' and held[7]['state']==last['state'] and
+                            held[7]['png']==last['png'], 'latched movement preview after Basic tutorial message')
         require(saved==slot.read_bytes(), 'lost English slot')
         exe = app.resolve()/'Contents/MacOS/Spellcross'
         for path in (root,slot):

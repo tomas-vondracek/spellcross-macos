@@ -44,7 +44,7 @@ def sums(path):
     return entries
 
 
-def stage(base, bundle, *, campaign_build=None):
+def stage(base, bundle, *, campaign_build=None, interactive=False):
     spec = json.loads((base / 'czturn001.json').read_text())
     require(isinstance(spec, dict), 'invalid fixture metadata')
     win = campaign_build or base / 'windows'
@@ -73,14 +73,22 @@ def stage(base, bundle, *, campaign_build=None):
             archive.addfile(info, io.BytesIO(data))
             hashes[name] = expected
 
-        add(base / 'czturn001.scsave', 'czturn001.scsave', spec['fixtureSHA256'])
+        if not interactive:
+            add(base / 'czturn001.scsave', 'czturn001.scsave', spec['fixtureSHA256'])
         require(any(name.lower().endswith('.dll') for name in binaries), 'missing runtime DLL list')
         for name, sha in binaries.items():
             if name == 'Spellcross.exe' or name.lower().endswith('.dll'):
                 require(Path(name).name == name, 'invalid binary name')
                 add(win / name, name, sha)
         retail = sums(base / 'retail.sha256')
-        for file in RETAIL + (('RESEARCH.FS',) if campaign_build else ()):
+        extra = ('RESEARCH.FS',) if campaign_build else ()
+        if interactive:
+            extra = ('RESEARCH.FS', 'MOVIE.FS', 'SPEAKER.FS', 'MUSIC.FS', 'SAMPLES.FS')
+            for lang in ('cs.lang', 'en.lang'):
+                name = 'locales/' + lang
+                source = ROOT / 'local/reloaded' / name
+                add(source, name, digest(source))
+        for file in RETAIL + extra:
             name = 'game_data/cz/' + file
             add(ROOT / 'local/reloaded' / name, name, retail[name])
         aux = sums(base / 'aux.sha256')

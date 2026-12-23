@@ -1,0 +1,31 @@
+{
+  "mission": "M01_01A",
+  "reference": "spellcross-remaster-main/source/application/main_tactical_input.cpp",
+  "cases": [
+    {"id":"mouse-hold", "lines":"355-414,950-955", "steps":[
+      ["r+","move"], ["hold","move"], ["drag","move"], ["r-","normal"]]},
+    {"id":"key-attack", "lines":"1221-1230,1253-1269", "steps":[
+      ["a+","attack"], ["a-","normal"]]},
+    {"id":"key-move", "lines":"1210-1219,1248-1269", "steps":[
+      ["m+","move"], ["m-","normal"]]},
+    {"id":"precedence", "lines":"331-353,1237-1269", "steps":[
+      ["m+","move"], ["a+","attack"], ["r+","move"], ["r-","attack"], ["a-","move"], ["m-","normal"]]},
+    {"id":"release-lower-priority", "lines":"331-353,1237-1269", "steps":[
+      ["m+","move"], ["a+","attack"], ["m-","attack"], ["a-","normal"]]},
+    {"id":"persistent-space", "lines":"1196-1208", "steps":[
+      ["shift-space","normal"], ["space","move"], ["space","attack"], ["space","normal"]]},
+    {"id":"space-during-override", "lines":"331-353,1196-1208", "steps":[
+      ["space","move"], ["r+","move"], ["space","move"], ["r-","attack"], ["space","normal"]]},
+    {"id":"restore-persistent", "lines":"331-353,1237-1269", "steps":[
+      ["space","move"], ["a+","attack"], ["m+","attack"], ["m-","attack"], ["a-","move"],
+      ["space","attack"], ["r+","move"], ["r-","attack"], ["space","normal"]]}
+  ],
+  "backlog": [
+    {"id":"shift-inspection", "lines":"394-414,950-955", "note":"Check dossier opening on release and drag cancellation against Windows; Mac probe only so far."},
+    {"id":"focus-loss", "lines":"305-330", "note":"Check capture loss and transient input reset on real windows."},
+    {"id":"wheel-zoom", "lines":"1023-1071", "note":"Windows zooms about the pointer. Mac scroll currently pans."},
+    {"id":"modified-left", "lines":"613-646", "note":"Review Shift/Control-click inspection aliases before changing left-click orders."},
+    {"id":"box-selection", "lines":"503-558", "note":"Check delayed click, box drag and secondary-button cancellation."},
+    {"id":"group-keys", "lines":"1167-1195", "note":"Check 1–8, keypad and Alt+A in English group mode."}
+  ]
+}

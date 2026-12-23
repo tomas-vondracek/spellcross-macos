@@ -3,6 +3,7 @@
 #include "canvas.h"
 #include "../player.h"
 #include "map.h"
+#include "tactical_range_input.h"
 #include "cursors.h"
 #include "overview.h"
 #include <array>
@@ -40,6 +41,7 @@ struct Viewport {
     bool lesson = false;
     MainFrame* training = nullptr;
     int lessonStep = 0;
+    bool rightHeld = false, moveHeld = false;
     bool placement = false, drawPlacement = false;
     int nextPick = 0;
     bool slotPanel = false, writing = false, switchedLayer = false;
@@ -229,7 +231,6 @@ struct Viewport {
             if (pair && verb == "click" && overview.contains(x, y)) overview.jump(map.scroller, x, y, zoom.Percent());
             else if (input != "map" && input != "dismiss" && input != "map_right") return {};
             overview.active = false;
-            if (training && input == "map_right") lessonStep = training->AdvanceTraining(false,true);
             ui("back");
             return refresh();
         }
@@ -268,6 +269,28 @@ struct Viewport {
             }
             input = result;
             verb = "display";
+        }
+        if (verb == "held" || input == "cancel_ranges") {
+            // Physical inputs, not an overlay selected by the host. Share the
+            // Windows precedence rule and SpellMap's persistent SPACE state.
+            const bool cancel = input == "cancel_ranges";
+            if (!cancel && (input.size() != 8 || !input.starts_with("held ") ||
+                            input.find_first_not_of("01", 5) != std::string::npos)) return {};
+            const bool right = !cancel && input[5] == '1';
+            const bool move = !cancel && input[6] == '1';
+            const bool attack = !cancel && input[7] == '1';
+            const bool pressedM = move && !moveHeld, releasedRight = rightHeld && !right;
+            moveHeld = move;
+            rightHeld = right;
+            switch (RequestedRangeMode(right, move, attack, map.IsGroupMode())) {
+                case TemporaryRangeMode::Move: map.BeginTemporaryUnitRangeViewMode(SpellMap::UNIT_RANGE_MOVE); break;
+                case TemporaryRangeMode::Attack: map.BeginTemporaryUnitRangeViewMode(SpellMap::UNIT_RANGE_ATTACK); break;
+                case TemporaryRangeMode::None: map.EndTemporaryUnitRangeViewMode(); break;
+            }
+            if (training && !cancel && (pressedM || releasedRight))
+                lessonStep = training->AdvanceTraining(pressedM, releasedRight);
+            ui("range");
+            return refresh();
         }
         Hit hit;
         if (pair && (verb == "click" || verb == "hover" || verb == "inspect")) {
@@ -326,7 +349,6 @@ struct Viewport {
             return refresh();
         }
         if (input == "map") {
-            if (training) lessonStep = training->AdvanceTraining(true);
             overview.active = true;
             ui("map");
         } else if (verb == "display") {
@@ -344,7 +366,7 @@ struct Viewport {
             map.scroller.PanBy(MapPixel(x, zoom.Percent()), MapPixel(y, zoom.Percent()));
         else if (input == "bars") map.OnHUDswitchUnitHUD();
         else if (input == "layer") { map.OnHUDswitchAirLand(); switchedLayer = true; }
-        else if (input == "range") map.SetUnitRangeViewMode(SpellMap::UNIT_RANGE_INCREMENT);
+        else if (input == "range" && !map.IsGroupMode()) map.SetUnitRangeViewMode(SpellMap::UNIT_RANGE_INCREMENT);
         else if (input == "center") center(map);
         else if (input == "zoom_in" || input == "zoom_out") {
             const int old = zoom.Percent();
@@ -701,6 +723,10 @@ int RunDesktop(const std::vector<std::wstring>& args) {
             guide = std::make_unique<MainFrame>(&map,map.spelldata);
             view.training = guide.get();
             guide->trainingMessage = [&](const std::wstring& text) {
+                // The modal consumes key-ups. Reset both endpoints before
+                // blocking, without fabricating a tutorial button release.
+                view.moveHeld = view.rightHeld = false;
+                map.EndTemporaryUnitRangeViewMode();
                 view.message(map,text);
                 view.sendFrame(view.pixels);
             };

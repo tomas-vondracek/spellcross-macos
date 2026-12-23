@@ -7,7 +7,7 @@ name=spellcross-agent
 out="$PWD/local/agent"
 
 usage() {
-    echo 'Usage: ./agent.sh build | smoke | start | watch | shot | move X Y | click X Y | right X Y | key KEYSYM | logs | stop' >&2
+    echo 'Usage: ./agent.sh build | smoke | start | reference | watch | shot | move X Y | click X Y | right X Y | rdown | rup | key KEYSYM | tap KEYSYM | keydown KEYSYM | keyup KEYSYM | logs | stop' >&2
     exit 2
 }
 
@@ -37,7 +37,7 @@ watch_game() {
 }
 
 start() {
-    if [[ ! -f local/reloaded/game_data/cz/COMMON.FS || ! -f local/reloaded/Spellcross.exe ]]; then
+    if [[ ! -f local/reloaded/game_data/cz/COMMON.FS || ( ${1:-} != reference && ! -f local/reloaded/Spellcross.exe ) ]]; then
         echo 'Missing Reloaded or Czech archives. See README.md.' >&2
         exit 1
     fi
@@ -48,8 +48,12 @@ start() {
         --name "$name" --label spellcross.workspace="$PWD" "$image")
     trap 'docker stop -t 2 "$id" >/dev/null || true' EXIT
     # Copy only the program and retail assets, never a host drive or user profile.
-    (cd local/reloaded && COPYFILE_DISABLE=1 bsdtar --format=ustar -cf - Spellcross.exe ./*.dll data locales game_data/cz) |
-        docker exec -i "$id" tar -xf -
+    if [[ ${1:-} == reference ]]; then
+        python3 -B -m verification.parity.windows | docker exec -i "$id" tar -xf -
+    else
+        (cd local/reloaded && COPYFILE_DISABLE=1 bsdtar --format=ustar -cf - Spellcross.exe ./*.dll data locales game_data/cz) |
+            docker exec -i "$id" tar -xf -
+    fi
     docker exec -i "$id" tee config.ini < agent/config.ini >/dev/null
     run timeout 15 sh -c 'until xdpyinfo >/dev/null 2>&1; do sleep 0.2; done'
     docker exec -d "$id" openbox
@@ -89,7 +93,7 @@ smoke() {
 case "${1:-}" in
     build) exec docker build --platform linux/amd64 -t "$image" agent ;;
     smoke) smoke; exit ;;
-    start) start; trap - EXIT; exit ;;
+    start|reference) start "$1"; trap - EXIT; exit ;;
     watch)
         command -v ffplay >/dev/null || { echo 'Missing ffplay. Install FFmpeg first.' >&2; exit 1; }
         echo 'Waiting for the agent game. Ctrl+C cancels.'
@@ -98,7 +102,7 @@ case "${1:-}" in
             [[ -z "$current" ]] || break
             sleep 1
         done ;;
-    shot|move|click|right|key|logs|stop) ;;
+    shot|move|click|right|rdown|rup|key|tap|keydown|keyup|logs|stop) ;;
     *) usage ;;
 esac
 
@@ -118,9 +122,16 @@ case "$1" in
             click) run xdotool click 1 ;;
             right) run xdotool click 3 ;;
         esac ;;
-    key)
+    rdown) run xdotool mousedown 3 ;;
+    rup) run xdotool mouseup 3 ;;
+    key|tap|keydown|keyup)
         [[ $# == 2 && $2 =~ ^[a-zA-Z0-9_+]+$ ]] || usage
-        run xdotool key --clearmodifiers "$2" ;;
+        case "$1" in
+            key) run xdotool key --clearmodifiers "$2" ;;
+            # Preserve held buttons during a chord. --clearmodifiers releases them.
+            tap) run xdotool key "$2" ;;
+            *) run xdotool "$1" "$2" ;;
+        esac ;;
 esac
 sleep 0.4
 shot

@@ -86,6 +86,7 @@ def build(app, *, portable=False):
     # Don't replace a working app with a stale or incompatible engine.
     run(sys.executable, '-B', HERE / 'check_input.py', app)
     run(sys.executable, '-B', HERE / 'check_ui.py', app)
+    subprocess.run([sys.executable, '-B', '-m', 'verification.parity.audit', app], cwd=ROOT, check=True)
     run(sys.executable, '-B', HERE / 'check_saves.py', app)
     run(sys.executable, '-B', HERE / 'check_menu.py', app)
     run(sys.executable, '-B', HERE / 'check_media.py', app)

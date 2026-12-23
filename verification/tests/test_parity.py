@@ -1,0 +1,59 @@
+"""Synthetic interaction audit controls. No executable, Wine or retail data."""
+
+from copy import deepcopy
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from verification.parity import audit, discover
+
+
+class ParityTests(unittest.TestCase):
+    def test_catalog(self):
+        spec = audit.catalog()
+        self.assertIn('mouse-hold', {c['id'] for c in spec['cases']})
+        with tempfile.TemporaryDirectory() as root:
+            path = Path(root) / 'cases.json'
+            for steps in ([], [['r-', 'normal']], [['a+', 'attack']], [['r+', 'move'], ['r+', 'move']],
+                          [['drag', 'normal']], [['shell', 'normal']], [['space', 'unknown']]):
+                spec['cases'][0]['steps'] = steps
+                path.write_text(json.dumps(spec))
+                with self.subTest(steps=steps), self.assertRaises(ValueError):
+                    audit.catalog(path)
+
+    def test_draft_is_data(self):
+        row = dict.fromkeys(discover.FIELDS, 'candidate')
+        row['sequence'] = ['hold', 'release']
+        discover.validate([row])
+        for rows in ([row, row], [dict(row, id='../file')], [dict(row, command='attack')], [dict(row, sequence=[])]):
+            with self.assertRaises(ValueError):
+                discover.validate(rows)
+
+    def test_exact_paired_match(self):
+        steps = [('a+', 'attack'), ('m+', 'attack'), ('m-', 'attack'), ('a-', 'normal')]
+        held = ['001', '011', '001', '000']
+        mac = [dict(mode=mode, field=audit.MODES[mode], orders=['held ' + bits], accepted=True, unchanged=True)
+               for (_, mode), bits in zip(steps, held)]
+        case = dict(steps=steps, mac=mac, windows=deepcopy(mac))
+        self.assertEqual(audit.compare(case, False), 'MAC PASS')
+        self.assertEqual(audit.compare(case, True), 'MATCH')
+        for change in (dict(field='wrong'), dict(unchanged=False), dict(accepted=False), dict(mode='unknown'),
+                       dict(orders=[]), dict(orders=['held 011', 'attack 4 33 land'])):
+            altered = deepcopy(case)
+            altered['mac'][1].update(change)
+            self.assertEqual(audit.compare(altered, True), 'DIFFERENT')
+            self.assertEqual(altered['firstDifference']['index'], 1)
+        case['windows'].pop()
+        with self.assertRaises(ValueError):
+            audit.compare(case, True)
+
+    def test_failed_start_does_not_stop_another_session(self):
+        with tempfile.TemporaryDirectory() as root, patch.object(audit.subprocess, 'run', side_effect=OSError) as run:
+            try:
+                with self.assertRaises(OSError):
+                    audit.windows_run(Path(root) / 'windows', [])
+            except ImportError:
+                self.skipTest('Pillow unavailable')
+            self.assertEqual([call.args[0][-1] for call in run.call_args_list], ['reference'])

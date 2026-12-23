@@ -18,6 +18,7 @@ An independent project to bring Spellcross to Apple Silicon. The [native ARM64 p
 | Milestone | What we'll demonstrate |
 | --- | --- |
 | **Tactical interface** | The preview draws unit information, company cards, settings, objectives and messages with the original game resources. |
+| **Windows interaction parity** | [Range controls](VERIFICATION.md#tactical-interaction-parity) match Reloaded under Wine at 36 checkpoints. Continue the [source and input audit](WORKSPACE.md#tactical-parity-audit) with inspection, camera, selection, groups and other tactical interactions. |
 | **Native campaign** | The original menu starts either edition with effects and skippable cinematics. General MIDI uses the Czech music archive when supplied. Victory leads to chapter 2 with all nine strategic pages, army management, deployment and retreat. Later chapters still need full playthroughs. |
 | **Mac packaging** | The portable preview imports verified player-owned retail discs or folders. The private development bundle embeds local data. Both are ad-hoc signed for local testing. |
 | **Release validation** | Finish both campaigns, verify device audio, fullscreen and Retina on hardware, and complete licensing and distribution review. |

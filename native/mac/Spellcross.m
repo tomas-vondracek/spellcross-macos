@@ -320,6 +320,8 @@ static BOOL checkViewport(void) {
            !clickAt(tall, NSMakePoint(100, 79));
 }
 
+enum { RangeRight = 1, RangeMove = 2, RangeAttack = 4 };
+
 @interface Battlefield : NSView
 @property(nonatomic, strong) Engine *engine;
 - (void)send:(NSString *)order;
@@ -332,7 +334,10 @@ static BOOL checkViewport(void) {
     NSUInteger _movieRevision;
     NSNumber *_movieScene, *_skipMovie;
     BOOL _busy, _finished, _hovering, _overview, _inspecting, _panelClick, _smooth;
-    NSPoint _pendingPan;
+    NSPoint _pendingPan, _rightStart;
+    BOOL _rightPressed, _rightDragged, _rangeInput, _cameraInput;
+    unsigned _held;
+    NSMutableArray<NSString *> *_pendingRanges;
     NSString *_queuedOrder, *_lastHover, *_normalStatus;
     NSDictionary<NSString *, NSCursor *> *_cursors;
 }
@@ -340,6 +345,7 @@ static BOOL checkViewport(void) {
 - (BOOL)acceptsFirstResponder { return YES; }
 - (instancetype)initWithFrame:(NSRect)rect {
     if (!(self = [super initWithFrame:rect])) return nil;
+    _pendingRanges = [NSMutableArray array];
     [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
         options:NSTrackingInVisibleRect | NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved |
                 NSTrackingCursorUpdate | NSTrackingActiveInKeyWindow owner:self userInfo:nil]];
@@ -349,6 +355,25 @@ static BOOL checkViewport(void) {
     _status.lineBreakMode = NSLineBreakByTruncatingTail;
     [self addSubview:_status];
     return self;
+}
+- (void)viewWillMoveToWindow:(NSWindow *)window {
+    NSNotificationCenter *center = NSNotificationCenter.defaultCenter;
+    [center removeObserver:self name:NSWindowDidResignKeyNotification object:self.window];
+    if (window) [center addObserver:self selector:@selector(lostFocus:) name:NSWindowDidResignKeyNotification object:window];
+    [super viewWillMoveToWindow:window];
+}
+- (void)lostFocus:(NSNotification *)note {
+    _queuedOrder = nil;
+    _pendingPan = NSZeroPoint;
+    [self cancelRanges];
+}
+- (BOOL)resignFirstResponder {
+    [self lostFocus:nil];
+    return [super resignFirstResponder];
+}
+- (void)setFrameSize:(NSSize)size {
+    if (_rightPressed && !NSEqualSizes(size, self.frame.size)) [self cancelRanges];
+    [super setFrameSize:size];
 }
 - (void)viewDidChangeBackingProperties {
     [super viewDidChangeBackingProperties];
@@ -426,7 +451,12 @@ static BOOL checkViewport(void) {
     }
     [self send:hover];
 }
-- (void)mouseMoved:(NSEvent *)event { [self trackPointer]; }
+- (void)mouseMoved:(NSEvent *)event {
+    // A non-drag motion after an interrupted gesture is not a right-up: it
+    // must not inspect the new tile or satisfy a tutorial release gate.
+    if (_rightPressed) [self cancelRanges];
+    [self trackPointer];
+}
 - (void)mouseEntered:(NSEvent *)event { [self trackPointer]; }
 - (void)cursorUpdate:(NSEvent *)event { _lastHover = nil; [self trackPointer]; }
 - (void)mouseExited:(NSEvent *)event { [self applyCursor:NSCursor.arrowCursor]; [self trackPointer]; }
@@ -440,20 +470,26 @@ static BOOL checkViewport(void) {
     [self applyCursor:_cursors[cursor] ?: NSCursor.arrowCursor];
     if (_overlay.length) { _status.stringValue = _normalStatus; return; }
     NSDictionary *unit = visibleUnit(state, ui[@"unit"]);
-    NSDictionary *buttons = @{@"map":@"Map (M)", @"layer":@"Switch ground / air priority", @"roster":@"Company list",
+    NSDictionary *buttons = @{@"map":@"Map (O)", @"layer":@"Switch ground / air priority", @"roster":@"Company list",
         @"end_turn":@"End turn (Return)", @"bars":@"Toggle unit indicators", @"info":@"Inspect a unit (I)",
         @"settings":@"Battlefield settings (S)", @"leave":@"Leave mission…", @"heal":@"Heal (H)",
         @"next":@"Next unit (N)", @"unused":@"Next unit with AP", @"special":@"Special action"};
     if (_inspecting) _status.stringValue = @"Click a unit to inspect it   ·   Esc cancels";
-    else if (unit) _status.stringValue = [NSString stringWithFormat:@"%@   ·   %@ active   ·   %@ wounded   ·   Right-click for info",
+    else if (unit) _status.stringValue = [NSString stringWithFormat:@"%@   ·   %@ active   ·   %@ wounded   ·   Shift-right-click for info",
                                          unit[@"name"], unit[@"men"], unit[@"wounded"]];
     else _status.stringValue = buttons[ui[@"action"]] ?: _normalStatus;
 }
 - (void)settled:(NSDictionary *)reply {
-    BOOL hover = _hovering;
-    _busy = _hovering = NO;
+    BOOL hover = _hovering, range = _rangeInput;
+    _busy = _hovering = _rangeInput = _cameraInput = NO;
     NSDictionary *state = reply[@"state"];
     NSUInteger revision = ++_movieRevision;
+    if (range && ![state[@"phase"] isEqual:@"player"]) {
+        _rightPressed = NO;
+        _held = 0;
+        [_pendingRanges removeAllObjects];
+        _queuedOrder = nil;
+    }
     if ([state[@"phase"] isEqual:@"movie"]) {
         _overlay = @"movie";
         _pendingPan = NSZeroPoint;
@@ -502,10 +538,18 @@ static BOOL checkViewport(void) {
         _smooth = [ui[@"smooth"] boolValue];
         self.needsDisplay = YES;
     }
-    if (hover) {
+    if (hover || range) {
+        if (_pendingRanges.count) {
+            NSString *next = _pendingRanges.firstObject;
+            [_pendingRanges removeObjectAtIndex:0];
+            [self send:next];
+            return;
+        }
         NSString *order = _queuedOrder;
         _queuedOrder = nil;
         if (order) { [self send:order]; return; }
+    }
+    if (hover) {
         [self flushPan];
         if (_busy) return;
         // Sample again instead of replaying motion events from an old viewport.
@@ -538,7 +582,7 @@ static BOOL checkViewport(void) {
     if ([panel isEqual:@"loaded"]) _normalStatus = [@"Loaded   ·   " stringByAppendingString:_normalStatus];
     if ([panel isEqual:@"load_failed"]) _normalStatus = @"Cannot load this slot. Your game is unchanged.";
     if ([panel isEqual:@"save_failed"]) _normalStatus = @"Cannot save. Check available disk space and permissions.";
-    _status.stringValue = _overview ? @"Map   ·   Click to travel   ·   Esc or M to return" : _normalStatus;
+    _status.stringValue = _overview ? @"Map   ·   Click to travel   ·   Esc or O to return" : _normalStatus;
     if (_overview) { _pendingPan = NSZeroPoint; [self trackPointer]; return; }
     if ([panel isEqual:@"close"]) { [self.window performClose:nil]; return; }
     if ([panel isEqual:@"info"]) _inspecting = !_inspecting;
@@ -563,13 +607,25 @@ static BOOL checkViewport(void) {
         if (![order isEqual:@"dismiss"] && ![order isEqual:@"accept"] && ![order hasPrefix:@"click "]) return;
         if (_busy) { _skipMovie = _movieScene; return; }
     }
+    BOOL range = [order hasPrefix:@"held "] || [order isEqual:@"cancel_ranges"] || [order isEqual:@"range"];
+    BOOL hover = [order hasPrefix:@"hover "];
+    BOOL camera = [order hasPrefix:@"pan "] || [order hasPrefix:@"zoom_"];
+    // Never replay a hit against a camera different from the one clicked.
+    if (_cameraInput && !range) return;
+    // A rapid release must survive both its own down reply and a preceding
+    // hover. Keep the existing single-click limit; never replay gameplay orders.
+    if (!range && !hover && !camera && (_held || _rightPressed)) [self cancelRanges];
     if (_busy) {
-        // Coalesce pointer motion, but never lose a click behind its own hover.
-        if (_hovering && !_queuedOrder) _queuedOrder = order;
+        if (_hovering || _rangeInput) {
+            if (range) [_pendingRanges addObject:order];
+            else if (!_queuedOrder) _queuedOrder = order;
+        }
         return;
     }
     _busy = YES;
-    _hovering = [order hasPrefix:@"hover "];
+    _cameraInput = camera;
+    _rangeInput = range || (camera && _held);
+    _hovering = hover;
     _lastHover = _hovering ? order : nil;
     if (!_hovering && ![order isEqual:@"video"]) {
         if ([self currentHit]) [self applyCursor:_cursors[@"wait"]];
@@ -597,12 +653,51 @@ static BOOL checkViewport(void) {
     }
     [self send:order];
 }
+- (BOOL)canPreview {
+    // Limit new presses, never remove an existing transition: cancel and
+    // release have different tutorial semantics. At most three ups remain.
+    return [_phase isEqual:@"player"] && !_overview && !_overlay.length && !_queuedOrder &&
+        _pendingRanges.count < 24 && (!_busy || _hovering || _rangeInput);
+}
+- (void)cancelRanges {
+    _rightPressed = NO;
+    if (!_held) return;
+    _held = 0;
+    [self send:@"cancel_ranges"];
+}
+- (void)setRangeInput:(unsigned)bit down:(BOOL)down {
+    unsigned next = down ? _held | bit : _held & ~bit;
+    if (_held == next) return;
+    _held = next;
+    [self send:[NSString stringWithFormat:@"held %d%d%d", !!(next & RangeRight), !!(next & RangeMove), !!(next & RangeAttack)]];
+}
 - (void)rightMouseDown:(NSEvent *)event {
     if (_overview || _overlay.length) { [self send:_overview ? @"map_right" : @"dismiss"]; return; }
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     NSString *hit = clickAt(self.bounds.size, p);
-    NSString *verb = [_phase isEqual:@"strategy"] ? @"secondary" : @"inspect";
-    if (hit) [self send:[verb stringByAppendingString:[hit substringFromIndex:5]]];
+    if (!hit) return;
+    if ([_phase isEqual:@"strategy"]) { [self send:[@"secondary" stringByAppendingString:[hit substringFromIndex:5]]]; return; }
+    if (![self canPreview]) return;
+    if (_rightPressed) [self cancelRanges];
+    _rightStart = p;
+    _rightPressed = YES;
+    _rightDragged = NO;
+    [self setRangeInput:RangeRight down:!_inspecting && !(event.modifierFlags & NSEventModifierFlagShift)];
+}
+- (void)rightMouseDragged:(NSEvent *)event {
+    if (!_rightPressed) return;
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    if (fabs(p.x - _rightStart.x) >= 6 || fabs(p.y - _rightStart.y) >= 6) _rightDragged = YES;
+    [self trackPointer];
+}
+- (void)rightMouseUp:(NSEvent *)event {
+    if (!_rightPressed) return;
+    _rightPressed = NO;
+    [self setRangeInput:RangeRight down:NO];
+    if (!(event.modifierFlags & NSEventModifierFlagShift) || _rightDragged || ![self canPreview]) return;
+    NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
+    NSString *hit = clickAt(self.bounds.size, p);
+    if (hit) [self send:[@"inspect" stringByAppendingString:[hit substringFromIndex:5]]];
 }
 - (void)flushPan {
     if (_busy || _finished) return;
@@ -627,6 +722,12 @@ static BOOL checkViewport(void) {
     _pendingPan.x -= gain * event.scrollingDeltaX;
     _pendingPan.y -= gain * event.scrollingDeltaY;
     [self flushPan];
+}
+- (void)keyUp:(NSEvent *)event {
+    NSString *key = event.charactersIgnoringModifiers.lowercaseString;
+    if ([key isEqual:@"m"]) [self setRangeInput:RangeMove down:NO];
+    else if ([key isEqual:@"a"]) [self setRangeInput:RangeAttack down:NO];
+    else [super keyUp:event];
 }
 - (void)keyDown:(NSEvent *)event {
     if (!event.charactersIgnoringModifiers.length) return;
@@ -668,7 +769,10 @@ static BOOL checkViewport(void) {
             else if (!_inspecting && !event.isARepeat) [self send:@"menu"];
             else { _inspecting = NO; _lastHover = nil; [self trackPointer]; }
             break;
-        case 'm': if (!event.isARepeat) [self send:@"map"]; break;
+        case 'm': case 'a':
+            if (!event.isARepeat && [self canPreview]) [self setRangeInput:key == 'm' ? RangeMove : RangeAttack down:YES];
+            break;
+        case 'o': if (!event.isARepeat) [self send:@"map"]; break;
         case 's': if (!event.isARepeat) [self send:@"settings"]; break;
         case 'i': if (!event.isARepeat) [self send:@"info"]; break;
         case 'c': [self send:@"center"]; break;
@@ -676,7 +780,11 @@ static BOOL checkViewport(void) {
         case 't': if (!event.isARepeat) [self send:@"report"]; break;
         case 'k': if (!event.isARepeat) [self send:@"save_menu"]; break;
         case 'l': if (!event.isARepeat) [self send:@"load_menu"]; break;
-        case ' ': if (!event.isARepeat) [self send:@"range"]; break;
+        case ' ':
+            if (!event.isARepeat && [self canPreview] && !_inspecting &&
+                !(event.modifierFlags & (NSEventModifierFlagShift | NSEventModifierFlagControl |
+                                         NSEventModifierFlagOption | NSEventModifierFlagCommand))) [self send:@"range"];
+            break;
         case 'h': if (!event.isARepeat) [self send:@"heal"]; break;
         case '\r': if (!event.isARepeat) [self send:@"end_turn"]; break;
         default: [super keyDown:event];

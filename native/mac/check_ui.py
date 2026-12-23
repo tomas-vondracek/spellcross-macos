@@ -21,7 +21,7 @@ def step(*events, capture=0):
 STEPS = {
     'opening': step(capture=1),
     'enemy': step(['move', 445, 96], capture=1),
-    'inspect': step(['right', 445, 96], capture=1),
+    'inspect': step(['shiftright', 445, 96], capture=1),
     'enemy_text': step(['key', 'i'], capture=1),
     'turn_page': step(['key', '\uf703'], capture=1),
     'close_card': step(['click', 633, 484]),
@@ -31,7 +31,7 @@ STEPS = {
     'shift_close': step(['key', '\x1b']),
     'terrain': step(['move', 545, 216]),
     'fog': step(['move', 8, 8]),
-    'sprite': step(['right', 445, 60]),
+    'sprite': step(['shiftright', 445, 60]),
     'sprite_close': step(['right', 445, 96]),
     'cleared': step(['move', 10, 680], capture=1),
     'info': step(['click', 730, 624]),
@@ -67,9 +67,9 @@ STEPS = {
     'map': step(['click', 685, 580], capture=1),
     'blocked': step(['key', '\r'], ['key', 'h']),
     'back': step(['key', '\x1b']),
-    'shortcut': step(['move', 685, 580], ['key', 'm']),
+    'shortcut': step(['move', 685, 580], ['key', 'o']),
     'dismiss': step(['right', 540, 310]),
-    'travel': step(['key', 'm']),
+    'travel': step(['key', 'o']),
     'jump': step(['click', 540, 310], capture=1),
     'double': step(['double', 540, 310]),
     'center': step(['key', 'c']),
@@ -77,10 +77,10 @@ STEPS = {
     'reset': step(['key', '-'], capture=1),
     'wide': step(['size', 1400, 696], ['move', 100, 96], capture=1),
     'margin': step(['click', 100, 96]),
-    'offset': step(['right', 600, 96]),
+    'offset': step(['shiftright', 600, 96]),
     'offset_close': step(['key', '\x1b']),
     'tall': step(['size', 1090, 856], ['move', 10, 40], capture=2),
-    'scaled': step(['move', 445, 176], ['right', 445, 176]),
+    'scaled': step(['move', 445, 176], ['shiftright', 445, 176]),
     'scaled_close': step(['key', '\x1b']),
     'macbook': step(['size',1512,982], ['move',618,151], capture=2),
     'full_margin': step(['click',618,4]),
@@ -91,16 +91,16 @@ STEPS = {
 }
 
 
-def run_view(app):
+def run_view(app, steps=STEPS):
     exe = app.resolve() / 'Contents/MacOS/Spellcross'
     # Old launchers opened the regular window when given an unknown flag.
     require(b'--ui-probe\0' in exe.read_bytes(), 'launcher lacks offscreen UI support; rebuild first')
-    commands = ''.join(json.dumps(s) + '\n' for s in STEPS.values()).encode()
+    commands = ''.join(json.dumps(s) + '\n' for s in steps.values()).encode()
     with tempfile.TemporaryDirectory(prefix='Spellcross view ') as cwd:
         run = subprocess.run([exe, '--ui-probe'], cwd=cwd, timeout=70,
                              input=commands, stdout=subprocess.PIPE)
     lines = run.stdout.splitlines()
-    names = list(STEPS)
+    names = list(steps)
     require(not run.returncode and len(lines) == len(names),
             f'UI probe exit {run.returncode} after {len(lines)} steps; next: {names[len(lines):][:1]}')
     return {name: json.loads(line) for name, line in zip(names, lines)}
@@ -171,6 +171,57 @@ def check_pixels(results):
             '2x: misplaced enemy health bar')
 
 
+def check_gestures(app):
+    # Stress input delivered before engine replies. These are Mac-only cases,
+    # separate from the settled Windows/Wine comparisons.
+    space = ['key', ' ']
+    rows = run_view(app, {
+        'idle': step(['move', 445, 96], capture=1),
+        'normal-down': step(['rdown', 445, 96], capture=1),
+        'normal-up': step(['rup', 445, 96], capture=1),
+        'shift-down': step(['shift_rdown', 445, 96]),
+        'drag': step(['shift_rdrag', 451, 96], ['shift_rdrag', 445, 96]),
+        'drag-up': step(['shift_rup', 445, 96], capture=1),
+        'rapid': step(['move', 540, 300], ['rdown', 540, 300], ['rup', 540, 300]),
+        'press': step(['keydown', 'a'], ['repeat', 'a']),
+        'camera': step(['key', '\uf703'], ['click', 445, 96], ['keyup', 'a']),
+        'recenter': step(['key', 'c']),
+        'zoom': step(['rdown', 445, 96], ['key', '+']),
+        'release': step(['rup', -10, -10]),
+        'reset': step(['key', '-']),
+        'orphan': step(['rdown', 445, 96], ['move', 445, 96]),
+        'blur': step(['keydown', 'm'], ['click', 445, 96], ['blur']),
+        'clear': step(['keyup', 'm'], ['repeat', ' ']),
+        'attack': step(['keydown', 'a'], capture=1),
+        'release-a': step(['keyup', 'a']),
+        'burst': step(space, *([['key', 'm']] * 8), space, capture=1),
+        'restored': step(space, capture=1),
+        'saturated': step(*([['key', 'a']] * 16), capture=1),
+    })
+    def orders(name):
+        return [r['order'] for r in rows[name]['responses'] if not r['order'].startswith('hover ')]
+
+    def field(name):
+        with Image.open(io.BytesIO(base64.b64decode(rows[name]['png']))) as image:
+            return image.crop((0, 0, 1090, 526)).tobytes()
+
+    for name, row in rows.items():
+        require(row['state'] == rows['idle']['state'], f'{name}: gesture issued gameplay order')
+        require(all(r['ok'] and not r['ui'].get('overlay') for r in row['responses']), f'{name}: rejected or opened panel')
+    for name, expected in {
+        'shift-down': [], 'drag': [], 'drag-up': [], 'rapid': ['held 100', 'held 000'],
+        'press': ['held 001'], 'camera': ['pan 96 0', 'held 000'], 'zoom': ['held 100', 'zoom_in'],
+        'release': ['held 000'], 'orphan': ['held 100', 'cancel_ranges'],
+        'blur': ['held 010', 'cancel_ranges'], 'clear': [],
+    }.items():
+        require(orders(name) == expected, f'{name}: {orders(name)}')
+    require(field('normal-down') != field('idle') == field('normal-up') == field('drag-up'), 'RMB on enemy')
+    require(field('attack') == field('burst') != field('restored'), 'Space lost a queued release')
+    require(field('restored') == field('saturated') and orders('saturated')[-1] == 'held 000',
+            'queue saturation lost the last release')
+    print(f'PASS: {len(rows)} AppKit gesture stress steps')
+
+
 def check(app, evidence=False):
     results = run_view(app)
     if evidence:
@@ -223,6 +274,7 @@ def check(app, evidence=False):
     require(end['turn'] == 2 and has_unit(end, 'friendly', selected=True, ap=71, x=5, y=37),
             'enemy turn or busy input suppression failed')
     check_pixels(results)
+    check_gestures(app)
     print(f'PASS: {len(results)} offscreen AppKit steps, {sum("png" in r for r in results.values())} view renders')
 
 
