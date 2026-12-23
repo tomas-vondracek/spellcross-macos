@@ -9,6 +9,8 @@
 #include <clocale>
 #include "overlays.h"
 #include "slots.h"
+#include "menu.h"
+#include "main.h"
 #include <chrono>
 #include <iostream>
 #include <sstream>
@@ -32,7 +34,11 @@ struct Viewport {
     GameSlots slots;
     bool slotPanel = false, writing = false, switchedLayer = false;
     bool fastCheck = std::getenv("SC_FAST_PROBE") != nullptr;
-    int confirm = -1;
+    int confirm = -1, menuRow = -1;
+    std::unique_ptr<MainMenu> menu;
+    bool paused = false, startup = false;
+    std::vector<uint8_t> behindMenu;
+    std::vector<std::wstring> intro;
     Clock::time_point next{};
     bool focusNext = false;
     std::string preview;
@@ -136,7 +142,7 @@ struct Viewport {
             throw std::runtime_error("cannot render battlefield");
         if (pixels.size() != FrameBytes) throw std::runtime_error("wrong frame size");
         if (!overlays.panel.empty()) overlays.render(map, pixels);
-        sendFrame(pixels);
+        if (!startup) sendFrame(pixels);
     }
 
     Hit pick(SpellMap& map, int x, int y, const CanOrder& allowed) const {
@@ -186,7 +192,7 @@ struct Viewport {
     void ui(const std::string& panel, const Hit& hit = {}) const {
         const auto& settings = Current();
         std::cout << "{\"desktop\":{\"panel\":" << jsonString(panel) << ",\"cursor\":" << jsonString(hit.cursor)
-                  << ",\"overlay\":" << jsonString(slotPanel ? "slots" : overlays.panel)
+                  << ",\"overlay\":" << jsonString(slotPanel ? "slots" : menu ? "menu" : overlays.panel)
                   << ",\"unit\":" << jsonString(overlays.panel == "inspect" ? overlays.inspected() : hit.unit)
                   << ",\"action\":" << jsonString(hit.action)
                   << ",\"gamma\":" << int(settings.gamma * 10 + 0.5) << ",\"shadows\":" << int(settings.original_shadows)
@@ -224,6 +230,7 @@ struct Viewport {
             }
             const bool choice = overlays.panel == "choice";
             overlays.panel.clear();
+            if (result == "close" && allowed("confirm_retreat")) return "confirm_retreat";
             if (result == "close" || result == "dismiss") { ui(result); return refresh(); }
             if (result == "save_menu" || result == "load_menu") {
                 refresh();
@@ -359,6 +366,85 @@ struct Viewport {
         if (!slots.replaying) sendFrame(pixels);
     }
 
+    void mission(SpellMap& map, bool opening) {
+        if (opening) {
+            map.m_start_text_pending = false;
+            if (slots.replaying) return;
+            preview.clear();
+            pixels.clear();
+            render(map);
+            auto* texts = map.spelldata->texts;
+            if (texts && !map.params.start_text.empty()) {
+                if (auto* text = texts->GetText(map.params.start_text)) message(map, text->text);
+            }
+            for (const auto& text : intro) message(map,text);
+            intro.clear();
+        } else if (!slots.replaying) {
+            auto& end = map.m_mission_end_req;
+            if (end.text) message(map, end.text->text);
+        }
+    }
+
+    // Keep the live map and the last presented surface while paused. A fresh
+    // campaign requested during play is opened in a separate candidate child.
+    void mainMenu(SpellMap& map, const std::string& line) {
+        const bool cz = map.spelldata->GetTextLanguage() == SpellLang::CZE;
+        if (!menu) {
+            paused = !startup;
+            startup = false;
+            behindMenu = std::move(pixels);
+            menu = std::make_unique<MainMenu>();
+            menuRow = -1;
+            strategic(menu->draw(menuRow));
+            ui("menu");
+            return;
+        }
+        std::istringstream parser(line);
+        std::string verb;
+        int x, y;
+        constexpr int width = 640*CanvasHeight/480, left = (CanvasWidth-width)/2;
+        int row = -1;
+        if ((parser >> verb >> x >> y) && x >= left && x < left+width && y >= 0 && y < CanvasHeight)
+            row = menu->hit((x-left)*640/width,y*480/CanvasHeight);
+        if (verb == "hover") {
+            if (menuRow != row) { menuRow = row; strategic(menu->draw(row)); }
+            ui("hover", {"", row >= 0 ? "button" : "pointer", {}});
+            return;
+        }
+        if (line == "accept") row = menuRow < 0 ? (paused ? 1 : 0) : menuRow;
+        else if (line == "dismiss" && paused) row = 1;
+        else if (verb != "click") row = -1;
+        if (row == 0 && paused) {
+            if (message(map, cz ? L"Zahájit novou hru? Neuložený postup bude ztracen." :
+                                  L"Start a new game? Unsaved progress will be lost.", true)) {
+                ui("new_game");
+                return;
+            }
+            sendFrame(pixels);
+        } else if (row == 0 || (row == 1 && paused)) {
+            menu.reset();
+            pixels = std::move(behindMenu);
+            if (!paused) mission(map,true);
+            sendFrame(pixels);
+            ui("back");
+            return;
+        } else if (row == 1 || row == 2) {
+            int latest = row == 1 ? slots.latest() : -1;
+            storage(map,latest < 0 ? "load_menu" : "restore " + std::to_string(latest));
+            return;
+        } else if (row == (cz ? 5 : 6)) {
+            if (!paused || message(map, cz ? L"Ukončit hru bez uložení?" : L"Quit without saving?", true)) {
+                ui("close");
+                return;
+            }
+            sendFrame(pixels);
+        } else if (row >= 3) {
+            message(map, cz ? L"Video není k dispozici." : L"Video unavailable.");
+            sendFrame(pixels);
+        }
+        ui("menu");
+    }
+
     void slotScreen(SpellMap& map) const {
         auto copy = pixels;
         const bool cz = map.spelldata->GetTextLanguage() == SpellLang::CZE;
@@ -430,6 +516,17 @@ int RunDesktop(const std::vector<std::wstring>& args) {
     campaign.mode = args[7];
     auto& slots = view.slots;
     slots.start(campaign);
+    view.startup = slots.retail && !slots.replaying;
+    if (slots.retail) campaign.progress.newGame = [](SpellMap& map) {
+        auto path = fs::absolute("temp/COMMON/M01_01A.DEF").wstring();
+        if (map.Load(path, map.spelldata)) throw std::runtime_error("cannot start M01_01A: " + map.GetLastError());
+        map.SetGamma(Current().gamma);
+        MainFrame controller(&map,map.spelldata);
+        controller.StartTacticalGame();
+        if (map.unit_view->WaitIdle() || !map.RefreshSelectedMovePreview())
+            throw std::runtime_error("cannot prepare opening mission");
+        map.m_start_text_pending = false;
+    };
     if (slots.replaying) {
         std::string first;
         if (!std::getline(std::cin,first) || first != "observe") return 2;
@@ -444,14 +541,29 @@ int RunDesktop(const std::vector<std::wstring>& args) {
         for (auto file : {"cs.lang", "en.lang"}) fs::copy_file(aux.parent_path()/"locales"/file,fs::path("locales")/file);
         map.SetMessageInterface([&](SpellTextRec* text, bool question, std::function<void(bool)> done) {
             if (slots.replaying && question) throw std::runtime_error("unexpected saved prompt");
-            const bool answer = !slots.replaying && text && view.message(map, text->text, question);
+            if (view.startup && !question && text) view.intro.push_back(text->text);
+            const bool answer = !slots.replaying && !view.startup && text && view.message(map, text->text, question);
             if (done) done(answer);
         }, [] { return false; });
+        // Resolve initial sight triggers before accepting orders. The Czech
+        // opener has no T01_01A.S; its first text is a SeePlace event.
+        if (slots.retail && !campaign.progress.resume) advance(ReplayAction::Unit);
         DesktopChannel driver;
         bool stable = false;
         driver.input = [&](std::string& line) {
             while (slots.input(line)) {
-                if (slots.replaying || !stable || !view.overlays.panel.empty() || view.overview.active || !view.storage(map,line)) return true;
+                if (slots.replaying || !view.overlays.panel.empty() || view.overview.active) return true;
+                if (view.startup && line == "begin") {
+                    view.startup = false;
+                    view.mission(map,true);
+                    view.sendFrame(view.pixels);
+                    line = "observe";
+                    return true;
+                }
+                if (!view.slotPanel && (view.startup || view.menu || (stable && line == "menu"))) {
+                    view.mainMenu(map,line);
+                    if (slots.state.empty()) { line = "observe"; return true; }
+                } else if ((!stable && !view.menu) || !view.storage(map,line)) return true;
                 slots.pending.clear();
                 replyToPlayer(slots.state,true);
             }
@@ -476,6 +588,7 @@ int RunDesktop(const std::vector<std::wstring>& args) {
             slots.pending = view.switchedLayer ? "layer" : order;
             return order;
         };
+        driver.mission = [&](SpellMap& battle, bool opening) { view.mission(battle,opening); };
         driver.checkpoint = [&](bool ready) { slots.strategy(ready); };
         driver.strategy = [&](const wxImage& image) { view.strategic(image); view.focusNext = true; };
         desktopChannel = &driver;

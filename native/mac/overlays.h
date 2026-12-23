@@ -19,7 +19,7 @@ class Overlays {
     std::vector<MapUnit*> roster; // only during a paused, modal selection
     int page = 0, columns = 0, perPage = 0;
     int gamma = 13;
-    bool shadows = true, smooth = true;
+    bool shadows = true, smooth = true, retreat = false;
     int speeds[2]{};
     static constexpr int settingsX = 218, settingsY = 79;
     static constexpr int cols = 6;
@@ -109,6 +109,7 @@ public:
         return true;
     }
     bool open(SpellMap& map, const std::string& kind, const std::string& target, const CanOrder& allowed) {
+        if (kind == "leave") retreat = allowed("confirm_retreat");
         if (kind == "inspect" && !dossier.open(map, target)) return false;
         if (kind == "settings") {
             auto* frame = map.spelldata->gres.wm_map_opt_frame;
@@ -153,8 +154,13 @@ public:
             const bool cz = map.spelldata->GetTextLanguage() == SpellLang::CZE;
             RetailPanel p(map,450,132);
             p.frame();
-            p.label(15, 20, 420, 22, cz ? L"Ukončit misi?" : L"Leave mission?");
-            p.label(15, 46, 420, 22, cz ? L"Neuložený postup bude ztracen." : L"Unsaved progress will be lost.");
+            if (retreat) {
+                p.label(15, 20, 420, 22, cz ? L"Ustoupit z boje?" : L"Retreat from battle?");
+                p.label(15, 46, 420, 22, cz ? L"Jednotky mimo startovní pole budou ztraceny." : L"Units outside START squares will be lost.");
+            } else {
+                p.label(15, 20, 420, 22, cz ? L"Ukončit misi?" : L"Leave mission?");
+                p.label(15, 46, 420, 22, cz ? L"Neuložený postup bude ztracen." : L"Unsaved progress will be lost.");
+            }
             p.label(25, 82, 190, 24, cz ? L"[ Ne ]" : L"[ No ]", 232);
             p.label(235, 82, 190, 24, cz ? L"[ Ano ]" : L"[ Yes ]", 253);
             p.blit(image, boxX, boxY);

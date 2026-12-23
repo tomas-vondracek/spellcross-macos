@@ -14,7 +14,8 @@
 class GameSlots {
     using Path = std::filesystem::path;
     static constexpr size_t limit = 16*1024*1024;
-    static constexpr std::string_view magic = "SC-MAC-1 CZ 197 original";
+    static constexpr std::string_view fixture = "SC-MAC-1 CZ 197 original";
+    static constexpr std::string_view campaignHeader = "SC-MAC-2 CZ 197 original DEF";
     Path directory;
     std::vector<std::string> moves;
     size_t cursor = 0;
@@ -47,7 +48,9 @@ class GameSlots {
         std::istringstream input(bytes);
         std::string header;
         uint64_t check;
-        require(std::getline(input, header) && header == magic && (input >> check) && input.get() == '\n');
+        require(std::getline(input, header) && (header == fixture || header == campaignHeader) &&
+                (input >> check) && input.get() == '\n');
+        retail = header == campaignHeader;
         require(checksum(std::string_view(bytes).substr(size_t(input.tellg()))) == check);
         size_t count, baseSize, publicSize;
         require((input >> count >> baseSize >> publicSize >> std::quoted(streams)) && input.get() == '\n' &&
@@ -61,7 +64,7 @@ class GameSlots {
         require(!base.empty() || !moves.empty() || expected.starts_with(R"({"phase":"player")"));
     }
 public:
-    bool replaying = false, writable = true;
+    bool replaying = false, writable = true, retail = std::getenv("SC_RETAIL") != nullptr;
     std::string pending, state;
     int restore = -1;
     void start(CampaignSave& campaign) {
@@ -85,6 +88,16 @@ public:
     bool available(int number) const {
         std::error_code ec;
         return !directory.empty() && std::filesystem::is_regular_file(std::filesystem::symlink_status(path(number),ec));
+    }
+    int latest() const {
+        std::filesystem::file_time_type newest = std::filesystem::file_time_type::min();
+        int found = -1;
+        for (int i=0; i<=4; ++i) if (available(i)) {
+            std::error_code ec;
+            const auto time = std::filesystem::last_write_time(path(i), ec);
+            if (!ec && time > newest) { newest = time; found = i; }
+        }
+        return found;
     }
     std::wstring description(int number) const {
         try {
@@ -113,7 +126,7 @@ public:
             const auto tmp = dest.string()+".tmp."+std::to_string(getpid());
             struct Cleanup { Path file; ~Cleanup(){ std::error_code ec; std::filesystem::remove(file, ec); } } cleanup{tmp};
             std::ofstream out(tmp, std::ios::binary | std::ios::noreplace);
-            out << magic << '\n' << checksum(body) << '\n' << body;
+            out << (retail ? campaignHeader : fixture) << '\n' << checksum(body) << '\n' << body;
             out.close();
             if (!out) return false;
             std::filesystem::rename(tmp, dest);

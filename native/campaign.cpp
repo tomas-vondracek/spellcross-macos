@@ -352,7 +352,9 @@ class CampaignSession {
                 throw std::runtime_error("unexpected deployed company");
         if (!missing.empty()) throw std::runtime_error("missing deployed company");
         frame.m_pendingMission.verified_roster = true;
+        if (desktopChannel) desktopChannel->mission(map, true);
         if (!PlayBattle(map, advance, true, [&] { controller.OnTacticalRetreat(); })) return false;
+        if (desktopChannel) desktopChannel->mission(map, false);
         SpellMap::MissionEndRequest end;
         if (!map.ConsumeMissionEndRequest(end)) throw std::runtime_error("lost battle result");
         if (end.campaign_defeat) {
@@ -697,6 +699,7 @@ void CheckChapterTransfers(SpellMap& map, const ReplayAdvance& advance, Campaign
 void PlayCampaign(SpellMap& map, const ReplayAdvance& advance, CampaignSave& slot, bool spectate) {
     if (!slot.progress.resume) {
         if (!PlayBattle(map, advance, true)) return;
+        if (desktopChannel) desktopChannel->mission(map, false);
         SpellMap::MissionEndRequest end;
         if (!map.ConsumeMissionEndRequest(end)) throw std::runtime_error("missing mission result");
         if (!end.success || end.campaign_defeat) {

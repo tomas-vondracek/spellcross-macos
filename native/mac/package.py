@@ -76,6 +76,7 @@ def build(app):
     run(sys.executable, '-B', HERE / 'check_input.py', app)
     run(sys.executable, '-B', HERE / 'check_ui.py', app)
     run(sys.executable, '-B', HERE / 'check_saves.py', app)
+    run(sys.executable, '-B', HERE / 'check_menu.py', app)
 
 
 if __name__ == '__main__':

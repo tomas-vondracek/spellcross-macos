@@ -25,5 +25,6 @@ struct DesktopChannel {
     TranslateOrder tactical;
     std::function<void(bool)> checkpoint;
     std::function<void(const wxImage&)> strategy;
+    std::function<void(SpellMap&, bool)> mission;
 };
 inline thread_local DesktopChannel* desktopChannel = nullptr;

@@ -1,10 +1,12 @@
 diff --git a/docs/legal/CHANGES.md b/docs/legal/CHANGES.md
-index 8df9e48c906868ab4a02cf1e735c29a0e90c603e..e247da29b4cf4de0799cb579d2af8eae5544eec5 100644
+index 8df9e48c906868ab4a02cf1e735c29a0e90c603e..7a4719a7bac3f32a209464d315860291775a3721 100644
 --- a/docs/legal/CHANGES.md
 +++ b/docs/legal/CHANGES.md
-@@ -1,5 +1,35 @@
+@@ -1,5 +1,37 @@
  # Changes to Covered Code
  
++- 2026-12-23: Independent macOS campaign startup derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Allow the native desktop to start the tactical driver from the retail mission definition via an optional callback. Replay fixtures retain the existing file loader and idle-state checks.
++
 +- 2026-12-23: Independent macOS tactical UI derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Share the original unit dossier's INFO.FS decoder, layout, statistics and research restrictions with a windowless wxImage surface. Restrict inspected enemy data to visible strength and type, share special-action eligibility checks and drain synchronous mission notifications.
 +
 +- 2026-12-22: Independent macOS tactical preview derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Restrict the air/ground HUD switch to live friendly roster members on the opposite layer of the selected square. Keep the current unit selected when a loaded render chain contains a duplicate.
@@ -4411,7 +4413,7 @@ index 2ba0fb36d3515d036ef1d56784878a03d4498d1e..91fc763c00c483c8343575ae07c520f9
  		// === Special action ===
  
 diff --git a/spellcross-remaster-main/source/tactical_replay.cpp b/spellcross-remaster-main/source/tactical_replay.cpp
-index 20329add80abd64a98eb57e50b225f38b3e78f81..b7fb728083c5aeaf17f36e010c6b767ec2320e91 100644
+index 20329add80abd64a98eb57e50b225f38b3e78f81..2e1619bad61b8b0d0cef023b42b6cb8d7a37afe0 100644
 --- a/spellcross-remaster-main/source/tactical_replay.cpp
 +++ b/spellcross-remaster-main/source/tactical_replay.cpp
 @@ -34,10 +34,18 @@
@@ -4493,7 +4495,7 @@ index 20329add80abd64a98eb57e50b225f38b3e78f81..b7fb728083c5aeaf17f36e010c6b767e
          report.flush();
          WorkingDirectory cwd(scratch);
          delete wxLog::SetActiveTarget(new wxLogStderr());
-@@ -176,7 +185,7 @@ int RunTacticalReplay(const std::vector<std::wstring>& args)
+@@ -176,19 +185,24 @@ int RunTacticalReplay(const std::vector<std::wstring>& args)
          // A fresh process is required for each replay: Tick and legacy helper
          // RNGs still have process-lifetime state. The seeded seam currently
          // covers reaction initiative; seed the remaining legacy CRT stream too.
@@ -4502,7 +4504,10 @@ index 20329add80abd64a98eb57e50b225f38b3e78f81..b7fb728083c5aeaf17f36e010c6b767e
          spellcross_tactical::rng::ScopedSeed scopedSeed(seed);
          spellcross_tactical::movement::Set(false, spellcross_tactical::movement::Mode::Jump);
          spellcross_tactical::movement::Set(true, spellcross_tactical::movement::Mode::Jump);
-@@ -186,9 +195,14 @@ int RunTacticalReplay(const std::vector<std::wstring>& args)
+-        if (!fs::is_regular_file(save) || !fs::is_directory(data) ||
++        if ((!(campaign && campaign->newGame) && !fs::is_regular_file(save)) || !fs::is_directory(data) ||
+             !fs::is_directory(cd) || !fs::is_directory(aux))
+             throw std::runtime_error("missing save or resource directory");
  
          SpellData resources(ReplayDataFiles(data, cd), aux);
          SpellMap map;
@@ -4519,7 +4524,7 @@ index 20329add80abd64a98eb57e50b225f38b3e78f81..b7fb728083c5aeaf17f36e010c6b767e
          bool unexpectedInteraction = false;
          map.SetMessageInterface(
              [&](SpellTextRec*, bool yesNo, std::function<void(bool)> callback)
-@@ -198,52 +212,117 @@ int RunTacticalReplay(const std::vector<std::wstring>& args)
+@@ -198,52 +212,120 @@ int RunTacticalReplay(const std::vector<std::wstring>& args)
              },
              [] { return false; });
  
@@ -4529,9 +4534,12 @@ index 20329add80abd64a98eb57e50b225f38b3e78f81..b7fb728083c5aeaf17f36e010c6b767e
 +        std::string previous;
 +        if (!progress.resume)
 +        {
-+            const int loadResult = map.LoadGameStateFromFile(save.wstring());
-+            if (loadResult)
-+                throw std::runtime_error("load failed (" + std::to_string(loadResult) + "): " + map.GetLastError());
++            if (progress.newGame) progress.newGame(map);
++            else {
++                const int loadResult = map.LoadGameStateFromFile(save.wstring());
++                if (loadResult)
++                    throw std::runtime_error("load failed (" + std::to_string(loadResult) + "): " + map.GetLastError());
++            }
 +            if (!map.IsLoaded() || !map.isGameMode() || map.IsDeploymentMode() ||
 +                !map.CanSavePausedBattle() || map.m_mission_end_req.pending || unexpectedInteraction)
 +                throw std::runtime_error("fixture is not an idle live tactical battle");
@@ -4671,10 +4679,10 @@ index 20329add80abd64a98eb57e50b225f38b3e78f81..b7fb728083c5aeaf17f36e010c6b767e
      }
  }
 diff --git a/spellcross-remaster-main/source/tactical_replay.h b/spellcross-remaster-main/source/tactical_replay.h
-index 4981cbdce05bc41ea619be8704f8537b7044bc3a..45303a8c3ab721b241b70228a170bc7987b7f929 100644
+index 4981cbdce05bc41ea619be8704f8537b7044bc3a..1dbb20d44e354cc9045a156385a523de3d1a6339 100644
 --- a/spellcross-remaster-main/source/tactical_replay.h
 +++ b/spellcross-remaster-main/source/tactical_replay.h
-@@ -15,8 +15,22 @@
+@@ -15,8 +15,24 @@
   */
  
  #pragma once
@@ -4695,6 +4703,8 @@ index 4981cbdce05bc41ea619be8704f8537b7044bc3a..45303a8c3ab721b241b70228a170bc79
 +{
 +    bool resume = false;
 +    unsigned tick = 0, messages = 0, reactions = 0;
++    // Native New Game uses the same driver, starting from the retail DEF.
++    std::function<void(SpellMap&)> newGame;
 +};
 +int RunTacticalReplay(const std::vector<std::wstring>& args, ReplayFrame frame = {},
 +    ReplaySession session = {}, ReplayProgress* campaign = nullptr);

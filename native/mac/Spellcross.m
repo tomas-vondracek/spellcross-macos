@@ -45,6 +45,8 @@ static BOOL probing;
                         @"battle", @"197", @"1000000", @"original"];
     NSMutableDictionary *environment = [@{@"SC_SAVE_ROOT":root ?: @"", @"SC_RESTORE":number ?: @"",
                           @"HOME":path, @"TMPDIR":path, @"LANG":@"en_US.UTF-8"} mutableCopy];
+    if (!probing || [NSProcessInfo.processInfo.environment[@"SC_RETAIL"] isEqual:@"1"])
+        environment[@"SC_RETAIL"] = @"1";
     if (probing && root && [NSProcessInfo.processInfo.environment[@"SC_FAST_PROBE"] isEqual:@"1"])
         environment[@"SC_FAST_PROBE"] = @"1";
     _task.environment = environment;
@@ -168,8 +170,20 @@ static BOOL probing;
 }
 - (NSDictionary *)cursorBitmaps { return [_game cursorBitmaps]; }
 - (NSDictionary *)send:(NSString *)order frame:(void (^)(NSData *))present {
+    if ([order isEqual:@"return_menu"]) {
+        Child *retire;
+        @synchronized (self) {
+            if (_closed) return nil;
+            retire = _game;
+            _game = [Child new];
+            if (![_game startAt:_root restore:nil]) { _game = retire; return nil; }
+        }
+        [retire stop];
+        order = @"observe";
+    }
     NSDictionary *reply = [_game send:order frame:present];
-    if (![reply[@"desktop"][@"panel"] isEqual:@"restore"]) return reply;
+    BOOL fresh = [reply[@"desktop"][@"panel"] isEqual:@"new_game"];
+    if (!fresh && ![reply[@"desktop"][@"panel"] isEqual:@"restore"]) return reply;
     Child *child = [Child new];
     @synchronized (self) {
         if (_closed) return nil;
@@ -184,8 +198,10 @@ static BOOL probing;
         }
     });
     __block NSData *frame = nil;
-    NSDictionary *loaded = _candidate ? [child send:@"observe" frame:^(NSData *data){ frame = data; }] : nil;
-    BOOL valid = frame && [loaded[@"ok"] boolValue] && [loaded[@"desktop"][@"panel"] isEqual:@"loaded"];
+    NSDictionary *loaded = _candidate ? [child send:fresh ? @"begin" : @"observe" frame:^(NSData *data){ frame = data; }] : nil;
+    BOOL valid = frame && [loaded[@"ok"] boolValue] && (fresh ?
+        ([loaded[@"state"][@"phase"] isEqual:@"message"] || [loaded[@"state"][@"phase"] isEqual:@"player"]) :
+        [loaded[@"desktop"][@"panel"] isEqual:@"loaded"]);
     Child *retire = child;
     @synchronized (self) {
         if (_closed) return nil;
@@ -194,7 +210,8 @@ static BOOL probing;
     }
     [retire stop];
     if (valid) { present(frame); return loaded; }
-    return @{@"state":reply[@"state"], @"ok":@NO, @"desktop":@{@"panel":@"load_failed"}};
+    return @{@"state":reply[@"state"], @"ok":@NO, @"desktop":@{@"panel":@"load_failed",
+            @"overlay":reply[@"desktop"][@"overlay"] ?: @""}};
 }
 - (void)stop {
     @synchronized (self) {
@@ -417,6 +434,13 @@ static BOOL checkViewport(void) {
         [self trackPointer];
         return;
     }
+    if ([state[@"phase"] isEqual:@"defeat"] || [state[@"phase"] isEqual:@"victory"]) {
+        _overlay = nil;
+        _overview = _inspecting = NO;
+        _queuedOrder = nil;
+        [self send:@"return_menu"];
+        return;
+    }
     if (![state[@"phase"] isEqual:@"player"] && ![state[@"phase"] isEqual:@"strategy"]) {
         _finished = YES;
         [self applyCursor:NSCursor.arrowCursor];
@@ -462,8 +486,10 @@ static BOOL checkViewport(void) {
         _inspecting = NO;
         _pendingPan = NSZeroPoint;
         NSString *title = visibleUnit(state, ui[@"unit"])[@"name"] ?:
-            @{@"settings":@"Settings and objectives", @"roster":@"Company list", @"leave":@"Leave mission?", @"slots":@"Select a slot"}[_overlay];
-        _normalStatus = [NSString stringWithFormat:@"%@   ·   Esc or right-click to return", title ?: @"Spellcross"];
+            @{@"menu":@"Spellcross", @"settings":@"Settings and objectives", @"roster":@"Company list", @"leave":@"Leave mission?", @"slots":@"Select a slot"}[_overlay];
+        if ([_overlay isEqual:@"menu"]) {
+            if (![panel isEqual:@"load_failed"]) _normalStatus = @"Spellcross";
+        } else _normalStatus = [NSString stringWithFormat:@"%@   ·   Esc or right-click to return", title ?: @"Spellcross"];
         _status.stringValue = _normalStatus;
     }
     [self flushPan];
@@ -562,6 +588,7 @@ static BOOL checkViewport(void) {
         case '-': [self send:@"zoom_out"]; break;
         case 27:
             if (_overview) [self send:@"dismiss"];
+            else if (!_inspecting && !event.isARepeat) [self send:@"menu"];
             else { _inspecting = NO; _lastHover = nil; [self trackPointer]; }
             break;
         case 'm': if (!event.isARepeat) [self send:@"map"]; break;
@@ -604,7 +631,7 @@ static BOOL checkViewport(void) {
 }
 - (void)restart:(id)sender {
     NSAlert *alert = [NSAlert new];
-    alert.messageText = @"Restart the opening mission?";
+    alert.messageText = @"Return to the main menu?";
     alert.informativeText = @"Unsaved progress will be lost. Manual saves are kept.";
     [alert addButtonWithTitle:@"Cancel"];
     [alert addButtonWithTitle:@"Restart"];
@@ -615,7 +642,7 @@ static BOOL checkViewport(void) {
     NSMenu *bar = [NSMenu new];
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Spellcross"];
     [bar addItemWithTitle:@"" action:nil keyEquivalent:@""].submenu = menu;
-    [menu addItemWithTitle:@"Restart Mission…" action:@selector(restart:) keyEquivalent:@"r"].target = self;
+    [menu addItemWithTitle:@"Return to Main Menu…" action:@selector(restart:) keyEquivalent:@"r"].target = self;
     [menu addItemWithTitle:@"Close" action:@selector(performClose:) keyEquivalent:@"w"];
     [menu addItemWithTitle:@"Quit Spellcross" action:@selector(terminate:) keyEquivalent:@"q"];
     NSApp.mainMenu = bar;

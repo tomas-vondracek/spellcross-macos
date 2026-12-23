@@ -8,13 +8,15 @@ import tempfile
 from check_input import require
 
 
-def play(app, folder, orders):
+def play(app, folder, orders, *, retail=False, pilot=None):
     exe = app.resolve() / 'Contents/MacOS/Spellcross'
     require(b'--probe\0' in exe.read_bytes() and b'SC_TEST_SLOT_ROOT' in exe.read_bytes(), 'wrong launcher')
     # Skip the animation wait for this long state test. Package/UI tests run
     # with normal frame presentation. Never send these commands to a GUI.
-    with subprocess.Popen([exe,'--probe'], cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                          env={'SC_TEST_SLOT_ROOT':str(folder), 'SC_FAST_PROBE':'1'}) as p:
+    env = {'SC_TEST_SLOT_ROOT':str(folder), 'SC_FAST_PROBE':'1'}
+    if retail:
+        env['SC_RETAIL'] = '1'
+    with subprocess.Popen([exe,'--probe'], cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env) as p:
         history = []
         try:
             for i, order in enumerate(orders):
@@ -37,6 +39,13 @@ def play(app, folder, orders):
                     panel = 'loaded' if order.startswith('restore ') else 'saved'
                     require(response['desktop']['panel'] == panel, f'failed {order}')
                 history.append(state)
+                if pilot and i+1 == len(orders) and state['phase']=='player':
+                    require(i < 550, 'opening order budget')
+                    pilot.stdin.write((json.dumps({'state':state})+'\n').encode())
+                    pilot.stdin.flush()
+                    chosen = pilot.stdout.readline().decode().strip()
+                    require(chosen in state['actions'], 'pilot order not advertised')
+                    orders.append(chosen)
             p.stdin.close()
             require(p.wait(timeout=10) == 0, 'launcher did not close')
         finally:
@@ -65,5 +74,32 @@ def check(app, opening):
     print('PASS: packaged 353-order victory, chapter 2, two strategic slots and fresh continuation')
 
 
+def retail_check(app):
+    sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
+    from mission.play import start_pilot
+    folder = Path(tempfile.mkdtemp(prefix='app-new-game-', dir=Path(__file__).resolve().parents[2]/'local'))
+    (folder / '.disposable').touch()
+    print('Private retail run:',folder,flush=True)
+    # The fresh DEF and the captured Windows save have different initial
+    # random streams. Hold position after the opening fight, then hand over
+    # to the isolated scout. Every action must pass normal game validation.
+    orders = ['observe','click 525 312'] + ['attack 4 33 land']*3 + ['end_turn']
+    try:
+        with start_pilot() as pilot:
+            try:
+                history = play(app,folder,orders,retail=True,pilot=pilot)
+            finally:
+                pilot.stdin.close()
+    finally:
+        (folder/'orders.txt').write_text('\n'.join(orders)+'\n')
+    final = history[-1]
+    require(final['phase']=='strategy' and final['chapter']==2 and final['lastBattle']=='victory',
+            f'opening ended at {final["phase"]} after {len(orders)-2} orders')
+    print(f'PASS: retail New Game victory in {len(orders)-2} orders, chapter 2')
+
+
 if __name__ == '__main__':
-    check(Path(sys.argv[1]), Path(sys.argv[2]))
+    if sys.argv[2] == '--retail':
+        retail_check(Path(sys.argv[1]))
+    else:
+        check(Path(sys.argv[1]), Path(sys.argv[2]))
