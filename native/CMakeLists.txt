@@ -97,7 +97,10 @@ if(SPELLCROSS_REPLAY)
     target_compile_definitions(tactical_replay PRIVATE SPELLCROSS_SILENT_REPLAY)
     # Drop unused GUI-only methods from the mixed upstream controller files.
     target_link_options(tactical_replay PRIVATE LINKER:-dead_strip LINKER:-headerpad_max_install_names)
-    target_sources(tactical_replay PRIVATE mac/desktop.cpp)
+    enable_language(OBJCXX)
+    target_sources(tactical_replay PRIVATE mac/desktop.cpp mac/audio.mm)
+    set_source_files_properties(mac/audio.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc;-std=c++23")
+    target_link_libraries(tactical_replay PRIVATE "-framework AVFAudio" "-framework AudioToolbox" "-framework Foundation")
     target_compile_options(tactical_replay PRIVATE "$<$<COMPILE_LANGUAGE:CXX>:-include;${CMAKE_CURRENT_SOURCE_DIR}/replay_port.h>")
     find_package(PNG 1.6 REQUIRED)
     target_sources(tactical_replay PRIVATE replay_frames.cpp player.cpp campaign.cpp

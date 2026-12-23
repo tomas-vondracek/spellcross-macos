@@ -12,6 +12,7 @@
 #include "menu.h"
 #include "main.h"
 #include "strategy.h"
+#include "media.h"
 #include <chrono>
 #include <iostream>
 #include <sstream>
@@ -34,6 +35,8 @@ struct Viewport {
     Overlays overlays;
     GameSlots slots;
     NativeStrategy strategy;
+    DesktopMedia media;
+    std::string battleMusic;
     bool placement = false, drawPlacement = false;
     int nextPick = 0;
     bool slotPanel = false, writing = false, switchedLayer = false;
@@ -205,7 +208,9 @@ struct Viewport {
                   << ",\"action\":" << jsonString(hit.action)
                   << ",\"screen\":" << (strategy.active() ? strategy.page() : -1)
                   << ",\"gamma\":" << int(settings.gamma * 10 + 0.5) << ",\"shadows\":" << int(settings.original_shadows)
-                  << ",\"smooth\":" << int(settings.smooth_scaling) << "}}\n";
+                  << ",\"smooth\":" << int(settings.smooth_scaling);
+        media.report();
+        std::cout << "}}\n";
     }
 
     std::string translate(SpellMap& map, const ReplayAdvance& advance, std::string input, const CanOrder& allowed) {
@@ -435,12 +440,26 @@ struct Viewport {
         return action.empty() ? "observe" : action;
     }
 
+    void movie(SpellMap& map, const std::string& name) {
+        if (!slots.replaying) media.movie(*map.spelldata,name,sendFrame);
+    }
+    void openingMedia(SpellMap& map, bool intro) {
+        LevelData level;
+        if (!media.enabled || !LevelLoader().LoadLevelDef("temp/COMMON/LEVEL_01.DEF",level)) return;
+        if (intro) for (const auto& clip : level.intro_videos) movie(map,clip);
+        for (const auto& mission : level.missions) if (mission.name == "M01_01A") battleMusic = mission.music;
+    }
+    void begin(SpellMap& map) {
+        openingMedia(map,true);
+        mission(map,true);
+    }
     void mission(SpellMap& map, bool opening) {
         if (opening) {
             strategy.detach();
             placement = false;
             map.m_start_text_pending = false;
             if (slots.replaying) return;
+            media.music(*map.spelldata,battleMusic);
             preview.clear();
             pixels.clear();
             render(map);
@@ -451,8 +470,10 @@ struct Viewport {
             for (const auto& text : intro) message(map,text);
             intro.clear();
         } else if (!slots.replaying) {
+            if (map.sounds) map.sounds->StopLoops();
             auto& end = map.m_mission_end_req;
             if (end.text) message(map, end.text->text);
+            if (!end.movie_path.empty()) movie(map,std::filesystem::path(end.movie_path).filename().string());
         }
     }
 
@@ -464,6 +485,7 @@ struct Viewport {
             paused = !startup;
             startup = false;
             behindMenu = std::move(pixels);
+            media.music(*map.spelldata,"MUS00",true);
             menu = std::make_unique<MainMenu>();
             menuRow = -1;
             strategic(menu->draw(menuRow));
@@ -477,6 +499,8 @@ struct Viewport {
         int row = -1;
         if ((parser >> verb >> x >> y) && x >= left && x < left+width && y >= 0 && y < CanvasHeight)
             row = menu->hit((x-left)*640/width,y*480/CanvasHeight);
+        if (row >= 0 && (verb == "click" || (verb == "hover" && menuRow != row)))
+            media.effect(*map.spelldata,nullptr,map.spelldata->sounds->GetSample("1-PIP1"));
         if (verb == "hover") {
             if (menuRow != row) { menuRow = row; strategic(menu->draw(row)); }
             ui("hover", {"", row >= 0 ? "button" : "pointer", {}});
@@ -495,7 +519,8 @@ struct Viewport {
         } else if (row == 0 || (row == 1 && paused)) {
             menu.reset();
             pixels = std::move(behindMenu);
-            if (!paused) mission(map,true);
+            if (!paused) begin(map);
+            else media.resume(*map.spelldata);
             sendFrame(pixels);
             ui("back");
             return;
@@ -509,8 +534,8 @@ struct Viewport {
                 return;
             }
             sendFrame(pixels);
-        } else if (row >= 3) {
-            message(map, cz ? L"Video není k dispozici." : L"Video unavailable.");
+        } else if (row == (cz ? 3 : 4) || row == (cz ? 4 : 5)) {
+            movie(map,row == (cz ? 3 : 4) ? spellcross_menu_video::Credits(cz) : spellcross_menu_video::Intro(cz));
             sendFrame(pixels);
         }
         ui("menu");
@@ -613,9 +638,12 @@ int RunDesktop(const std::vector<std::wstring>& args) {
         if (!std::getline(std::cin,first) || first != "observe") return 2;
     }
     const auto aux = fs::absolute(args[3]);
+    const auto retail = fs::absolute(args[1]);
+    campaign.progress.desktopSamples = fs::is_regular_file(retail/"SAMPLES.FS");
     return RunTacticalReplay(args, [&](SpellMap& map, unsigned) {
         view.render(map);
     }, [&](SpellMap& map, const ReplayAdvance& advance) {
+        view.media.start(retail);
         fs::create_directory("data");
         for (auto file : {"C_NAMES.DEF", "units.json"}) fs::copy_file(aux/file,fs::path("data")/file);
         fs::create_directory("locales");
@@ -630,13 +658,35 @@ int RunDesktop(const std::vector<std::wstring>& args) {
         // opener has no T01_01A.S; its first text is a SeePlace event.
         if (slots.retail && !campaign.progress.resume) advance(ReplayAction::Unit);
         DesktopChannel driver;
-        bool stable = false;
+        auto enableEffects = [&] {
+            if (!view.media.enabled) return;
+            SpellSound::desktopAudio = [&](SpellSound* owner, SpellSample* sample, double left, double right) {
+                return view.media.effect(*map.spelldata,owner,sample,left,right);
+            };
+            SpellSound::desktopPan = [&](SpellSound* owner, double left, double right) {
+                MacAudio::pan(owner,map.spelldata->sounds->channels->GetVolume()*std::max(left,right),right-left);
+            };
+        };
+        if (!slots.replaying) enableEffects();
+        bool stable = false, awaitingActivation = false;
         driver.input = [&](std::string& line) {
             while (slots.input(line)) {
                 if (slots.replaying || !view.overlays.panel.empty() || view.overview.active) return true;
+                // A candidate child must stay silent until the old child has exited.
+                if (view.startup && line == "prepare") {
+                    replyToPlayer(R"({"phase":"ready"})",true);
+                    continue;
+                }
+                if (awaitingActivation) {
+                    awaitingActivation = false;
+                    enableEffects();
+                    if (!view.strategy.active() && !campaign.progress.resume) view.openingMedia(map,false);
+                    view.media.music(*map.spelldata,view.strategy.active() ? view.strategy.music() : view.battleMusic);
+                    if (line == "activate") { slots.pending.clear(); replyToPlayer(slots.state,true); continue; }
+                }
                 if (view.startup && line == "begin") {
                     view.startup = false;
-                    view.mission(map,true);
+                    view.begin(map);
                     view.sendFrame(view.pixels);
                     line = "observe";
                     return true;
@@ -658,12 +708,14 @@ int RunDesktop(const std::vector<std::wstring>& args) {
             return false;
         };
         driver.output = [&](const std::string& state, bool ok) {
+            if (state.starts_with(R"({"phase":"movie")") || state.starts_with(R"({"phase":"ready")")) return true;
             if (state.starts_with(R"({"phase":"message")")) { stable=false; return true; }
             const bool loading = slots.replaying;
             if (!slots.settled(state,ok)) return false;
             const bool tactical = state.starts_with(R"({"phase":"player")");
             stable = tactical || state.starts_with(R"({"phase":"strategy")");
             if (loading) {
+                awaitingActivation = true;
                 if (tactical) { view.pixels.clear(); view.render(map); }
                 else { ExportCursors(map.spelldata->gres); view.sendFrame(view.pixels); }
                 view.ui("loaded");
@@ -675,6 +727,14 @@ int RunDesktop(const std::vector<std::wstring>& args) {
             auto order = view.translate(map,advance,line,allowed);
             slots.pending = view.switchedLayer ? "layer" : order;
             return order;
+        };
+        driver.movie = [&](const std::string& clip) { view.movie(map,clip); };
+        driver.music = [&](const std::string& alias) { view.battleMusic = alias; };
+        driver.ending = [&](bool won) {
+            if (won) {
+                const bool cz = map.spelldata->GetTextLanguage() == SpellLang::CZE;
+                for (auto clip : spellcross_menu_video::Victory(cz)) view.movie(map,clip);
+            } else view.movie(map,spellcross_menu_video::Defeat());
         };
         driver.mission = [&](SpellMap& battle, bool opening) { view.mission(battle,opening); };
         driver.checkpoint = [&](bool ready) { slots.strategy(ready); };
@@ -689,6 +749,7 @@ int RunDesktop(const std::vector<std::wstring>& args) {
             view.focusNext = true;
             const auto notifications = view.strategy.notifications();
             if (!slots.replaying) {
+                view.media.music(*map.spelldata,view.strategy.music());
                 for (const auto& text : notifications) view.message(map,text);
                 if (!notifications.empty()) view.sendFrame(view.pixels);
                 view.ui("strategy");
@@ -699,7 +760,7 @@ int RunDesktop(const std::vector<std::wstring>& args) {
             return slots.pending = view.place(map,line,allowed);
         };
         desktopChannel = &driver;
-        struct Reset { ~Reset(){ desktopChannel=nullptr; } } reset;
+        struct Reset { ~Reset(){ SpellSound::desktopPan={}; SpellSound::desktopAudio={}; desktopChannel=nullptr; } } reset;
         PlayCampaign(map,advance,campaign,false);
     }, &campaign.progress);
 }

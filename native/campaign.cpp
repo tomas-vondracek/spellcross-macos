@@ -7,6 +7,7 @@
 #include "main.h"
 #include "strategic_unit_timer_rules.h"
 #include "game_dialogs.h"
+#include "original_music_rules.h"
 #include "spell_ui_locale.h"
 #include "forms/form_level.h"
 #include "forms/strategic/level_internal.h"
@@ -40,6 +41,8 @@ LevelData firstChapter(SpellMap& map, const CampaignSave& slot) {
         return load(prefix + std::to_string(slot.chapter) + ".DEF");
     }
     const auto opening = load("LEVEL_01.DEF");
+    if (desktopChannel && map.m_mission_end_req.movie_path.empty())
+        for (const auto& clip : opening.outro_videos) desktopChannel->movie(clip);
     for (const auto& mission : opening.missions)
         if (spellcross_level_detail::to_upper(mission.name) == "M01_01A")
             return load(mission.next_level_def.empty() || mission.next_level_def == "none"
@@ -369,12 +372,22 @@ class CampaignSession {
                 throw std::runtime_error("unexpected deployed company");
         if (!missing.empty()) throw std::runtime_error("missing deployed company");
         frame.m_pendingMission.verified_roster = true;
+        if (desktopChannel) {
+            const auto token = spellcross_level_detail::to_upper(fs::path(pending.mission_token).stem().string());
+            const auto* mission = frame.FindMissionByNameUpper(token);
+            if (!mission && !token.empty() && std::isdigit(static_cast<unsigned char>(token.back())))
+                mission = frame.FindMissionByNameUpper(token + "A");
+            std::string fallback;
+            for (const auto& t : frame.m_level.territories) if (t.id == territory) fallback = t.music;
+            desktopChannel->music(spellcross_original_music::MissionAlias(mission ? mission->music : "",fallback));
+        }
         if (desktopChannel) desktopChannel->mission(map, true);
         if (!PlayBattle(map, advance, true, [&] { controller.OnTacticalRetreat(); })) return false;
         if (desktopChannel) desktopChannel->mission(map, false);
         SpellMap::MissionEndRequest end;
         if (!map.ConsumeMissionEndRequest(end)) throw std::runtime_error("lost battle result");
         if (end.campaign_defeat) {
+            if (desktopChannel) desktopChannel->ending(false);
             replyToPlayer(R"({"phase":"defeat","actions":[]})", true);
             return false;
         }
@@ -504,6 +517,13 @@ class CampaignSession {
             throw std::runtime_error("missing army prices or upgrade definitions");
     }
 
+    void chapterMedia(bool intro) {
+        if (!desktopChannel) return;
+        auto& frame = current->frame;
+        frame.nativeMovie = desktopChannel->movie;
+        if (intro) for (const auto& name : frame.m_level.intro_videos) frame.PlayVideo(name);
+    }
+
     void enterNextChapter() {
         auto& old = current->frame;
         auto next = std::make_unique<Chapter>(*old.m_spellData, *old.m_nextChapter);
@@ -511,8 +531,7 @@ class CampaignSession {
         old.TransferCampaignTo(next->frame);
         controller.m_strategicLevel = &next->frame;
         current = std::move(next);
-        // No movie queue in the silent controller. Deliver the intro once,
-        // after installing the new frame and before its first observation.
+        chapterMedia(true);
         current->frame.RunDeferredChapterIntroEvents();
         loadTables(current->frame);
     }
@@ -555,6 +574,7 @@ public:
         auto& frame = current->frame;
         frame.m_main = &controller;
         controller.m_strategicLevel = &frame;
+        chapterMedia(!slot.progress.resume);
         if (!slot.progress.resume) {
             const auto losses = map.GetMissionLossStats();
             frame.StartFreshGameMode(Frame::EarnedCompanies(map));
@@ -700,11 +720,13 @@ public:
                 if (!dispatch(*it, checkpoint)) return;
             }
             if (current->frame.m_campaignCompleted) {
+                if (desktopChannel) desktopChannel->ending(true);
                 replyToPlayer(R"({"phase":"victory","actions":[]})", true);
                 return;
             }
             if (current->frame.m_nextChapter) enterNextChapter();
             if (current->frame.m_ownedTerritories.empty()) {
+                if (desktopChannel) desktopChannel->ending(false);
                 replyToPlayer(R"({"phase":"defeat","actions":[]})", true);
                 return;
             }
@@ -730,6 +752,7 @@ void PlayCampaign(SpellMap& map, const ReplayAdvance& advance, CampaignSave& slo
         SpellMap::MissionEndRequest end;
         if (!map.ConsumeMissionEndRequest(end)) throw std::runtime_error("missing mission result");
         if (!end.success || end.campaign_defeat) {
+            if (desktopChannel) desktopChannel->ending(false);
             replyToPlayer(R"({"phase":"defeat","actions":[]})", true);
             return;
         }

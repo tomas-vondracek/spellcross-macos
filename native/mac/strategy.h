@@ -37,6 +37,7 @@ public:
             frame->m_originalEndTurnHover || frame->m_hoverTerritory > 0;
     }
     int page() const { return int(frame->m_originalStrategicScreen); }
+    const std::string& music() const { return frame->m_level.level_music; }
     wxImage draw() {
         const auto rng = spellcross_tactical::rng::CaptureStreams();
         wxImage image;

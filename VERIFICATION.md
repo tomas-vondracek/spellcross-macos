@@ -41,6 +41,8 @@ The tactical steps check hover and inspection (including a click queued behind a
 
 `check_campaign.py` also runs `check_strategy.py` using a copy of the just-earned chapter-2 save. Its 61 offscreen AppKit steps cover all nine pages, research allocation and advancement, explicit decisions, three notifications, hiring and posting Kalinin, secondary-click removal, both deployment modes, tactical reload and retreat from `M02_04A`. Automated strategy play and manual UI coverage are separate claims. Re-run the UI portion alone with `python3 -B native/mac/check_strategy.py local/Spellcross.app local/app-campaign-<id>`.
 
+`native/mac/check_media.py` exercises the signed app with an isolated slot directory and `SC_MEDIA_PROBE=1`. Only probes may select the offline clock. The test requires nonzero samples from the built-in DLS synth in manual rendering mode, decodable WAV data for effects and film sound, moving CAN frames, a timed natural ending, Credits and Intro skip, and the DP2 speech sequence following an actual turn-two defeat. It never starts playback on a system audio output. `check_campaign.py --retail` also checks the four ordered opening and chapter-transition clips. Speaker output, real-time synchronization and physical skip latency remain unverified.
+
 **Outside this check:** physical event delivery, the system's visible cursor, modal window presentation, focus and fullscreen transitions, a real Retina display, and restart/quit during animation. These are separate integration checks; routine gameplay and view regressions do not require a graphical login or manual approval.
 
 ## First checks

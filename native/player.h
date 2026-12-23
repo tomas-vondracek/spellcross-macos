@@ -30,5 +30,8 @@ struct DesktopChannel {
     std::function<void(SpellMap&,bool)> deployment;
     TranslateOrder place;
     std::function<void(SpellMap&, bool)> mission;
+    std::function<void(const std::string&)> movie;
+    std::function<void(const std::string&)> music;
+    std::function<void(bool)> ending;
 };
 inline thread_local DesktopChannel* desktopChannel = nullptr;

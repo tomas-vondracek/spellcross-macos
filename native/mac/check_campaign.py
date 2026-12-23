@@ -8,7 +8,7 @@ import tempfile
 from check_input import require
 
 
-def play(app, folder, orders, *, retail=False, pilot=None):
+def play(app, folder, orders, *, retail=False, pilot=None, movies=None):
     exe = app.resolve() / 'Contents/MacOS/Spellcross'
     require(b'--probe\0' in exe.read_bytes() and b'SC_TEST_SLOT_ROOT' in exe.read_bytes(), 'wrong launcher')
     # Skip the animation wait for this long state test. Package/UI tests run
@@ -16,6 +16,9 @@ def play(app, folder, orders, *, retail=False, pilot=None):
     env = {'SC_TEST_SLOT_ROOT':str(folder), 'SC_FAST_PROBE':'1'}
     if retail:
         env['SC_RETAIL'] = '1'
+    if movies is not None:
+        require(b'SC_MEDIA_PROBE' in exe.read_bytes(), 'wrong media launcher')
+        env['SC_MEDIA_PROBE'] = '1'
     with subprocess.Popen([exe,'--probe'], cwd=folder, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env) as p:
         history = []
         try:
@@ -29,6 +32,12 @@ def play(app, folder, orders, *, retail=False, pilot=None):
                     response = json.loads(line)
                     require(response['ok'], f'{i}: rejected {command}: {response.get("desktop")}')
                     state = response['state']
+                    if state['phase'] == 'movie':
+                        require(movies is not None and state['frame']==0 and state['audio'] and
+                                state['duration']>0 and response['frames']>0, 'missing cinematic audio or frame')
+                        movies.append(state['clip'])
+                        command = 'dismiss'
+                        continue
                     if state['phase'] != 'message':
                         break
                     require(not state.get('question'), 'unexpected tactical question')
@@ -86,10 +95,11 @@ def retail_check(app):
     # random streams. Hold position after the opening fight, then hand over
     # to the isolated scout. Every action must pass normal game validation.
     orders = ['observe','click 525 312'] + ['attack 4 33 land']*3 + ['end_turn']
+    movies = []
     try:
         with start_pilot() as pilot:
             try:
-                history = play(app,folder,orders,retail=True,pilot=pilot)
+                history = play(app,folder,orders,retail=True,pilot=pilot,movies=movies)
             finally:
                 pilot.stdin.close()
     finally:
@@ -97,7 +107,8 @@ def retail_check(app):
     final = history[-1]
     require(final['phase']=='strategy' and final['chapter']==2 and final['lastBattle']=='victory',
             f'opening ended at {final["phase"]} after {len(orders)-2} orders')
-    print(f'PASS: retail New Game victory in {len(orders)-2} orders, chapter 2')
+    require(movies == ['L_01.CAN','LEVEL1_1.DPK','L_02.CAN','LEVEL2_1.DPK'], f'wrong movie order: {movies}')
+    print(f'PASS: retail New Game victory in {len(orders)-2} orders, chapter 2 and four campaign movies')
 
 
 if __name__ == '__main__':

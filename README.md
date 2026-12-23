@@ -18,7 +18,7 @@ An independent project to bring Spellcross to Apple Silicon. A [native Mac previ
 | Milestone | What we'll demonstrate |
 | --- | --- |
 | **Tactical interface** | The preview draws unit information, company cards, settings, objectives and messages with the original game resources. |
-| **Native campaign** | The original menu starts a fresh Czech campaign. Victory leads to chapter 2 with all nine strategic pages, army management, deployment and retreat. Later chapters still need full playthroughs. |
+| **Native campaign** | The original menu starts a fresh Czech campaign with effects, General MIDI music and skippable cinematics. Victory leads to chapter 2 with all nine strategic pages, army management, deployment and retreat. Later chapters still need full playthroughs. |
 | **Standalone release** | Play both retail editions with sound, cinematics and fullscreen support on Apple Silicon. |
 
 [Verification](VERIFICATION.md) uses player-visible state to guide the agent and a separate engine record to check outcomes. [Porting decisions](PORTING.md) cover the native scope and how we adopt upstream changes.

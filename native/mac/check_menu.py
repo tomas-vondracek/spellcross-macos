@@ -12,12 +12,16 @@ from check_input import require, has_unit
 from check_ui import step
 
 
-def run(app, root, events):
+def run(app, root, events, *, media=False):
     exe = app.resolve() / 'Contents/MacOS/Spellcross'
     require(b'--ui-probe\0' in exe.read_bytes() and b'SC_RETAIL' in exe.read_bytes(), 'wrong launcher')
     commands = ''.join(json.dumps(row) + '\n' for row in events.values()).encode()
+    env = {'SC_TEST_SLOT_ROOT':str(root), 'SC_RETAIL':'1'}
+    if media:
+        require(b'SC_MEDIA_PROBE' in exe.read_bytes(), 'wrong media launcher')
+        env['SC_MEDIA_PROBE'] = '1'
     result = subprocess.run([exe, '--ui-probe'], input=commands, cwd=root, stdout=subprocess.PIPE,
-                            env={'SC_TEST_SLOT_ROOT':str(root), 'SC_RETAIL':'1'}, timeout=90)
+                            env=env, timeout=90)
     lines = result.stdout.splitlines()
     require(result.returncode == 0 and len(lines) == len(events), f'menu probe failed after {len(lines)} steps')
     return {name: json.loads(line) for name, line in zip(events, lines)}

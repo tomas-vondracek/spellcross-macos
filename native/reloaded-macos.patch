@@ -1,10 +1,12 @@
 diff --git a/docs/legal/CHANGES.md b/docs/legal/CHANGES.md
-index 8df9e48c906868ab4a02cf1e735c29a0e90c603e..223e4cf8996fe1f6c9f514df77bdea2f950f888a 100644
+index 8df9e48c906868ab4a02cf1e735c29a0e90c603e..6fccdee620f574adbf5b134e377a40805aca6aec 100644
 --- a/docs/legal/CHANGES.md
 +++ b/docs/legal/CHANGES.md
-@@ -1,5 +1,39 @@
+@@ -1,5 +1,41 @@
  # Changes to Covered Code
  
++- 2026-12-23: Independent macOS media integration derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Route optional retail sample events and strategic movies to a native presentation adapter without opening replay audio devices or consuming gameplay randomness.
++
 +- 2026-12-23: Independent macOS strategy UI derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Share strategic pointer handlers and briefings with the windowless surface. Keep display-dependent actions with the host, require confirmations for interactive disband and rearm, and reject hierarchy assignments to departed companies.
 +
 +- 2026-12-23: Independent macOS campaign startup derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Allow the native desktop to start the tactical driver from the retail mission definition via an optional callback. Replay fixtures retain the existing file loader and idle-state checks.
@@ -452,7 +454,7 @@ index 4d257e20ee31774f9dc80d88b9cf641db55f5d19..76cbee35e44f7f2c02c8dbeadeb5ad6f
  #error "CxxMidi: OSX Midi output not yet implemented"
  #elif __unix  // Linux, *BSD, Mac OS X
 diff --git a/spellcross-remaster-main/source/forms/form_level.cpp b/spellcross-remaster-main/source/forms/form_level.cpp
-index 5eb8fddbb9fdfeeff9bd91557badc395c7446cd5..922e84ec927d259b2637617742a5923673400e54 100644
+index 5eb8fddbb9fdfeeff9bd91557badc395c7446cd5..60659b5e3de8ec9ef2145646493c7329ccfb5e7c 100644
 --- a/spellcross-remaster-main/source/forms/form_level.cpp
 +++ b/spellcross-remaster-main/source/forms/form_level.cpp
 @@ -178,6 +178,9 @@ std::filesystem::path spellcross_level_detail::BundledDataDir()
@@ -563,17 +565,19 @@ index 5eb8fddbb9fdfeeff9bd91557badc395c7446cd5..922e84ec927d259b2637617742a59236
      RefreshUI();
  }
  
-@@ -2989,6 +3020,8 @@ void StrategicLevelFrame::PlayVideo(const std::string& video_file)
+@@ -2989,6 +3020,10 @@ void StrategicLevelFrame::PlayVideo(const std::string& video_file)
  
      // Delegate to MainFrame for video playback
      // MainFrame handles FormVideoBox creation and synchronization
 +#ifndef SPELLCROSS_SILENT_REPLAY
      m_main->PlayCutsceneFromStrategic(entry_name);
++#else
++    if (nativeMovie) nativeMovie(entry_name);
 +#endif
  }
  
 diff --git a/spellcross-remaster-main/source/forms/form_level.h b/spellcross-remaster-main/source/forms/form_level.h
-index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..869efa7e74fd3c3a120c3ce3894d690c09b627e1 100644
+index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..a651f067d7f2befeceefa7ba9db2f888f2702ad6 100644
 --- a/spellcross-remaster-main/source/forms/form_level.h
 +++ b/spellcross-remaster-main/source/forms/form_level.h
 @@ -16,6 +16,7 @@
@@ -584,7 +588,7 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..869efa7e74fd3c3a120c3ce3894d690c
  #include <unordered_map>
  #include <unordered_set>
  #include <set>
-@@ -45,6 +46,15 @@ class StrategicLevelFrame : public wxFrame
+@@ -45,6 +46,16 @@ class StrategicLevelFrame : public wxFrame
  {
  public:
      StrategicLevelFrame(MainFrame* parent, const LevelData& level, bool skipAutosave = false);
@@ -595,12 +599,13 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..869efa7e74fd3c3a120c3ce3894d690c
 +    friend class CampaignSession;
 +    friend class NativeStrategy;
 +    std::function<wxString(int)> nativeSlotLabel;
++    std::function<void(const std::string&)> nativeMovie;
 +    friend class CampaignHierarchy;
 +#endif
  
      void BuildUI();
      void RefreshUI();
-@@ -107,6 +117,7 @@ public:
+@@ -107,6 +118,7 @@ public:
      void RefreshUnitsActionButton();
      void OnUnitsAction(wxCommandEvent& ev);
      void OnUnitsDisband(wxCommandEvent& ev);
@@ -608,7 +613,7 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..869efa7e74fd3c3a120c3ce3894d690c
      void OnUnitsTabChange(int tab);
      void ApplyUnitsCooldownTick();  // Called at end of turn
      void CompletePendingUnitOperation(size_t unitIndex);
-@@ -154,7 +165,7 @@ public:
+@@ -154,7 +166,7 @@ public:
      void OnStrategicUiCurrent(wxCommandEvent& ev);
      void OnStrategicUiOriginal(wxCommandEvent& ev);
      void SetOriginalStrategicUi(bool enabled);
@@ -617,7 +622,7 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..869efa7e74fd3c3a120c3ce3894d690c
      void OnOriginalStrategicPaint(wxPaintEvent& ev);
      void OnOriginalStrategicLeftDown(wxMouseEvent& ev);
      void OnOriginalStrategicRightDown(wxMouseEvent& ev);
-@@ -235,6 +246,7 @@ public:
+@@ -235,6 +247,7 @@ public:
      wxString GetGeneratedBattleBriefing(int territory_id) const;
      std::wstring ResolveMapDefPathForMissionToken(const std::string& mission_token) const;
      std::wstring ResolveMapDtaPathForMissionToken(const std::string& mission_token) const;
@@ -625,7 +630,7 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..869efa7e74fd3c3a120c3ce3894d690c
      const LevelMission* FindMissionByNameUpper(const std::string& name_upper) const;
  
      // ============================================================
-@@ -265,6 +277,9 @@ public:
+@@ -265,6 +278,9 @@ public:
          // authoritative identity for hierarchy/commander loss tracking.
          std::vector<size_t> sent_unit_indices;
          std::vector<uint32_t> sent_unit_uids;
@@ -635,7 +640,7 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..869efa7e74fd3c3a120c3ce3894d690c
      };
      
      // Counter-attack state for owned territories
-@@ -368,6 +383,12 @@ public:
+@@ -368,6 +384,12 @@ public:
      
      // Advance to next level (load next DEF)
      void AdvanceToNextLevel();
@@ -648,7 +653,7 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..869efa7e74fd3c3a120c3ce3894d690c
      
      // Get remaining turns until timeout for territory (-1 if no timeout)
      int GetTerritoryTimeoutRemaining(int territory_id) const;
-@@ -453,6 +474,7 @@ private:
+@@ -453,6 +475,7 @@ private:
      };
  
      std::vector<OriginalBuyRow> BuildOriginalBuyRows();
@@ -656,7 +661,7 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..869efa7e74fd3c3a120c3ce3894d690c
      void GetOriginalBuyLimits(int& maxUnits, int& maxCommanders);
  
      // stats page helpers (integrated from former form_strategic.*)
-@@ -486,6 +508,7 @@ public:
+@@ -486,6 +509,7 @@ public:
      void ChooseUnitForHierarchySlot(const std::string& unitSlotId);
      void ChooseCommanderForHierarchySlot(const std::string& commanderSlotId);
      void ChooseAssignedUnitForCommanderAssignmentSlot(const std::string& assignmentSlotId);
@@ -664,7 +669,7 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..869efa7e74fd3c3a120c3ce3894d690c
      bool AssignCommanderToHierarchySlot(const std::string& commanderSlotId,
          uint32_t commanderUid,
          int rank,
-@@ -520,6 +543,10 @@ public:
+@@ -520,6 +544,10 @@ public:
      wxString FindHodnostiDefPath() const;
      wxString FindStrategicStatsPath() const;
  
@@ -675,7 +680,7 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..869efa7e74fd3c3a120c3ce3894d690c
      MainFrame* m_main = nullptr;
      SpellData* m_spellData = nullptr;
      LevelData m_level;
-@@ -836,7 +863,8 @@ public:
+@@ -836,7 +864,8 @@ public:
      std::vector<uint32_t> GetUnitsUnderCommander(uint32_t commander_uid) const;
      HierarchyBattleMeta GetHierarchyBattleMeta(uint32_t unit_uid,
          const std::unordered_set<uint32_t>& participating_units) const;
@@ -685,7 +690,7 @@ index 19b0675885e479ec46eaf8f53d10f7a63fd9b62e..869efa7e74fd3c3a120c3ce3894d690c
      std::vector<uint32_t> GetActiveFormationCommanderUids() const;
      void ToggleCommanderFormationForMission(uint32_t commander_uid);
      void RemoveCommandersHostedByDeadUnits(const std::unordered_set<uint32_t>& dead_uids);
-@@ -935,7 +963,9 @@ public:
+@@ -935,7 +964,9 @@ public:
  
      // Native strategic-map interaction/animation state. These values are only
      // used by the reconstructed 640x480 branch and never affect legacy wx UI.
@@ -971,7 +976,7 @@ index db15e42aaf2f926a4e8c6ef2bb73dec91c1222bf..61299ffb898fad78567b73709b5f89ea
      m_cmdGenCountInWindow += 1;
  }
 diff --git a/spellcross-remaster-main/source/forms/strategic/level_campaign.cpp b/spellcross-remaster-main/source/forms/strategic/level_campaign.cpp
-index 8bbcfd33f8cdf2f76dd4953981949bc3111d2a7b..a4ff54ce931f864385c4cbdbc171709bc3b20a78 100644
+index 8bbcfd33f8cdf2f76dd4953981949bc3111d2a7b..8ee1a247b4c1f5fa89c25af8e853181131ff72aa 100644
 --- a/spellcross-remaster-main/source/forms/strategic/level_campaign.cpp
 +++ b/spellcross-remaster-main/source/forms/strategic/level_campaign.cpp
 @@ -15,6 +15,7 @@
@@ -1047,14 +1052,14 @@ index 8bbcfd33f8cdf2f76dd4953981949bc3111d2a7b..a4ff54ce931f864385c4cbdbc171709b
      if (!m_deferredChapterIntroEvents)
          return;
  
-@@ -1166,6 +1177,7 @@ void StrategicLevelFrame::AdvanceToNextLevel()
-         }
+@@ -1184,6 +1195,7 @@ void StrategicLevelFrame::AdvanceToNextLevel()
+             PlayVideo(legacyOutro);
      }
      
 +#ifndef SPELLCROSS_SILENT_REPLAY
-     // Play every authored chapter ending in original LevelInit order.
-     // Prefer the ordered script commands over the old single-video fields;
-     // the latter discarded BRANA and LEVEL5_2 or chose only RUJNY_T (#150).
+     if (nextDef.empty())
+     {
+         spellcross_dialog_ui::ShowThemedMessage(
 @@ -1195,8 +1207,16 @@ void StrategicLevelFrame::AdvanceToNextLevel()
          );
          return;
@@ -3150,7 +3155,7 @@ index 0bac7126f578bdbb6184857d8b3e2c05856fe49d..c157a507e33f757c12858d8b998c9b44
      // sub-forms
      FormUnitOpts *form_unit_opts = NULL;
 diff --git a/spellcross-remaster-main/source/map.cpp b/spellcross-remaster-main/source/map.cpp
-index 09bc5c6da04e8b5b68a8c58c8c038b04bcd67b5e..f061db57e5707b1799557623c606ccdb74a21344 100644
+index 09bc5c6da04e8b5b68a8c58c8c038b04bcd67b5e..22c6232a38a1e87a287d271710b930946ff9ad21 100644
 --- a/spellcross-remaster-main/source/map.cpp
 +++ b/spellcross-remaster-main/source/map.cpp
 @@ -372,7 +372,7 @@ void MapSprite::SetL1(Sprite* sprite, int elev)
@@ -3189,8 +3194,22 @@ index 09bc5c6da04e8b5b68a8c58c8c038b04bcd67b5e..f061db57e5707b1799557623c606ccdb
  	auto pos = sound->GetPosition();
  
  	// relative sound position normalized to +-1.0
+@@ -1147,9 +1147,11 @@ int MapSounds::UpdateMaps()
+ // calculate volume <left,right> of given loop sound for given position in map
+ tuple<double, double> MapSounds::GetViewVolume(int index, int xs_ofs, int ys_ofs, int xs_size, int ys_size)
+ {
+-	if (index >= maps.size())
++	// A restored map may not have had its first viewport prepared yet.
++	if (index < 0 || static_cast<size_t>(index) >= maps.size() || xs_size <= 0 || ys_size <= 0 ||
++		xs_ofs < 0 || ys_ofs < 0 || xs_ofs > x_size - xs_size || ys_ofs > y_size - ys_size)
+ 		return tuple(0.0, 0.0);
+-	auto map = maps[index];
++	const auto& map = maps[index];
+ 
+ 	// get mean sound position (w. average by volume)
+ 	MapXY pos(0, 0);
 diff --git a/spellcross-remaster-main/source/map.h b/spellcross-remaster-main/source/map.h
-index 69760cfd28ec5e7d1486ac0a82d76919d6c34cf4..8e220be36bb9a504810d5e438f1bbbfa06e1f16b 100644
+index 69760cfd28ec5e7d1486ac0a82d76919d6c34cf4..9b29f9d22fbd9180a4a251845671480b19fd5790 100644
 --- a/spellcross-remaster-main/source/map.h
 +++ b/spellcross-remaster-main/source/map.h
 @@ -261,9 +261,12 @@ class SpellMap
@@ -3206,6 +3225,21 @@ index 69760cfd28ec5e7d1486ac0a82d76919d6c34cf4..8e220be36bb9a504810d5e438f1bbbfa
  public:
  	enum class GameDifficulty : int
  	{
+@@ -520,10 +523,10 @@ public:
+ 		std::vector<uint8_t> screen_pixels;
+ 		vector<int> pic_y_buffer; /* used to find top most rendered pixel of HUD to cut off mouse area */
+ 		// scroll and surface range in tiles
+-		int xs_size;
+-		int ys_size;
+-		int xs_ofs;
+-		int ys_ofs;		
++		int xs_size = 0;
++		int ys_size = 0;
++		int xs_ofs = 0;
++		int ys_ofs = 0;
+ 		// special tiles pointers
+ 		Sprite* start_sprite;
+ 		Sprite* escape_sprite;
 @@ -617,6 +620,8 @@ public:
  		
  		// current HUD buttons list
@@ -3573,6 +3607,113 @@ index ead0eb9974ba291b70a690041082caabba1e9e8f..aba4623538fbbb4d6548a75b44f6768e
      if(!fr)
          return(1);
      streampos flen = fr.tellg();
+diff --git a/spellcross-remaster-main/source/spell_sound.cpp b/spellcross-remaster-main/source/spell_sound.cpp
+index aa0951f4ce6e75b8925094e1aa81aa10ca96002e..b49784c78cf175113a4a8499e470e69e8d4fbc2c 100644
+--- a/spellcross-remaster-main/source/spell_sound.cpp
++++ b/spellcross-remaster-main/source/spell_sound.cpp
+@@ -306,7 +306,11 @@ SpellSounds::SpellSounds(FSarchive *common_fs, const std::wstring& samples_fs_pa
+     if(status_list)
+         status_list(samples_fs_path.empty() ? " - Sound output disabled." : " - Creating sound streaming channels...");
+     try{
++#if defined(__APPLE__) && defined(SPELLCROSS_SILENT_REPLAY)
++        channels = new SoundChannels(0);
++#else
+         channels = new SoundChannels(samples_fs_path.empty() ? 0 : count);
++#endif
+         advance();
+     }catch(const runtime_error&) {
+         if(status_list) status_list("   - failed!");
+@@ -688,6 +692,9 @@ SpellSound::SpellSound(SoundChannels* channels,SpellSample* sound, bool video_au
+ // cleanup sound
+ SpellSound::~SpellSound()
+ {
++#if defined(__APPLE__) && defined(SPELLCROSS_SILENT_REPLAY)
++    if (desktopLoop && desktopAudio) desktopAudio(this, nullptr, 0, 0);
++#endif
+     // Automatically deleted one-shot sounds are destroyed ON the callback
+     // thread; they must not attempt to join that thread. Persistent sounds
+     // (unit movement, legacy movie audio) are destroyed on the main thread
+@@ -972,6 +979,9 @@ int SpellSound::SetPanning(double left_vol,double right_vol)
+ {
+     this->left_vol = (int)(65534.0*(std::max)((std::min)(left_vol,1.0),0.0));
+     this->right_vol = (int)(65534.0*(std::max)((std::min)(right_vol,1.0),0.0));
++#if defined(__APPLE__) && defined(SPELLCROSS_SILENT_REPLAY)
++    if (desktopLoop && desktopPan) desktopPan(this, this->left_vol / 65535.0, this->right_vol / 65535.0);
++#endif
+     return(0);
+ }
+ 
+@@ -992,6 +1002,22 @@ int SpellSound::Play(bool auto_delete, bool loop, std::function<void(void)> fram
+         return(1);
+     }
+ 
++#if defined(__APPLE__) && defined(SPELLCROSS_SILENT_REPLAY)
++    if (desktopAudio)
++    {
++        // Never draw from either gameplay RNG, or wait for an audio device.
++        static thread_local unsigned variant = 0;
++        size_t first = mode == MODE_MOVE ? 1 : variant++ % samples.size();
++        SpellSample* sample = nullptr;
++        for (size_t i = 0; !sample && i < samples.size(); ++i)
++            sample = samples[(first + i) % samples.size()];
++        desktopLoop = sample && !auto_delete && (loop || mode == MODE_MOVE);
++        if (sample && !desktopAudio(desktopLoop ? this : nullptr, sample, left_vol / 65535.0, right_vol / 65535.0))
++            desktopLoop = false;
++        if (auto_delete) delete this;
++        return sample ? 0 : 1;
++    }
++#endif
+     // A previous playback may still be draining when isDone() becomes
+     // true. Retire its RtAudio callback before changing the callable and
+     // sample state accessed by the audio thread.
+@@ -1069,6 +1095,9 @@ double SpellSound::GetPlaybackTime()
+ // send move stop command
+ int SpellSound::StopMove()
+ {
++#if defined(__APPLE__) && defined(SPELLCROSS_SILENT_REPLAY)
++    if (desktopLoop) return Stop();
++#endif
+     control = CTRL_END_MOVE;
+     return(0);
+ }
+@@ -1076,6 +1105,10 @@ int SpellSound::StopMove()
+ // send stop command
+ int SpellSound::Stop(double wait)
+ {
++#if defined(__APPLE__) && defined(SPELLCROSS_SILENT_REPLAY)
++    if (desktopLoop && desktopAudio) desktopAudio(this, nullptr, 0, 0);
++    desktopLoop = false;
++#endif
+     control = CTRL_STOP;
+     if(wait < 1e-9)
+         return(0);
+@@ -1103,6 +1136,9 @@ int SpellSound::isDone()
+         return(true);
+     if(mode == MODE_MOVE && sub_id >= samples.size())
+         return(true);*/
++#if defined(__APPLE__) && defined(SPELLCROSS_SILENT_REPLAY)
++    if (mode != MODE_MOVE && desktopLoop) return false;
++#endif
+     return(!is_playing);
+ }
+ 
+diff --git a/spellcross-remaster-main/source/spell_sound.h b/spellcross-remaster-main/source/spell_sound.h
+index a6255c0e133a6817262c84fab442df2d34cf3a6d..6f85959de6b3da477c0a46e99ed81cdee2e106ee 100644
+--- a/spellcross-remaster-main/source/spell_sound.h
++++ b/spellcross-remaster-main/source/spell_sound.h
+@@ -128,6 +128,12 @@ private:
+ 
+ public:
+ 
++#if defined(__APPLE__) && defined(SPELLCROSS_SILENT_REPLAY)
++    // Presentation only. Null owner means one-shot; null sample ends a loop.
++    inline static thread_local std::function<bool(SpellSound*, SpellSample*, double, double)> desktopAudio;
++    inline static thread_local std::function<void(SpellSound*, double, double)> desktopPan;
++    bool desktopLoop = false;
++#endif
+     static constexpr int NEXT_FRAME_CONTINUE = 0;
+     static constexpr int NEXT_FRAME_STOP = 1;
+     static constexpr int NEXT_FRAME_SKIP = 2;
 diff --git a/spellcross-remaster-main/source/spell_units.cpp b/spellcross-remaster-main/source/spell_units.cpp
 index 9b39228e6c522882409ecd874fdaffe8a1e5ffaf..e6164c5b009a5ae0c8d1a263975bb6254f2bca70 100644
 --- a/spellcross-remaster-main/source/spell_units.cpp
@@ -4627,7 +4768,7 @@ index 521c9a2146a65928a37f69d1857c90228f60f080..a0f2f97c7c0e05468b9e6bbae75277af
          !u->unit->gr_base)
          return false;
 diff --git a/spellcross-remaster-main/source/tactical/map_tick.cpp b/spellcross-remaster-main/source/tactical/map_tick.cpp
-index 2ba0fb36d3515d036ef1d56784878a03d4498d1e..91fc763c00c483c8343575ae07c520f9d54c2d3c 100644
+index 2ba0fb36d3515d036ef1d56784878a03d4498d1e..dc85f88f4ed41f4ae84e57a123007acf3caf44be 100644
 --- a/spellcross-remaster-main/source/tactical/map_tick.cpp
 +++ b/spellcross-remaster-main/source/tactical/map_tick.cpp
 @@ -110,29 +110,16 @@ int SpellMap::Tick()
@@ -4670,7 +4811,20 @@ index 2ba0fb36d3515d036ef1d56784878a03d4498d1e..91fc763c00c483c8343575ae07c520f9
  
  	if (tick_250ms)
  	{
-@@ -950,7 +937,7 @@ int SpellMap::Tick()
+@@ -206,7 +193,11 @@ int SpellMap::Tick()
+ 	}
+ 
+ 	// === Update loop sound volumes ===
+-	if (tick_100ms && sounds)
++	if (tick_100ms && sounds && xs_size > 0 && ys_size > 0
++#if defined(__APPLE__) && defined(SPELLCROSS_SILENT_REPLAY)
++		&& SpellSound::desktopAudio
++#endif
++	)
+ 	{
+ 		LockMap();
+ 		sounds->UpdateVolumes(xs_ofs, ys_ofs, xs_size, ys_size);
+@@ -950,7 +941,7 @@ int SpellMap::Tick()
  				unit->PlayMove();
  
  		}
@@ -4679,7 +4833,7 @@ index 2ba0fb36d3515d036ef1d56784878a03d4498d1e..91fc763c00c483c8343575ae07c520f9
  		{
  			// turning unit or turret to direction:
  
-@@ -1385,7 +1372,7 @@ int SpellMap::Tick()
+@@ -1385,7 +1376,7 @@ int SpellMap::Tick()
  		}
  
  	}
@@ -4689,7 +4843,7 @@ index 2ba0fb36d3515d036ef1d56784878a03d4498d1e..91fc763c00c483c8343575ae07c520f9
  		// === Special action ===
  
 diff --git a/spellcross-remaster-main/source/tactical_replay.cpp b/spellcross-remaster-main/source/tactical_replay.cpp
-index 20329add80abd64a98eb57e50b225f38b3e78f81..2e1619bad61b8b0d0cef023b42b6cb8d7a37afe0 100644
+index 20329add80abd64a98eb57e50b225f38b3e78f81..4c0a27333a1b213ab360de3289c8aac3624b0942 100644
 --- a/spellcross-remaster-main/source/tactical_replay.cpp
 +++ b/spellcross-remaster-main/source/tactical_replay.cpp
 @@ -34,10 +34,18 @@
@@ -4771,7 +4925,7 @@ index 20329add80abd64a98eb57e50b225f38b3e78f81..2e1619bad61b8b0d0cef023b42b6cb8d
          report.flush();
          WorkingDirectory cwd(scratch);
          delete wxLog::SetActiveTarget(new wxLogStderr());
-@@ -176,19 +185,24 @@ int RunTacticalReplay(const std::vector<std::wstring>& args)
+@@ -176,19 +185,26 @@ int RunTacticalReplay(const std::vector<std::wstring>& args)
          // A fresh process is required for each replay: Tick and legacy helper
          // RNGs still have process-lifetime state. The seeded seam currently
          // covers reaction initiative; seed the remaining legacy CRT stream too.
@@ -4785,7 +4939,10 @@ index 20329add80abd64a98eb57e50b225f38b3e78f81..2e1619bad61b8b0d0cef023b42b6cb8d
              !fs::is_directory(cd) || !fs::is_directory(aux))
              throw std::runtime_error("missing save or resource directory");
  
-         SpellData resources(ReplayDataFiles(data, cd), aux);
+-        SpellData resources(ReplayDataFiles(data, cd), aux);
++        auto files = ReplayDataFiles(data, cd);
++        if (campaign && campaign->desktopSamples) files.samples_fs = (data / "SAMPLES.FS").wstring();
++        SpellData resources(files, aux);
          SpellMap map;
 -        TacticalReplayAccess::Enable(map);
 +        ReplayProgress standalone;
@@ -4800,7 +4957,7 @@ index 20329add80abd64a98eb57e50b225f38b3e78f81..2e1619bad61b8b0d0cef023b42b6cb8d
          bool unexpectedInteraction = false;
          map.SetMessageInterface(
              [&](SpellTextRec*, bool yesNo, std::function<void(bool)> callback)
-@@ -198,52 +212,120 @@ int RunTacticalReplay(const std::vector<std::wstring>& args)
+@@ -198,52 +214,120 @@ int RunTacticalReplay(const std::vector<std::wstring>& args)
              },
              [] { return false; });
  
@@ -4955,10 +5112,10 @@ index 20329add80abd64a98eb57e50b225f38b3e78f81..2e1619bad61b8b0d0cef023b42b6cb8d
      }
  }
 diff --git a/spellcross-remaster-main/source/tactical_replay.h b/spellcross-remaster-main/source/tactical_replay.h
-index 4981cbdce05bc41ea619be8704f8537b7044bc3a..1dbb20d44e354cc9045a156385a523de3d1a6339 100644
+index 4981cbdce05bc41ea619be8704f8537b7044bc3a..d448adb91f06e274468ff9a1289d7911e49e0e81 100644
 --- a/spellcross-remaster-main/source/tactical_replay.h
 +++ b/spellcross-remaster-main/source/tactical_replay.h
-@@ -15,8 +15,24 @@
+@@ -15,8 +15,25 @@
   */
  
  #pragma once
@@ -4981,6 +5138,7 @@ index 4981cbdce05bc41ea619be8704f8537b7044bc3a..1dbb20d44e354cc9045a156385a523de
 +    unsigned tick = 0, messages = 0, reactions = 0;
 +    // Native New Game uses the same driver, starting from the retail DEF.
 +    std::function<void(SpellMap&)> newGame;
++    bool desktopSamples = false;
 +};
 +int RunTacticalReplay(const std::vector<std::wstring>& args, ReplayFrame frame = {},
 +    ReplaySession session = {}, ReplayProgress* campaign = nullptr);

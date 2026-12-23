@@ -63,7 +63,8 @@ def build(app):
     engine = mac / 'SpellEngine'
     shutil.copy(LOCAL / 'replay-release/tactical_replay', engine)
     bundle_libraries(engine, frameworks)
-    for name in ('COMMON.FS', 'T11.FS', 'PUST.FS', 'DEVAST.FS', 'UNITS.FSU', 'TEXTS.FS', 'INFO.FS'):
+    for name in ('COMMON.FS', 'T11.FS', 'PUST.FS', 'DEVAST.FS', 'UNITS.FSU', 'TEXTS.FS', 'INFO.FS',
+                 'MOVIE.FS', 'SPEAKER.FS', 'SAMPLES.FS', 'MUSIC.FS'):
         shutil.copyfile(LOCAL / 'reloaded/game_data/cz' / name, resources / 'cz' / name)
     shutil.copyfile(LOCAL / 'reference/50894730597/czturn001.scsave', resources / 'opening.scsave')
     shutil.copytree(UPSTREAM / 'spellcross-remaster-main/data', resources / 'data')
@@ -77,6 +78,7 @@ def build(app):
     run(sys.executable, '-B', HERE / 'check_ui.py', app)
     run(sys.executable, '-B', HERE / 'check_saves.py', app)
     run(sys.executable, '-B', HERE / 'check_menu.py', app)
+    run(sys.executable, '-B', HERE / 'check_media.py', app)
 
 
 if __name__ == '__main__':

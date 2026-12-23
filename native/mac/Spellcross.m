@@ -49,6 +49,9 @@ static BOOL probing;
         environment[@"SC_RETAIL"] = @"1";
     if (probing && root && [NSProcessInfo.processInfo.environment[@"SC_FAST_PROBE"] isEqual:@"1"])
         environment[@"SC_FAST_PROBE"] = @"1";
+    if (!probing) environment[@"SC_MEDIA"] = @"play";
+    else if (root && [NSProcessInfo.processInfo.environment[@"SC_MEDIA_PROBE"] isEqual:@"1"])
+        environment[@"SC_MEDIA"] = @"offline";
     _task.environment = environment;
     _task.standardInput = input;
     _task.standardOutput = output;
@@ -198,10 +201,10 @@ static BOOL probing;
         }
     });
     __block NSData *frame = nil;
-    NSDictionary *loaded = _candidate ? [child send:fresh ? @"begin" : @"observe" frame:^(NSData *data){ frame = data; }] : nil;
-    BOOL valid = frame && [loaded[@"ok"] boolValue] && (fresh ?
-        ([loaded[@"state"][@"phase"] isEqual:@"message"] || [loaded[@"state"][@"phase"] isEqual:@"player"]) :
-        [loaded[@"desktop"][@"panel"] isEqual:@"loaded"]);
+    NSDictionary *loaded = _candidate ? [child send:fresh ? @"prepare" : @"observe" frame:^(NSData *data){ frame = data; }] : nil;
+    BOOL valid = [loaded[@"ok"] boolValue] && (fresh ?
+        [loaded[@"state"][@"phase"] isEqual:@"ready"] :
+        (frame && [loaded[@"desktop"][@"panel"] isEqual:@"loaded"]));
     Child *retire = child;
     @synchronized (self) {
         if (_closed) return nil;
@@ -209,7 +212,12 @@ static BOOL probing;
         if (valid) { retire = _game; _game = child; }
     }
     [retire stop];
-    if (valid) { present(frame); return loaded; }
+    if (valid) {
+        if (fresh) return [child send:@"begin" frame:present];
+        present(frame);
+        if (![child send:@"activate" frame:present]) return nil;
+        return loaded;
+    }
     return @{@"state":reply[@"state"], @"ok":@NO, @"desktop":@{@"panel":@"load_failed",
             @"overlay":reply[@"desktop"][@"overlay"] ?: @""}};
 }
@@ -308,6 +316,8 @@ static BOOL checkViewport(void) {
     NSImage *_frameImage;
     NSTextField *_status;
     NSString *_overlay, *_phase;
+    NSUInteger _movieRevision;
+    NSNumber *_movieScene, *_skipMovie;
     BOOL _busy, _finished, _hovering, _overview, _inspecting, _panelClick;
     NSPoint _pendingPan;
     NSString *_queuedOrder, *_lastHover, *_normalStatus;
@@ -386,7 +396,7 @@ static BOOL checkViewport(void) {
     else if (_overview) { [self applyCursor:NSCursor.crosshairCursor]; return; }
     else if (_busy && !_hovering) { [self applyCursor:_cursors[@"wait"]]; return; }
     if (_overview) return;
-    if ([_overlay isEqual:@"message"] || [_overlay isEqual:@"slots"] || [_overlay isEqual:@"decision"]) {
+    if ([_overlay isEqual:@"movie"] || [_overlay isEqual:@"message"] || [_overlay isEqual:@"slots"] || [_overlay isEqual:@"decision"]) {
         if (hit) [self applyCursor:NSCursor.pointingHandCursor];
         return;
     }
@@ -425,6 +435,24 @@ static BOOL checkViewport(void) {
     BOOL hover = _hovering;
     _busy = _hovering = NO;
     NSDictionary *state = reply[@"state"];
+    NSUInteger revision = ++_movieRevision;
+    if ([state[@"phase"] isEqual:@"movie"]) {
+        _overlay = @"movie";
+        _pendingPan = NSZeroPoint;
+        _inspecting = NO;
+        _queuedOrder = nil;
+        _status.stringValue = @"Click or press Esc to skip";
+        [self trackPointer];
+        _movieScene = state[@"scene"];
+        BOOL skip = [_skipMovie isEqual:_movieScene];
+        _skipMovie = nil;
+        if (skip) [self send:@"dismiss"];
+        else if (!probing) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC/30), dispatch_get_main_queue(), ^{
+            if (revision == self->_movieRevision && !self->_busy) [self send:@"video"];
+        });
+        return;
+    }
+    _movieScene = _skipMovie = nil;
     if ([state[@"phase"] isEqual:@"message"] || [state[@"phase"] isEqual:@"decision"]) {
         _overlay = state[@"phase"];
         _pendingPan = NSZeroPoint;
@@ -508,6 +536,10 @@ static BOOL checkViewport(void) {
 - (void)send:(NSString *)order {
     if (_finished) return;
     if (_overview && ![order isEqual:@"map"] && ![order isEqual:@"dismiss"] && ![order hasPrefix:@"click "]) return;
+    if ([_overlay isEqual:@"movie"] && ![order isEqual:@"video"]) {
+        if (![order isEqual:@"dismiss"] && ![order isEqual:@"accept"] && ![order hasPrefix:@"click "]) return;
+        if (_busy) { _skipMovie = _movieScene; return; }
+    }
     if (_busy) {
         // Coalesce pointer motion, but never lose a click behind its own hover.
         if (_hovering && !_queuedOrder) _queuedOrder = order;
@@ -516,7 +548,7 @@ static BOOL checkViewport(void) {
     _busy = YES;
     _hovering = [order hasPrefix:@"hover "];
     _lastHover = _hovering ? order : nil;
-    if (!_hovering) {
+    if (!_hovering && ![order isEqual:@"video"]) {
         if ([self currentHit]) [self applyCursor:_cursors[@"wait"]];
     }
     if ([order isEqual:@"end_turn"]) _status.stringValue = @"Enemy turn…";
@@ -578,6 +610,11 @@ static BOOL checkViewport(void) {
     unichar key = [event.charactersIgnoringModifiers.lowercaseString characterAtIndex:0];
     if (_overlay.length) {
         if (event.isARepeat && key < NSUpArrowFunctionKey) return;
+        if ([_overlay isEqual:@"movie"]) {
+            if (probing && key == ' ') [self send:@"video"];
+            else if (key == 27 || key == '\r' || key == ' ') [self send:@"dismiss"];
+            return;
+        }
         if ([_overlay isEqual:@"decision"]) {
             if (key == 'y' || key == 'n') [self send:key == 'y' ? @"yes" : @"no"];
             return;
