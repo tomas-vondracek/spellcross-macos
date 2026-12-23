@@ -12,11 +12,16 @@ from check_input import require, has_unit
 from check_ui import step
 
 
-def run(app, root, events, *, media=False):
+def run(app, root, events, *, media=False, edition='cz', source=None):
     exe = app.resolve() / 'Contents/MacOS/Spellcross'
     require(b'--ui-probe\0' in exe.read_bytes() and b'SC_RETAIL' in exe.read_bytes(), 'wrong launcher')
     commands = ''.join(json.dumps(row) + '\n' for row in events.values()).encode()
     env = {'SC_TEST_SLOT_ROOT':str(root), 'SC_RETAIL':'1'}
+    if edition != 'cz' or source:
+        require(b'SC_TEST_EDITION' in exe.read_bytes(), 'wrong edition launcher')
+        env['SC_TEST_EDITION'] = edition
+    if source:
+        env['SC_TEST_IMPORT'] = str(source.resolve())
     if media:
         require(b'SC_MEDIA_PROBE' in exe.read_bytes(), 'wrong media launcher')
         env['SC_MEDIA_PROBE'] = '1'

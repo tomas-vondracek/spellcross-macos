@@ -10,8 +10,14 @@ For each update, merge a specific upstream revision on a temporary branch based 
 
 - Load extracted retail data through Reloaded’s `SpellData` and `SpellMap`. Silent replay and offscreen `SpellMap::Render` share the game’s simulation, visibility rules and software renderer. The converter is an optional diagnostic.
 - Share gameplay code across platforms. Check Mac build inputs against the upstream game project in CI and document platform exclusions. Record compiler, flags, SDK, wxWidgets version and resource hashes with each reference build.
-- Keep Windows services outside the gameplay path. The native diagnostic uses a null MIDI adapter and silent audio. Defer the ISO importer, updater, crash dumps, D3D, editor, audio playback and cinematics.
-- Preserve Czech text and safe file replacement. The diagnostic reads specific Windows fixtures; general cross-platform save compatibility is optional. Audit Windows path assumptions, text encodings and binary reads on ARM64. Keep writable state outside the app bundle.
+- Keep Windows services outside the gameplay path. The diagnostic remains silent. Desktop playback uses retail sample events, the game's XMI conversion and Apple's built-in MIDI synth. `SpellVideo` decodes films; a presentation clock drives frames independently of simulation ticks. Probes can synthesize offline without playing to a device. No Windows updater, D3D, crash service or editor is needed.
+- Preserve Czech and English text and safe file replacement. The diagnostic reads specific Windows fixtures; general cross-platform save compatibility is optional. Audit Windows path assumptions, text encodings and binary reads on ARM64. Keep writable state outside the app bundle.
+
+## Retail data and saves
+
+`native/mac/retail.json` pins archive lengths, byte positions and SHA-256 digests for the two verified discs. The launcher reads only those extents or the corresponding named files in a folder. Validate the entire set before publishing a private directory. No installer is executed. This deliberately excludes unknown editions and modified data. The English disc has no `MUSIC.FS`; only a separately supplied, verified Czech archive can provide the matching GM tracks. Do not mix other archives.
+
+Use separate `CZ` and `EN` save roots and edition-specific headers. Prepare a second engine before changing edition or restoring a slot. Candidate loads validate the saved observation and random streams before replacing the running game. Never write into a signed bundle. A portable build omits the diagnostic Windows save and the retail archives; it still needs upstream auxiliary files, attribution and a distribution review.
 
 ## In-game interface
 

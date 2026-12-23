@@ -33,5 +33,6 @@ struct DesktopChannel {
     std::function<void(const std::string&)> movie;
     std::function<void(const std::string&)> music;
     std::function<void(bool)> ending;
+    std::function<void()> training;
 };
 inline thread_local DesktopChannel* desktopChannel = nullptr;

@@ -1,10 +1,12 @@
 diff --git a/docs/legal/CHANGES.md b/docs/legal/CHANGES.md
-index 8df9e48c906868ab4a02cf1e735c29a0e90c603e..6fccdee620f574adbf5b134e377a40805aca6aec 100644
+index 8df9e48c906868ab4a02cf1e735c29a0e90c603e..14501daa5b59ac4d7a4a5b1e027dcb39276e2e75 100644
 --- a/docs/legal/CHANGES.md
 +++ b/docs/legal/CHANGES.md
-@@ -1,5 +1,41 @@
+@@ -1,5 +1,43 @@
  # Changes to Covered Code
  
++- 2026-12-23: Independent macOS training controls derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Share the original English Basic tutorial guide with the native session; deliver text and camera callbacks without a wx window.
++
 +- 2026-12-23: Independent macOS media integration derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Route optional retail sample events and strategic movies to a native presentation adapter without opening replay audio devices or consuming gameplay randomness.
 +
 +- 2026-12-23: Independent macOS strategy UI derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Share strategic pointer handlers and briefings with the windowless surface. Keep display-dependent actions with the host, require confirmations for interactive disband and rearm, and reject hierarchy assignments to departed companies.
@@ -373,6 +375,94 @@ index fc46d657eef91bd696f513d24ebdb4f10f031417..fe8ef2f24a6abaeefdebe655b112bc40
  
              // A strategic frame is usable only when it actually launched this
              // tactical mission.  Direct mission loads and New Game can otherwise
+diff --git a/spellcross-remaster-main/source/application/main_tutorial.cpp b/spellcross-remaster-main/source/application/main_tutorial.cpp
+index 5ddfe8b6cbc6e64d929be749dc03698dde4f7257..9094443f7a4f564dabd5765094710ed74c66456f 100644
+--- a/spellcross-remaster-main/source/application/main_tutorial.cpp
++++ b/spellcross-remaster-main/source/application/main_tutorial.cpp
+@@ -27,6 +27,10 @@
+ // 
+ // For compilers that support precompilation, includes "wx/wx.h".
+ //#define wxMSVC_VERSION_ABI_COMPAT
++#ifdef SPELLCROSS_SILENT_REPLAY
++#include "../main.h"
++#include "../spellcross.h"
++#else
+ #include <wx/wxprec.h>
+ //#include <wx/msw/wx.rc>
+ #ifndef WX_PRECOMP
+@@ -162,6 +166,30 @@ bool MainFrame::StartTutorialStage(int stage)
+     return true;
+ }
+ 
++#endif
++
++#ifdef SPELLCROSS_SILENT_REPLAY
++// Native notifications block until acknowledged. Drain text-only commands
++// immediately, then yield at the first unsatisfied retail gate.
++int MainFrame::AdvanceTraining(bool mapKey, bool rightClick, int square)
++{
++    if (!m_tutorial_stage) {
++        m_tutorial_stage = 1;
++        m_tutorial_command = 1;
++    }
++    if (m_tutorial_command == 4) {
++        m_tutorial_pressed_m |= mapKey;
++        m_tutorial_pressed_rmb |= rightClick;
++    }
++    if (m_tutorial_command == 7 && square == 868) m_tutorial_clicked_square = true;
++    for (;;) {
++        const int before = m_tutorial_command, shown = m_tutorial_command_shown;
++        UpdateTutorialGuide();
++        if (before == m_tutorial_command && shown == m_tutorial_command_shown) return before;
++    }
++}
++#endif
++
+ // Interpret the retail TUT01.TUT training progression. The original script
+ // specifies EventText, WaitForInput(M/RMB), CenterOnSquare, LClickOnSquare,
+ // UnitToSquare, WaitObjDest, SeeSquare and TutorialEnd. These source-derived
+@@ -170,7 +198,11 @@ void MainFrame::UpdateTutorialGuide()
+ {
+     if (m_tutorial_stage != 1 || !spell_map || !spell_map->IsLoaded() ||
+         m_tutorial_command < 1 || m_tutorial_command > 15 ||
+-        m_mission_end_flow || m_deployment_active || CheckMessageState())
++        m_mission_end_flow || m_deployment_active
++#ifndef SPELLCROSS_SILENT_REPLAY
++        || CheckMessageState()
++#endif
++        )
+         return;
+ 
+     const int step = m_tutorial_command;
+@@ -195,7 +227,11 @@ void MainFrame::UpdateTutorialGuide()
+             const std::string key = wxString::Format("TUT01_%02d", step).ToStdString();
+             if (SpellTextRec* msg = spell_data->texts->GetText(key.c_str()))
+             {
++#ifdef SPELLCROSS_SILENT_REPLAY
++                trainingMessage(msg->text);
++#else
+                 ShowMessage(msg, false, nullptr);
++#endif
+                 return;
+             }
+         }
+@@ -216,10 +252,16 @@ void MainFrame::UpdateTutorialGuide()
+             if (spell_map->x_size > 0)
+             {
+                 MapXY dest(581 % spell_map->x_size, 581 / spell_map->x_size);
++#ifdef SPELLCROSS_SILENT_REPLAY
++                trainingCenter(dest);
++#else
+                 spell_map->ScrollToTile(dest);
++#endif
+             }
+             ++m_tutorial_command;
++#ifndef SPELLCROSS_SILENT_REPLAY
+             if (canvas) canvas->Refresh();
++#endif
+             break;
+         }
+         case 7: // LClickOnSquare(868)
 diff --git a/spellcross-remaster-main/source/campaign_company_identity.h b/spellcross-remaster-main/source/campaign_company_identity.h
 index 4e68748f714f17f33106dd13af97a5ac82c3437f..594335a2801c44ac53a9d723da52cc8bf7d8aa81 100644
 --- a/spellcross-remaster-main/source/campaign_company_identity.h
@@ -3116,7 +3206,7 @@ index 3daaff1069ebb0d7ac2dbb46f0c0dce8bb853387..78974dabf52d725cd74be9d6f5fd5f82
  // fill toolset ribbon
 +#endif
 diff --git a/spellcross-remaster-main/source/main.h b/spellcross-remaster-main/source/main.h
-index 0bac7126f578bdbb6184857d8b3e2c05856fe49d..c157a507e33f757c12858d8b998c9b4498092a90 100644
+index 0bac7126f578bdbb6184857d8b3e2c05856fe49d..9b6e08e2a157002b806539675e6be63534a16289 100644
 --- a/spellcross-remaster-main/source/main.h
 +++ b/spellcross-remaster-main/source/main.h
 @@ -28,7 +28,10 @@
@@ -3131,7 +3221,19 @@ index 0bac7126f578bdbb6184857d8b3e2c05856fe49d..c157a507e33f757c12858d8b998c9b44
  #include "spellcross.h"
  #include "map.h"
  #include "tactical_zoom.h"
-@@ -230,6 +233,9 @@ private:
+@@ -89,6 +92,11 @@ public:
+     void StartTacticalGame();
+     void StartTacticalGameAfterStrategicCutscenes();
+     bool StartTutorialStage(int stage);
++#ifdef SPELLCROSS_SILENT_REPLAY
++    std::function<void(const std::wstring&)> trainingMessage;
++    std::function<void(MapXY)> trainingCenter;
++    int AdvanceTraining(bool mapKey = false, bool rightClick = false, int square = -1);
++#endif
+     // Access the current tactical map (used by strategic level for battle results)
+     SpellMap* GetSpellMap() const { return spell_map; }
+     SpellMap::GameDifficulty GetGameDifficulty() const { return spell_map ? spell_map->GetGameDifficulty() : SpellMap::GameDifficulty::NORMAL; }
+@@ -230,6 +238,9 @@ private:
      int m_deployment_blink_ticks = 0;
      void ResetDeploymentUI();
      void SelectDeploymentUnit(size_t index);
@@ -3141,7 +3243,7 @@ index 0bac7126f578bdbb6184857d8b3e2c05856fe49d..c157a507e33f757c12858d8b998c9b44
      void PlaceDeploymentUnit(MapXY tile, bool swap = false);
      void FinishDeployment();
      bool AutoDeployUnits();
-@@ -377,8 +383,12 @@ private:
+@@ -377,8 +388,12 @@ private:
  
      // (ShowMessage / CheckMessageState moved to public section)
  

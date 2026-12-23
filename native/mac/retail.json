@@ -1,0 +1,111 @@
+{
+  "cz": {
+    "COMMON.FS": {
+      "offset": 120251,
+      "size": 6372510,
+      "sha256": "f316881b8e1b523e1aaf8d1f283fd6a8354be895031d1f10d852c18e204d278c"
+    },
+    "DEVAST.FS": {
+      "offset": 6492761,
+      "size": 6007436,
+      "sha256": "d14c91bab5e9ff722cf19156270c52e331780a009523cd967e7eb9c8fa9cca4a"
+    },
+    "INFO.FS": {
+      "offset": 60889088,
+      "size": 17690597,
+      "sha256": "56bb0baf04dcf76f87a90ccfabeea97c67b96e47381a8cbb48ba99d46aae4e6d"
+    },
+    "MOVIE.FS": {
+      "offset": 78579712,
+      "size": 266684766,
+      "sha256": "c332b6f3c092602d31fac2905d3af80506bd92091ad6dd5a8b83b7635cb55066"
+    },
+    "MUSIC.FS": {
+      "offset": 13099587,
+      "size": 155812,
+      "sha256": "8dd306c775cfb2ce604d188b1d050e452be3b4571e06b0857bb51a21656dd0c4"
+    },
+    "PUST.FS": {
+      "offset": 13316553,
+      "size": 3291732,
+      "sha256": "d4f1b913b3bb1556642ccd69481d7d66cd07ed31c0e4d67d7cd7eda171d38007"
+    },
+    "SAMPLES.FS": {
+      "offset": 16748053,
+      "size": 14340066,
+      "sha256": "d6c820db2ccf58f117a71b4177cb9e60e9f0c18c17b820f1d0504ef6de962745"
+    },
+    "SPEAKER.FS": {
+      "offset": 345266176,
+      "size": 48969632,
+      "sha256": "905b80a7d4d5706400a0721b6a7d206d26343e9dbc910c3f8c9245fdd617f6a4"
+    },
+    "T11.FS": {
+      "offset": 32713963,
+      "size": 5971356,
+      "sha256": "c6c0e02768c5b22d5c3c003a752be1ed3a7e155c5ce6267825fb3b3b06f954f9"
+    },
+    "TEXTS.FS": {
+      "offset": 38690416,
+      "size": 163746,
+      "sha256": "68903ada185faca64c674092b9b1139d0987d08aa5a2357971b27b38bceb594e"
+    },
+    "UNITS.FSU": {
+      "offset": 38913312,
+      "size": 21142325,
+      "sha256": "5529e13590e06a913b061e6da7d677a248fb4aa4f17c5bf3486be5b891f762ca"
+    }
+  },
+  "en": {
+    "COMMON.FS": {
+      "offset": 2401907,
+      "size": 6998538,
+      "sha256": "cfe53a7eef6f6568c37bfdff97b569f9e65ff5a5424da886212b626b99544545"
+    },
+    "DEVAST.FS": {
+      "offset": 9400445,
+      "size": 6276085,
+      "sha256": "67bacb3f3aca50b306ba8e06cd6672fe5f0bae60d11860b216272fc555cd1b57"
+    },
+    "INFO.FS": {
+      "offset": 15969982,
+      "size": 17656598,
+      "sha256": "2188f8186f9b79162e01fcf64a10407991a14cb127452a6001e2088287239306"
+    },
+    "MOVIE.FS": {
+      "offset": 80601088,
+      "size": 213033154,
+      "sha256": "ba3588156e000819ff488d1ce1f15d9e7c016903f76568960bdf90f2f2931500"
+    },
+    "PUST.FS": {
+      "offset": 33735270,
+      "size": 3384278,
+      "sha256": "8391dbf51bcc2b9c37b442eb3f4f9219e0408ccfa99acc10e066e7d3b63d49cd"
+    },
+    "SAMPLES.FS": {
+      "offset": 37220213,
+      "size": 13423988,
+      "sha256": "fe3bac29787f15dc401fc365c16196251dc97c7fc7574454cfada78045853399"
+    },
+    "SPEAKER.FS": {
+      "offset": 293636096,
+      "size": 26993120,
+      "sha256": "8f1ea621a534ae59d94221dc8598a7f3f333f2d8e0d46fbfcf21e8676ca483ff"
+    },
+    "T11.FS": {
+      "offset": 52531447,
+      "size": 6249886,
+      "sha256": "80c3455e368f0e7453a32afd1fe887e5c1dc1f9be0b69d073a04e6d86628556e"
+    },
+    "TEXTS.FS": {
+      "offset": 58786430,
+      "size": 104006,
+      "sha256": "a0d4f9dda43842565d0b061b0ac4797f6652c291588c43e0672477322acaafd6"
+    },
+    "UNITS.FSU": {
+      "offset": 58949586,
+      "size": 21477822,
+      "sha256": "c7a6e4e62002ac291a94c48a945a90b91cd26a357bb0bfe6525ef7e314e60ebd"
+    }
+  }
+}

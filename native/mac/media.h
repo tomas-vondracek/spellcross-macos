@@ -11,7 +11,7 @@
 // A desktop presentation never advances the simulation. Decode one archive
 // member at a time; don't retain an entire MOVIE.FS between scenes.
 class DesktopMedia {
-    std::filesystem::path root;
+    std::filesystem::path root, musicPath;
     spellcross_original_music::Tracks tracks;
     std::string current, context;
     bool paused = false;
@@ -22,7 +22,7 @@ class DesktopMedia {
     unsigned scene = 0;
 
     MacAudio::Bytes midi(const std::string& name) const {
-        FSarchive music((root/"MUSIC.FS").wstring(),FSarchive::Options::DELZ_ALL);
+        FSarchive music(musicPath.wstring(),FSarchive::Options::DELZ_ALL);
         for (auto* file : music.GetFiles()) {
             if (std::filesystem::path(file->name).stem() != name) continue;
             auto& data = file->data;
@@ -42,6 +42,9 @@ public:
     void start(const std::filesystem::path& data) {
         if (!enabled) return;
         root = data;
+        const char* configured = std::getenv("SC_MUSIC");
+        musicPath = configured ? std::filesystem::path(configured) : root/"MUSIC.FS";
+        if (!std::filesystem::is_regular_file(musicPath)) return;
         std::ifstream in("temp/COMMON/MUSIC.DEF");
         tracks = spellcross_original_music::Parse(std::string(std::istreambuf_iterator<char>(in), {}));
     }

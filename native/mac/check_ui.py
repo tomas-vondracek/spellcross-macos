@@ -45,6 +45,7 @@ STEPS = {
     'shadows': step(['click', 368, 355]),
     'smooth': step(['click', 368, 430]),
     'settings': step(['click', 578, 484], capture=1),
+    'retina': step(capture=2),
     'open_again': step(['key', 's']),
     'change': step(['click', 410, 289]),
     'cancel': step(['key', '\x1b'], capture=1),
@@ -81,6 +82,8 @@ STEPS = {
     'tall': step(['size', 1090, 856], ['move', 10, 40], capture=2),
     'scaled': step(['move', 445, 176], ['right', 445, 176]),
     'scaled_close': step(['key', '\x1b']),
+    'macbook': step(['size',1512,982], ['move',618,151], capture=2),
+    'full_margin': step(['click',618,4]),
     'small': step(['size', 920, 530], ['move', 386, 72]),
     'attack': step(['click', 386, 72]),
     'move': step(['click', 460, 161]),
@@ -150,6 +153,12 @@ def check_pixels(results):
     require(not ImageChops.difference(canvas('settings'), canvas('cancel')).getbbox(), 'Cancel applied settings')
     for name in ('cleared', 'defaults', 'reset'):
         require(not ImageChops.difference(canvas(name), base).getbbox(), f'{name}: battlefield not restored')
+    retina = image('retina', (2180,1392)).crop((0,0,2180,1304))
+    sharp = canvas('settings').resize(retina.size, Image.Resampling.NEAREST)
+    require(ImageChops.difference(sharp,retina).getbbox() is None, '2x: pixel mode interpolated')
+    full = image('macbook',(3024,1964))
+    require(full.crop((0,0,3024,31)).getbbox() is None and full.crop((0,1846,3024,1876)).getbbox() is None,
+            'fullscreen-size viewport: misplaced frame')
     wide = image('wide', (1400, 696))
     delta = ImageChops.difference(wide.crop((155, 0, 1245, 652)), base)
     require(delta.getbbox() is None, f'wide: canvas mismatch {delta.getbbox()} {delta.getextrema()}')
@@ -190,7 +199,7 @@ def check(app, evidence=False):
     for name, expected in {'enemy':'attack', 'friendly':'select', 'terrain':'move', 'fog':'pointer',
                            'cleared':'arrow', 'info':'info', 'queued':'pointer', 'rearm':'info',
                            'escape':'attack', 'button':'button', 'map':'crosshair', 'shortcut':'crosshair',
-                           'offset':'pointer', 'wide':'arrow', 'tall':'arrow', 'small':'attack'}.items():
+                           'offset':'pointer', 'wide':'arrow', 'tall':'arrow', 'macbook':'attack', 'small':'attack'}.items():
         require(results[name]['cursor'] == expected, f'{name}: expected {expected}, got {results[name]["cursor"]}')
     require('Orkové' in results['enemy']['status'] and '71 AP' in results['cleared']['status'],
             'status did not follow pointer')
@@ -201,7 +210,7 @@ def check(app, evidence=False):
     require(results['turn_page']['responses'][-1]['ui']['unit'] == '5 39 land', 'next dossier')
     for name, panel in [('roster', 'roster'), ('leave', 'leave'), ('options', 'settings')]:
         require(results[name]['responses'][-1]['ui']['overlay'] == panel, f'{name}: wrong overlay')
-    for name in ('double', 'card_double', 'blocked', 'report_blocked', 'margin'):
+    for name in ('double', 'card_double', 'blocked', 'report_blocked', 'margin', 'full_margin'):
         require(not results[name]['responses'], f'{name}: input passed through')
     for name, panel in [('back', 'back'), ('jump', 'back'), ('dismiss', 'back'), ('roster', 'roster')]:
         require(results[name]['responses'][0]['ui']['panel'] == panel, f'{name}: wrong panel')

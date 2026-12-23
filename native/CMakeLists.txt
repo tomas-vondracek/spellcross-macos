@@ -88,6 +88,7 @@ if(SPELLCROSS_REPLAY)
         string(REPLACE "\"" "" unit "${unit}")
         if(unit MATCHES "^forms/(form_level[.]cpp$|strategic/)" OR
            unit STREQUAL "application/main_deployment.cpp" OR
+           unit STREQUAL "application/main_tutorial.cpp" OR
            NOT unit MATCHES "^(forms/|application/)")
             list(APPEND replay_units "${unit}")
         endif()

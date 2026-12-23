@@ -1,4 +1,6 @@
 """Build a private, relocatable Czech tactical preview. Never distribute this bundle."""
+import argparse
+import json
 from pathlib import Path
 import shutil
 import subprocess
@@ -50,12 +52,12 @@ def bundle_libraries(engine, frameworks):
         run('codesign', '--force', '--sign', '-', binary)
 
 
-def build(app):
+def build(app, *, portable=False):
     contents = app / 'Contents'
     mac = contents / 'MacOS'
     resources = contents / 'Resources'
     frameworks = contents / 'Frameworks'
-    for folder in (mac, resources / 'cz', frameworks):
+    for folder in (mac, resources, frameworks):
         folder.mkdir(parents=True)
     shutil.copyfile(HERE / 'Info.plist', contents / 'Info.plist')
     run('xcrun', 'clang', '-arch', 'arm64', '-fobjc-arc', '-O2', '-Wall', '-Wextra',
@@ -63,9 +65,17 @@ def build(app):
     engine = mac / 'SpellEngine'
     shutil.copy(LOCAL / 'replay-release/tactical_replay', engine)
     bundle_libraries(engine, frameworks)
-    for name in ('COMMON.FS', 'T11.FS', 'PUST.FS', 'DEVAST.FS', 'UNITS.FSU', 'TEXTS.FS', 'INFO.FS',
-                 'MOVIE.FS', 'SPEAKER.FS', 'SAMPLES.FS', 'MUSIC.FS'):
-        shutil.copyfile(LOCAL / 'reloaded/game_data/cz' / name, resources / 'cz' / name)
+    shutil.copyfile(HERE / 'retail.json', resources / 'retail.json')
+    # Run the complete fixture suite on these executables before stripping
+    # private inputs from the portable build and testing the first-run import.
+    catalog = json.loads((HERE / 'retail.json').read_text())
+    for edition, source in [('cz', LOCAL / 'reloaded/game_data/cz'), ('en', LOCAL / 'retail-en')]:
+        if edition == 'en' and not source.exists():
+            continue
+        folder = resources / edition
+        folder.mkdir()
+        for name in catalog[edition]:
+            shutil.copyfile(source / name, folder / name)
     shutil.copyfile(LOCAL / 'reference/50894730597/czturn001.scsave', resources / 'opening.scsave')
     shutil.copytree(UPSTREAM / 'spellcross-remaster-main/data', resources / 'data')
     shutil.copytree(UPSTREAM / 'spellcross-remaster-main/locales', resources / 'locales')
@@ -79,16 +89,36 @@ def build(app):
     run(sys.executable, '-B', HERE / 'check_saves.py', app)
     run(sys.executable, '-B', HERE / 'check_menu.py', app)
     run(sys.executable, '-B', HERE / 'check_media.py', app)
+    if (resources / 'en').exists():
+        run(sys.executable, '-B', HERE / 'check_editions.py', app)
+    if portable:
+        for edition in catalog:
+            if (resources / edition).exists():
+                shutil.rmtree(resources / edition)
+        (resources / 'opening.scsave').unlink()
+        run('codesign', '--force', '--sign', '-', app)
+        run('bash', HERE / 'check_bundle.sh', app)
+        run(sys.executable, '-B', HERE / 'check_editions.py', app, '--portable')
 
 
 if __name__ == '__main__':
-    destination = LOCAL / 'Spellcross.app'
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--portable', action='store_true', help='omit retail media and diagnostic save; verify imports')
+    options = parser.parse_args()
+    destination = (LOCAL / 'portable' if options.portable else LOCAL) / 'Spellcross.app'
+    destination.parent.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=LOCAL, prefix='Mac build ') as tmp:
         staged = Path(tmp) / destination.name
-        build(staged)
+        build(staged, portable=options.portable)
+        backup = None
         if destination.exists():
             backup = Path(tempfile.mkdtemp(dir=LOCAL, prefix='previous-app-')) / destination.name
             destination.rename(backup)
             print('Previous bundle:', backup)
-        staged.rename(destination)
+        try:
+            staged.rename(destination)
+        except OSError:
+            if backup and not destination.exists():
+                backup.rename(destination)
+            raise
     print('Private build:', destination)

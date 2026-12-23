@@ -322,6 +322,7 @@ bool PlayBattle(SpellMap& map, const ReplayAdvance& advance, bool campaign,
             ok = it != state.actions.end() && dispatch(map, *it, advance, retreat);
             if (ok && translate && it->kind != Kind::Select && it->kind != Kind::Retreat)
                 map.FinishDesktopNotifications();
+            if (ok && desktopChannel && desktopChannel->training) desktopChannel->training();
             if (ok && campaign && map.m_mission_end_req.pending) return true;
             if (ok) {
                 const auto kind = it->kind;

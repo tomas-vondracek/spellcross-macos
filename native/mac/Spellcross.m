@@ -7,8 +7,10 @@
 #import "panels.h"
 
 static BOOL probing;
+#import "retail.h"
 
 @interface Child : NSObject
+@property(nonatomic, copy) NSDictionary *retail;
 - (BOOL)startAt:(NSString *)root restore:(NSString *)number;
 - (void)cancel;
 - (NSDictionary *)cursorBitmaps;
@@ -27,7 +29,11 @@ static BOOL probing;
     NSBundle *bundle = NSBundle.mainBundle;
     NSString *resources = bundle.resourcePath;
     if (!resources) return NO;
-    NSString *cz = [resources stringByAppendingPathComponent:@"cz"];
+    NSString *folder = self.retail[@"folder"];
+    if (!folder) return NO;
+    BOOL english = [self.retail[@"edition"] isEqual:@"en"];
+    NSString *lesson = [number hasPrefix:@"TUT"] ? number : nil;
+    if (lesson) number = nil;
     NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
     NSError *error = nil;
     if (![NSFileManager.defaultManager createDirectoryAtPath:path withIntermediateDirectories:NO
@@ -41,11 +47,15 @@ static BOOL probing;
     _task.executableURL = [bundle.executableURL.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"SpellEngine"];
     _task.currentDirectoryURL = [NSURL fileURLWithPath:path isDirectory:YES];
     _task.arguments = @[@"--desktop", [resources stringByAppendingPathComponent:@"opening.scsave"],
-                        cz, cz, [resources stringByAppendingPathComponent:@"data"],
+                        folder, folder, [resources stringByAppendingPathComponent:@"data"],
                         @"battle", @"197", @"1000000", @"original"];
     NSMutableDictionary *environment = [@{@"SC_SAVE_ROOT":root ?: @"", @"SC_RESTORE":number ?: @"",
                           @"HOME":path, @"TMPDIR":path, @"LANG":@"en_US.UTF-8"} mutableCopy];
-    if (!probing || [NSProcessInfo.processInfo.environment[@"SC_RETAIL"] isEqual:@"1"])
+    if (![bundle pathForResource:@"opening" ofType:@"scsave"]) environment[@"SC_NO_FIXTURE"] = @"1";
+    if (english) environment[@"SC_ENGLISH"] = @"1";
+    if (lesson) environment[@"SC_LESSON"] = lesson;
+    environment[@"SC_MUSIC"] = self.retail[@"music"] ?: @"";
+    if (!probing || english || [NSProcessInfo.processInfo.environment[@"SC_RETAIL"] isEqual:@"1"])
         environment[@"SC_RETAIL"] = @"1";
     if (probing && root && [NSProcessInfo.processInfo.environment[@"SC_FAST_PROBE"] isEqual:@"1"])
         environment[@"SC_FAST_PROBE"] = @"1";
@@ -144,6 +154,7 @@ static BOOL probing;
 // checkpoint has been validated; a bad slot leaves the old battle playable.
 @interface Engine : NSObject
 - (BOOL)start;
+- (BOOL)startWithRetail:(NSDictionary *)retail;
 - (NSDictionary *)cursorBitmaps;
 - (NSDictionary *)send:(NSString *)order frame:(void (^)(NSData *))present;
 - (void)stop;
@@ -151,24 +162,24 @@ static BOOL probing;
 @implementation Engine {
     Child *_game, *_candidate;
     NSString *_root;
+    NSDictionary *_retail;
     BOOL _closed;
 }
-- (BOOL)start {
+- (BOOL)start { return [self startWithRetail:activeRetail]; }
+- (BOOL)startWithRetail:(NSDictionary *)retail {
     NSFileManager *files = NSFileManager.defaultManager;
+    _retail = retail;
+    if (!_retail) return NO;
+    NSString *edition = [_retail[@"edition"] uppercaseString];
     if (probing) {
-        // Tests opt in with a fresh temporary directory. They never inherit
-        // the normal application's save location, even when run from Finder.
-        NSString *test = NSProcessInfo.processInfo.environment[@"SC_TEST_SLOT_ROOT"];
-        if (test.isAbsolutePath && [files fileExistsAtPath:[test stringByAppendingPathComponent:@".disposable"]])
-            _root = test;
+        _root = supportRoot();
     } else {
-        NSURL *support = [files URLForDirectory:NSApplicationSupportDirectory inDomain:NSUserDomainMask
-                               appropriateForURL:nil create:YES error:NULL];
-        NSURL *folder = [support URLByAppendingPathComponent:@"Spellcross Mac/Saves/CZ" isDirectory:YES];
-        if (folder && [files createDirectoryAtURL:folder withIntermediateDirectories:YES
-                            attributes:@{NSFilePosixPermissions:@0700} error:NULL]) _root = folder.path;
+        NSString *folder = [[supportRoot() stringByAppendingPathComponent:@"Saves"] stringByAppendingPathComponent:edition];
+        if (folder && [files createDirectoryAtPath:folder withIntermediateDirectories:YES
+                            attributes:@{NSFilePosixPermissions:@0700} error:NULL]) _root = folder;
     }
     _game = [Child new];
+    _game.retail = _retail;
     return [_game startAt:_root restore:nil];
 }
 - (NSDictionary *)cursorBitmaps { return [_game cursorBitmaps]; }
@@ -179,6 +190,7 @@ static BOOL probing;
             if (_closed) return nil;
             retire = _game;
             _game = [Child new];
+            _game.retail = _retail;
             if (![_game startAt:_root restore:nil]) { _game = retire; return nil; }
         }
         [retire stop];
@@ -188,6 +200,7 @@ static BOOL probing;
     BOOL fresh = [reply[@"desktop"][@"panel"] isEqual:@"new_game"];
     if (!fresh && ![reply[@"desktop"][@"panel"] isEqual:@"restore"]) return reply;
     Child *child = [Child new];
+    child.retail = _retail;
     @synchronized (self) {
         if (_closed) return nil;
         if ([child startAt:_root restore:reply[@"desktop"][@"action"]]) _candidate = child;
@@ -318,7 +331,7 @@ static BOOL checkViewport(void) {
     NSString *_overlay, *_phase;
     NSUInteger _movieRevision;
     NSNumber *_movieScene, *_skipMovie;
-    BOOL _busy, _finished, _hovering, _overview, _inspecting, _panelClick;
+    BOOL _busy, _finished, _hovering, _overview, _inspecting, _panelClick, _smooth;
     NSPoint _pendingPan;
     NSString *_queuedOrder, *_lastHover, *_normalStatus;
     NSDictionary<NSString *, NSCursor *> *_cursors;
@@ -330,12 +343,17 @@ static BOOL checkViewport(void) {
     [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
         options:NSTrackingInVisibleRect | NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved |
                 NSTrackingCursorUpdate | NSTrackingActiveInKeyWindow owner:self userInfo:nil]];
-    _status = [NSTextField labelWithString:@"Loading Czech campaign…"];
+    _status = [NSTextField labelWithString:@"Loading Spellcross…"];
     _status.textColor = NSColor.whiteColor;
     _status.font = [NSFont monospacedDigitSystemFontOfSize:14 weight:NSFontWeightMedium];
     _status.lineBreakMode = NSLineBreakByTruncatingTail;
     [self addSubview:_status];
     return self;
+}
+- (void)viewDidChangeBackingProperties {
+    [super viewDidChangeBackingProperties];
+    _lastHover = nil;
+    self.needsDisplay = YES;
 }
 - (void)layout {
     [super layout];
@@ -345,7 +363,7 @@ static BOOL checkViewport(void) {
 - (void)drawRect:(NSRect)dirty {
     [NSColor.blackColor setFill];
     NSRectFill(dirty);
-    NSGraphicsContext.currentContext.imageInterpolation = NSImageInterpolationHigh;
+    NSGraphicsContext.currentContext.imageInterpolation = _smooth ? NSImageInterpolationHigh : NSImageInterpolationNone;
     [_frameImage drawInRect:viewport(self.bounds.size)];
     CGFloat y = NSHeight(self.bounds) - Footer;
     [[NSColor colorWithWhite:0.105 alpha:1] setFill];
@@ -455,6 +473,7 @@ static BOOL checkViewport(void) {
     _movieScene = _skipMovie = nil;
     if ([state[@"phase"] isEqual:@"message"] || [state[@"phase"] isEqual:@"decision"]) {
         _overlay = state[@"phase"];
+        _overview = NO;
         _pendingPan = NSZeroPoint;
         _inspecting = NO;
         _status.stringValue = [_overlay isEqual:@"decision"] ? @"Choose Yes (Y) or No (N)" :
@@ -479,6 +498,10 @@ static BOOL checkViewport(void) {
     }
     if (!_cursors) [self loadCursors];
     NSDictionary *ui = reply[@"desktop"];
+    if (ui[@"smooth"] && _smooth != [ui[@"smooth"] boolValue]) {
+        _smooth = [ui[@"smooth"] boolValue];
+        self.needsDisplay = YES;
+    }
     if (hover) {
         NSString *order = _queuedOrder;
         _queuedOrder = nil;
@@ -535,7 +558,7 @@ static BOOL checkViewport(void) {
 }
 - (void)send:(NSString *)order {
     if (_finished) return;
-    if (_overview && ![order isEqual:@"map"] && ![order isEqual:@"dismiss"] && ![order hasPrefix:@"click "]) return;
+    if (_overview && ![order isEqual:@"map"] && ![order isEqual:@"dismiss"] && ![order isEqual:@"map_right"] && ![order hasPrefix:@"click "]) return;
     if ([_overlay isEqual:@"movie"] && ![order isEqual:@"video"]) {
         if (![order isEqual:@"dismiss"] && ![order isEqual:@"accept"] && ![order hasPrefix:@"click "]) return;
         if (_busy) { _skipMovie = _movieScene; return; }
@@ -575,7 +598,7 @@ static BOOL checkViewport(void) {
     [self send:order];
 }
 - (void)rightMouseDown:(NSEvent *)event {
-    if (_overview || _overlay.length) { [self send:@"dismiss"]; return; }
+    if (_overview || _overlay.length) { [self send:_overview ? @"map_right" : @"dismiss"]; return; }
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     NSString *hit = clickAt(self.bounds.size, p);
     NSString *verb = [_phase isEqual:@"strategy"] ? @"secondary" : @"inspect";
@@ -669,18 +692,22 @@ static BOOL checkViewport(void) {
     NSWindow *_window;
     Battlefield *_battle;
     dispatch_group_t _closing;
+    Engine *_switching;
+    BOOL _quitting;
 }
 - (void)closeBattle {
     Engine *engine = _battle.engine;
     if (engine) dispatch_group_async(_closing, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ [engine stop]; });
 }
-- (void)newBattle {
+- (void)newBattle { [self installEngine:nil]; }
+- (void)installEngine:(Engine *)prepared {
     [self closeBattle];
     _battle = [[Battlefield alloc] initWithFrame:_window.contentView.bounds];
     _window.contentView = _battle;
+    _window.title = [activeRetail[@"edition"] isEqual:@"en"] ? @"Spellcross — English" : @"Spellcross — Čeština";
     [_window makeFirstResponder:_battle];
-    _battle.engine = [Engine new];
-    if ([_battle.engine start]) [_battle send:@"observe"];
+    _battle.engine = prepared ?: [Engine new];
+    if (prepared || [_battle.engine start]) [_battle send:@"observe"];
     else [_battle settled:nil];
 }
 - (void)restart:(id)sender {
@@ -691,30 +718,98 @@ static BOOL checkViewport(void) {
     [alert addButtonWithTitle:@"Restart"];
     if (alert.runModal == NSAlertSecondButtonReturn) [self newBattle];
 }
+- (NSString *)chooseData {
+    NSOpenPanel *panel = NSOpenPanel.openPanel;
+    panel.canChooseDirectories = YES;
+    panel.canChooseFiles = YES;
+    panel.allowsMultipleSelection = NO;
+    panel.message = @"Choose your original Czech or English Spellcross ISO or extracted archive folder. Game data will be copied into Application Support.";
+    while (panel.runModal == NSModalResponseOK) {
+        NSString *folder = importRetail(panel.URL.path);
+        if (folder) return folder;
+        NSAlert *error = [NSAlert new];
+        error.messageText = @"Cannot import this copy of Spellcross.";
+        error.informativeText = @"Select a supported, complete retail edition. Check free disk space and any existing copy in Application Support/Spellcross Mac/Retail.";
+        [error runModal];
+    }
+    return nil;
+}
+- (void)selectData:(NSMenuItem *)item {
+    if (_switching || _quitting) return;
+    NSString *edition = item.representedObject;
+    NSString *path = edition ? installed(edition) : [self chooseData];
+    NSDictionary *next = retailSet(path);
+    if (!next && edition) next = retailSet(bundled(edition));
+    if (!next && edition) next = retailSet([self chooseData]);
+    if (!next || [next isEqual:activeRetail]) return;
+    Engine *candidate = [Engine new];
+    if (![candidate startWithRetail:next]) { [candidate stop]; NSBeep(); return; }
+    _switching = candidate;
+    dispatch_group_enter(_closing);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSDictionary *reply = [candidate send:@"prepare" frame:^(NSData *unused) { (void)unused; }];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            BOOL valid = [reply[@"ok"] boolValue] && [reply[@"state"][@"phase"] isEqual:@"ready"];
+            NSAlert *confirm = [NSAlert new];
+            confirm.messageText = valid ? @"Switch retail data and return to the main menu?" : @"Could not start this retail edition.";
+            confirm.informativeText = valid ? @"Unsaved progress will be lost. Czech and English saves are kept separately." : @"The current game is unchanged.";
+            [confirm addButtonWithTitle:valid ? @"Cancel" : @"OK"];
+            if (valid) [confirm addButtonWithTitle:@"Switch"];
+            if (!self->_quitting && confirm.runModal == NSAlertSecondButtonReturn && valid) {
+                activeRetail = next;
+                [NSUserDefaults.standardUserDefaults setObject:next[@"edition"] forKey:@"Edition"];
+                [self installEngine:candidate];
+            } else [candidate stop];
+            self->_switching = nil;
+            dispatch_group_leave(self->_closing);
+        });
+    });
+}
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     _closing = dispatch_group_create();
     NSMenu *bar = [NSMenu new];
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Spellcross"];
     [bar addItemWithTitle:@"" action:nil keyEquivalent:@""].submenu = menu;
     [menu addItemWithTitle:@"Return to Main Menu…" action:@selector(restart:) keyEquivalent:@"r"].target = self;
+    [menu addItemWithTitle:@"Import Retail Data…" action:@selector(selectData:) keyEquivalent:@"o"].target = self;
+    for (NSString *edition in @[@"cz", @"en"]) {
+        NSMenuItem *item = [menu addItemWithTitle:[edition isEqual:@"cz"] ? @"Use Czech Data" : @"Use English Data"
+                                             action:@selector(selectData:) keyEquivalent:@""];
+        item.target = self;
+        item.representedObject = edition;
+    }
     [menu addItemWithTitle:@"Close" action:@selector(performClose:) keyEquivalent:@"w"];
     [menu addItemWithTitle:@"Quit Spellcross" action:@selector(terminate:) keyEquivalent:@"q"];
+    NSMenu *view = [[NSMenu alloc] initWithTitle:@"View"];
+    [bar addItemWithTitle:@"View" action:nil keyEquivalent:@""].submenu = view;
+    [view addItemWithTitle:@"Enter Full Screen" action:@selector(toggleFullScreen:) keyEquivalent:@"f"].keyEquivalentModifierMask =
+        NSEventModifierFlagCommand | NSEventModifierFlagControl;
     NSApp.mainMenu = bar;
+    NSString *preferred = [NSUserDefaults.standardUserDefaults stringForKey:@"Edition"];
+    for (NSString *edition in @[[preferred isEqual:@"en"] ? @"en" : @"cz", @"cz", @"en"]) {
+        activeRetail = retailSet(installed(edition)) ?: retailSet(bundled(edition));
+        if (activeRetail) break;
+    }
+    if (!activeRetail) activeRetail = retailSet([self chooseData]);
+    if (!activeRetail) { [NSApp terminate:nil]; return; }
+    [NSUserDefaults.standardUserDefaults setObject:activeRetail[@"edition"] forKey:@"Edition"];
     _window = [[NSWindow alloc] initWithContentRect:NSMakeRect(0, 0, CanvasWidth, CanvasHeight + Footer)
         styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable
         backing:NSBackingStoreBuffered defer:NO];
-    _window.title = @"Spellcross  —  M01_01A";
+    [_window setFrameAutosaveName:@"SpellcrossGame"];
     _window.releasedWhenClosed = NO;
     _window.acceptsMouseMovedEvents = YES;
     _window.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary;
     _window.contentMinSize = NSMakeSize(920, 530);
-    [_window center];
+    if (![_window setFrameUsingName:@"SpellcrossGame"]) [_window center];
     [self newBattle];
     [_window makeKeyAndOrderFront:nil];
 }
 - (BOOL)applicationShouldTerminateAfterLastWindowClosed:(NSApplication *)sender { return YES; }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
     if (!_closing) return NSTerminateNow;
+    _quitting = YES;
+    [_switching stop];
     [self closeBattle];
     dispatch_group_notify(_closing, dispatch_get_main_queue(), ^{ [sender replyToApplicationShouldTerminate:YES]; });
     return NSTerminateLater;
@@ -726,8 +821,15 @@ int main(int argc, const char *argv[]) {
         signal(SIGPIPE, SIG_IGN);
         for (int i = 1; i < argc; ++i) {
             probing = YES;
-            if (!strcmp(argv[i], "--probe")) return argc == 2 ? probe() : 2;
-            if (!strcmp(argv[i], "--ui-probe")) return argc == 2 ? probeView() : 2;
+            if (!strcmp(argv[i], "--probe") || !strcmp(argv[i], "--ui-probe")) {
+                if (argc != 2) return 2;
+                NSDictionary *env = NSProcessInfo.processInfo.environment;
+                NSString *edition = [env[@"SC_TEST_EDITION"] isEqual:@"en"] ? @"en" : @"cz";
+                NSString *path = env[@"SC_TEST_IMPORT"] ? importRetail(env[@"SC_TEST_IMPORT"]) : bundled(edition);
+                activeRetail = retailSet(path);
+                if (![activeRetail[@"edition"] isEqual:edition]) return 2;
+                return !strcmp(argv[i], "--probe") ? probe() : probeView();
+            }
         }
         probing = NO;
         NSApplication *app = NSApplication.sharedApplication;

@@ -15,7 +15,9 @@ class GameSlots {
     using Path = std::filesystem::path;
     static constexpr size_t limit = 16*1024*1024;
     static constexpr std::string_view fixture = "SC-MAC-1 CZ 197 original";
-    static constexpr std::string_view campaignHeader = "SC-MAC-2 CZ 197 original DEF";
+    const bool allowFixture = std::getenv("SC_NO_FIXTURE") == nullptr;
+    const bool english = std::getenv("SC_ENGLISH") != nullptr;
+    const std::string_view campaignHeader = english ? "SC-MAC-2 EN 197 original DEF" : "SC-MAC-2 CZ 197 original DEF";
     Path directory;
     std::vector<std::string> moves;
     size_t cursor = 0;
@@ -48,7 +50,7 @@ class GameSlots {
         std::istringstream input(bytes);
         std::string header;
         uint64_t check;
-        require(std::getline(input, header) && (header == fixture || header == campaignHeader) &&
+        require(std::getline(input, header) && ((allowFixture && !english && header == fixture) || header == campaignHeader) &&
                 (input >> check) && input.get() == '\n');
         retail = header == campaignHeader;
         require(checksum(std::string_view(bytes).substr(size_t(input.tellg()))) == check);
@@ -89,10 +91,16 @@ public:
         std::error_code ec;
         return !directory.empty() && std::filesystem::is_regular_file(std::filesystem::symlink_status(path(number),ec));
     }
+    bool needsFixture(int number) const {
+        if (allowFixture) return false;
+        char header[64]{};
+        std::ifstream file(path(number),std::ios::binary);
+        return file.getline(header,sizeof header) && fixture == header;
+    }
     int latest() const {
         std::filesystem::file_time_type newest = std::filesystem::file_time_type::min();
         int found = -1;
-        for (int i=0; i<=4; ++i) if (available(i)) {
+        for (int i=0; i<=4; ++i) if (available(i) && !needsFixture(i)) {
             std::error_code ec;
             const auto time = std::filesystem::last_write_time(path(i), ec);
             if (!ec && time > newest) { newest = time; found = i; }
@@ -101,13 +109,14 @@ public:
     }
     std::wstring description(int number) const {
         try {
+            if (needsFixture(number)) return L"SC-MAC-1 (opening.scsave)";
             GameSlots copy;
             copy.unpack(path(number));
             auto at = copy.expected.find("\"turn\":");
             if (at == std::string::npos) return L"?";
             auto turn = std::to_wstring(std::stoi(copy.expected.substr(at+7)));
             auto mission = copy.expected.find("\"mission\":\"");
-            if (mission == std::string::npos) return L"Strategie  /  " + turn;
+            if (mission == std::string::npos) return (english ? L"Strategy  /  " : L"Strategie  /  ") + turn;
             auto name = copy.expected.substr(mission+11,7);
             return std::wstring(name.begin(),name.end()) + L"  /  " + turn;
         } catch (const std::exception&) { return L"!"; }
@@ -166,7 +175,7 @@ public:
             pending.clear();
         }
         if (ok && !pending.empty() && pending != "observe" && !strategic) moves.push_back(pending);
-        const bool autoSave = ok && pending == "end_turn" && tactic;
+        const bool autoSave = writable && ok && pending == "end_turn" && tactic;
         pending.clear();
         if (tactic || strategic) state = response;
         if (autoSave && !directory.empty() && !save(0)) std::cerr << "Cannot publish autosave\n";

@@ -6,8 +6,9 @@
     <key>CFBundleIdentifier</key><string>cz.spellcross.local.tactical</string>
     <key>CFBundleName</key><string>Spellcross</string>
     <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>0.1</string>
-    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleShortVersionString</key><string>0.6</string>
+    <key>CFBundleVersion</key><string>6</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.strategy-games</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>NSHumanReadableCopyright</key><string>Spellcross Reloaded by Luboš Horák; foundations by Stanislav Mašláň. Copyright (c) 2026 Luboš Horák</string>

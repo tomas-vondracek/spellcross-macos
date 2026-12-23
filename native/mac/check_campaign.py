@@ -8,12 +8,15 @@ import tempfile
 from check_input import require
 
 
-def play(app, folder, orders, *, retail=False, pilot=None, movies=None):
+def play(app, folder, orders, *, retail=False, pilot=None, movies=None, english=False):
     exe = app.resolve() / 'Contents/MacOS/Spellcross'
     require(b'--probe\0' in exe.read_bytes() and b'SC_TEST_SLOT_ROOT' in exe.read_bytes(), 'wrong launcher')
     # Skip the animation wait for this long state test. Package/UI tests run
     # with normal frame presentation. Never send these commands to a GUI.
     env = {'SC_TEST_SLOT_ROOT':str(folder), 'SC_FAST_PROBE':'1'}
+    if english:
+        require(b'SC_TEST_EDITION' in exe.read_bytes(), 'wrong edition launcher')
+        env['SC_TEST_EDITION'] = 'en'
     if retail:
         env['SC_RETAIL'] = '1'
     if movies is not None:
@@ -85,7 +88,7 @@ def check(app, opening):
     check_strategy(app,folder)
 
 
-def retail_check(app):
+def retail_check(app, english=False):
     sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
     from mission.play import start_pilot
     folder = Path(tempfile.mkdtemp(prefix='app-new-game-', dir=Path(__file__).resolve().parents[2]/'local'))
@@ -94,12 +97,12 @@ def retail_check(app):
     # The fresh DEF and the captured Windows save have different initial
     # random streams. Hold position after the opening fight, then hand over
     # to the isolated scout. Every action must pass normal game validation.
-    orders = ['observe','click 525 312'] + ['attack 4 33 land']*3 + ['end_turn']
+    orders = ['observe','click 525 265' if english else 'click 525 312'] + ['attack 4 33 land']*3 + ['end_turn']
     movies = []
     try:
         with start_pilot() as pilot:
             try:
-                history = play(app,folder,orders,retail=True,pilot=pilot,movies=movies)
+                history = play(app,folder,orders,retail=True,pilot=pilot,movies=movies,english=english)
             finally:
                 pilot.stdin.close()
     finally:
@@ -107,12 +110,14 @@ def retail_check(app):
     final = history[-1]
     require(final['phase']=='strategy' and final['chapter']==2 and final['lastBattle']=='victory',
             f'opening ended at {final["phase"]} after {len(orders)-2} orders')
-    require(movies == ['L_01.CAN','LEVEL1_1.DPK','L_02.CAN','LEVEL2_1.DPK'], f'wrong movie order: {movies}')
+    expected = (['L_01.SMK','ALEX.SMK','LEVEL1_1.SMK','L_02.SMK'] if english else
+                ['L_01.CAN','LEVEL1_1.DPK','L_02.CAN','LEVEL2_1.DPK'])
+    require(movies == expected, f'wrong movie order: {movies}')
     print(f'PASS: retail New Game victory in {len(orders)-2} orders, chapter 2 and four campaign movies')
 
 
 if __name__ == '__main__':
-    if sys.argv[2] == '--retail':
-        retail_check(Path(sys.argv[1]))
+    if sys.argv[2] in ('--retail','--english'):
+        retail_check(Path(sys.argv[1]), sys.argv[2]=='--english')
     else:
         check(Path(sys.argv[1]), Path(sys.argv[2]))

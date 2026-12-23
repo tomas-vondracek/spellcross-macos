@@ -37,6 +37,9 @@ struct Viewport {
     NativeStrategy strategy;
     DesktopMedia media;
     std::string battleMusic;
+    bool lesson = false;
+    MainFrame* training = nullptr;
+    int lessonStep = 0;
     bool placement = false, drawPlacement = false;
     int nextPick = 0;
     bool slotPanel = false, writing = false, switchedLayer = false;
@@ -209,6 +212,7 @@ struct Viewport {
                   << ",\"screen\":" << (strategy.active() ? strategy.page() : -1)
                   << ",\"gamma\":" << int(settings.gamma * 10 + 0.5) << ",\"shadows\":" << int(settings.original_shadows)
                   << ",\"smooth\":" << int(settings.smooth_scaling);
+        if (training) std::cout << ",\"training\":" << lessonStep;
         media.report();
         std::cout << "}}\n";
     }
@@ -223,8 +227,9 @@ struct Viewport {
         const auto refresh = [&] { advance(ReplayAction::Refresh); return "observe"; };
         if (overview.active) {
             if (pair && verb == "click" && overview.contains(x, y)) overview.jump(map.scroller, x, y, zoom.Percent());
-            else if (input != "map" && input != "dismiss") return {};
+            else if (input != "map" && input != "dismiss" && input != "map_right") return {};
             overview.active = false;
+            if (training && input == "map_right") lessonStep = training->AdvanceTraining(false,true);
             ui("back");
             return refresh();
         }
@@ -267,6 +272,11 @@ struct Viewport {
         Hit hit;
         if (pair && (verb == "click" || verb == "hover" || verb == "inspect")) {
             hit = pick(map, x, y, allowed);
+            if (training && verb == "click" && lessonStep == 7 && x >= 0 && x < CanvasWidth &&
+                y >= 0 && y < CanvasHeight && ToLogical(y) < map.GetHUDtop(ToLogical(x))) {
+                auto tile = map.GetSelection();
+                if (tile.IsSelected()) lessonStep = training->AdvanceTraining(false,false,map.ConvXY(tile));
+            }
             // Tall sprites extend above their tiles. Allow inspection of the
             // upper body, but never expand an attack hit box onto another tile.
             if (x >= 0 && x < CanvasWidth && y >= 0 && y < CanvasHeight && hit.unit.empty() &&
@@ -316,6 +326,7 @@ struct Viewport {
             return refresh();
         }
         if (input == "map") {
+            if (training) lessonStep = training->AdvanceTraining(true);
             overview.active = true;
             ui("map");
         } else if (verb == "display") {
@@ -450,7 +461,7 @@ struct Viewport {
         for (const auto& mission : level.missions) if (mission.name == "M01_01A") battleMusic = mission.music;
     }
     void begin(SpellMap& map) {
-        openingMedia(map,true);
+        if (!lesson) openingMedia(map,true);
         mission(map,true);
     }
     void mission(SpellMap& map, bool opening) {
@@ -469,6 +480,7 @@ struct Viewport {
             }
             for (const auto& text : intro) message(map,text);
             intro.clear();
+            if (training) lessonStep = training->AdvanceTraining();
         } else if (!slots.replaying) {
             if (map.sounds) map.sounds->StopLoops();
             auto& end = map.m_mission_end_req;
@@ -509,6 +521,18 @@ struct Viewport {
         if (line == "accept") row = menuRow < 0 ? (paused ? 1 : 0) : menuRow;
         else if (line == "dismiss" && paused) row = 1;
         else if (verb != "click") row = -1;
+        if (menu->tutorial || (!cz && row == 3)) {
+            if (menu->tutorial && line != "dismiss" && row >= 0) {
+                if (!paused || message(map,L"Start training? Unsaved progress will be lost.",true)) {
+                    ui("new_game",{"TUT0"+std::to_string(row+1),"pointer",{}});
+                    return;
+                }
+            } else if (!menu->tutorial || line == "dismiss") menu->tutorial = !menu->tutorial;
+            menuRow = -1;
+            strategic(menu->draw(-1));
+            ui("menu");
+            return;
+        }
         if (row == 0 && paused) {
             if (message(map, cz ? L"Zahájit novou hru? Neuložený postup bude ztracen." :
                                   L"Start a new game? Unsaved progress will be lost.", true)) {
@@ -565,6 +589,12 @@ struct Viewport {
         int x=0,y=0,n=-1;
         std::istringstream input(line);
         input >> verb;
+        if (lesson && (line=="save_menu" || verb=="store")) {
+            message(map,L"Training missions do not use campaign saves.");
+            sendFrame(pixels);
+            ui("dismiss");
+            return true;
+        }
         if (slotPanel) {
             if (verb=="click" && (input>>x>>y) && x>=297 && x<793 && y>=215 && y<440)
                 n=(y-215)/45;
@@ -623,9 +653,15 @@ int RunDesktop(const std::vector<std::wstring>& args) {
     auto& slots = view.slots;
     slots.start(campaign);
     view.startup = slots.retail && !slots.replaying;
-    if (slots.retail) campaign.progress.newGame = [](SpellMap& map) {
-        auto path = fs::absolute("temp/COMMON/M01_01A.DEF").wstring();
-        if (map.Load(path, map.spelldata)) throw std::runtime_error("cannot start M01_01A: " + map.GetLastError());
+    const char* training = std::getenv("SC_LESSON");
+    const std::string mission = training ? training : "M01_01A";
+    if (training && (!std::getenv("SC_ENGLISH") || mission.size()!=5 || !mission.starts_with("TUT0") ||
+                     mission.back()<'1' || mission.back()>'4' || slots.replaying)) return 2;
+    view.lesson = training != nullptr;
+    if (view.lesson) slots.writable = false;
+    if (slots.retail) campaign.progress.newGame = [mission](SpellMap& map) {
+        auto path = fs::absolute("temp/COMMON/" + mission + ".DEF").wstring();
+        if (map.Load(path, map.spelldata)) throw std::runtime_error("cannot start " + mission + ": " + map.GetLastError());
         map.SetGamma(Current().gamma);
         MainFrame controller(&map,map.spelldata);
         controller.StartTacticalGame();
@@ -643,6 +679,8 @@ int RunDesktop(const std::vector<std::wstring>& args) {
     return RunTacticalReplay(args, [&](SpellMap& map, unsigned) {
         view.render(map);
     }, [&](SpellMap& map, const ReplayAdvance& advance) {
+        if (std::getenv("SC_ENGLISH") && map.spelldata->GetTextLanguage() != SpellLang::ENG)
+            throw std::runtime_error("expected English retail data");
         view.media.start(retail);
         fs::create_directory("data");
         for (auto file : {"C_NAMES.DEF", "units.json"}) fs::copy_file(aux/file,fs::path("data")/file);
@@ -658,6 +696,17 @@ int RunDesktop(const std::vector<std::wstring>& args) {
         // opener has no T01_01A.S; its first text is a SeePlace event.
         if (slots.retail && !campaign.progress.resume) advance(ReplayAction::Unit);
         DesktopChannel driver;
+        std::unique_ptr<MainFrame> guide;
+        if (mission == "TUT01") {
+            guide = std::make_unique<MainFrame>(&map,map.spelldata);
+            view.training = guide.get();
+            guide->trainingMessage = [&](const std::wstring& text) {
+                view.message(map,text);
+                view.sendFrame(view.pixels);
+            };
+            guide->trainingCenter = [&](MapXY tile) { view.centerOn(map,tile); view.render(map); };
+            driver.training = [&] { view.lessonStep = guide->AdvanceTraining(); };
+        }
         auto enableEffects = [&] {
             if (!view.media.enabled) return;
             SpellSound::desktopAudio = [&](SpellSound* owner, SpellSample* sample, double left, double right) {
@@ -674,6 +723,7 @@ int RunDesktop(const std::vector<std::wstring>& args) {
                 if (slots.replaying || !view.overlays.panel.empty() || view.overview.active) return true;
                 // A candidate child must stay silent until the old child has exited.
                 if (view.startup && line == "prepare") {
+                    if (!view.lesson) (void)MainMenu().draw(-1);
                     replyToPlayer(R"({"phase":"ready"})",true);
                     continue;
                 }
@@ -761,6 +811,7 @@ int RunDesktop(const std::vector<std::wstring>& args) {
         };
         desktopChannel = &driver;
         struct Reset { ~Reset(){ SpellSound::desktopPan={}; SpellSound::desktopAudio={}; desktopChannel=nullptr; } } reset;
-        PlayCampaign(map,advance,campaign,false);
+        if (view.lesson) PlayBattle(map,advance,false);
+        else PlayCampaign(map,advance,campaign,false);
     }, &campaign.progress);
 }
