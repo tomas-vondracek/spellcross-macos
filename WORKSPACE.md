@@ -9,8 +9,9 @@ Double-click **`local/Spellcross.app`** in Finder. This private Apple Silicon bu
 - Hover over a unit to see its original HUD panel. **Right-click** or **Shift-click** to inspect a visible unit without attacking. Alternatively use **I** or the Info button, then click a unit. In the retail dossier, **←/→** cycles visible units, **I** switches to available descriptions, **↑/↓** scrolls and **Return** goes to an eligible friendly. Rename is unavailable. **Esc** or right-click closes a panel. Left-click selects a friendly unit, attacks a legal target or moves to visible ground.
 - **M** or the Map button opens the battlefield overview. Click inside it to reposition the camera. **M**, **Esc** or right-click returns without moving. **S** or Settings opens `MAP_OPT` with objectives, movement speeds, gamma, unit shadows and smoothing. Click **Použít** or press Return to apply. **T** shows objectives as a mission message.
 - **Space** cycles movement range, attack range and normal view. **N** selects the next company, **H** heals when available, **Return** ends the turn. The middle HUD button triggers the selected unit’s advertised special ability. The right HUD panel also has ground/air priority, company list and unit indicators. The exit arrow asks before closing the preview; it does not resolve a campaign retreat.
-- Scroll or use the arrow keys to pan, **+ / −** to zoom, **C** to center. Use the green window button for fullscreen. **⌘R** restarts with confirmation. **⌘Q** quits. There is no tactical save yet.
-- This is the silent opening mission only. The original menus, subsequent strategy screens, sound, cinematics and English edition are not in the window yet. The separate campaign harness still exercises strategy.
+- Scroll or use the arrow keys to pan, **+ / −** to zoom, **C** to center. Use the green window button for fullscreen. **⌘R** restarts with confirmation. **⌘Q** quits.
+- **K** saves and **L** loads. Settings also has Save and Load. Pick a numbered row; click again to confirm overwriting an existing save. **Esc** cancels. Slot 0 auto-saves after a tactical end turn. Four manual slots are available during settled player and strategic phases. Saves live in `~/Library/Application Support/Spellcross Mac/Saves/CZ/`, outside the app. Use only your own slots with this build and data. A tactical load replays validated actions from the start of the battle without animation, so longer battles take longer to load. Camera and display options reset.
+- The silent Czech preview now reaches the first strategic map. The original menus, graphical strategic controls, sound, cinematics and English edition are still pending.
 
 To rebuild on this Mac, first configure the [native replay](#native-tactical-replay) in `local/replay-release`. You'll need the patched checkout in `local/spellcross-reloaded`, Xcode Command Line Tools, Python 3.11+ with Pillow for the rendering checks, the seven Czech game archives under `local/reloaded/game_data/cz` and the [opening fixture](#replay-the-czech-opening-turn) `local/reference/50894730597/czturn001.scsave`.
 
@@ -21,9 +22,12 @@ python3 -B native/mac/package.py
 bash native/mac/check_bundle.sh local/Spellcross.app
 python3 -B native/mac/check_input.py local/Spellcross.app
 python3 -B native/mac/check_ui.py local/Spellcross.app
+python3 -B native/mac/check_saves.py local/Spellcross.app
+# Longer end-to-end test, requires the accepted private opening orders:
+python3 -B native/mac/check_campaign.py local/Spellcross.app local/mission-oq2tr2pi
 ```
 
-Packaging stages a fresh bundle, copies and relinks its dependencies, signs it and runs all three checks before replacing the previous build. Prior bundles stay under `local/previous-app-*`. The Cocoa process starts a fresh `SpellEngine` at each restart. Only the child changes directories, decodes the archives and advances the game. Temporary session files are removed on normal exit.
+Packaging stages a fresh bundle, copies and relinks its dependencies, signs it and runs the bundle, engine, view and save checks before replacing the previous build. Prior bundles stay under `local/previous-app-*`. The Cocoa process starts a fresh `SpellEngine` at each restart. Only the child changes directories, decodes the archives and advances the game. Temporary session files are removed on normal exit.
 
 Use `check_ui.py` for autonomous [AppKit verification](VERIFICATION.md#mac-bundle-checks). It runs the packaged `--ui-probe` in the background without opening a window. Add event sequences to `STEPS`: coordinates are logical points from the top left of the view, including letterboxing and footer. Events within one step arrive before the first reply. Steps wait for the engine and automatic hover refresh to settle. `capture=1` or `2` draws the view into memory at that scale. Append `--evidence` to the `check_ui.py` command to retain rendered images under `local/app-ui-*`. Never launch an older app with a new probe flag; older versions can open a window on unknown arguments.
 

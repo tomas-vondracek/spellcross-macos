@@ -48,12 +48,14 @@ public:
     }
     void blit(std::vector<uint8_t>& bgr, int left, int top, double scale = 1) const {
         if (bgr.size() != FrameBytes || !(scale > 0)) throw std::runtime_error("invalid tactical surface");
+        auto* palette = map.IsLoaded() ? map.pal : map.spelldata->gres.wm_hud->pal;
+        if (!palette) throw std::runtime_error("missing game palette");
         for (int y = std::max(0,top); y < std::min<int>(CanvasHeight, top+int(h*scale)); ++y) {
             for (int x = std::max(0,left); x < std::min<int>(CanvasWidth, left+int(w*scale)); ++x) {
                 int index = data[int((y-top)/scale)*w + int((x-left)/scale)];
                 if (!index) continue;
                 auto* dst = bgr.data()+3*(y*CanvasWidth+x);
-                auto* rgb = map.pal[index];
+                auto* rgb = palette[index];
                 dst[0] = rgb[2]; dst[1] = rgb[1]; dst[2] = rgb[0];
             }
         }

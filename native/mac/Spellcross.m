@@ -6,21 +6,24 @@
 #include "canvas.h"
 #import "panels.h"
 
-@interface Engine : NSObject
-- (BOOL)start;
+static BOOL probing;
+
+@interface Child : NSObject
+- (BOOL)startAt:(NSString *)root restore:(NSString *)number;
+- (void)cancel;
 - (NSDictionary *)cursorBitmaps;
 - (NSDictionary *)send:(NSString *)order frame:(void (^)(NSData *))present;
 - (void)stop;
 @end
 
-@implementation Engine {
+@implementation Child {
     NSTask *_task;
     NSFileHandle *_input;
     FILE *_output;
     NSString *_temporary;
     dispatch_semaphore_t _exited;
 }
-- (BOOL)start {
+- (BOOL)startAt:(NSString *)root restore:(NSString *)number {
     NSBundle *bundle = NSBundle.mainBundle;
     NSString *resources = bundle.resourcePath;
     if (!resources) return NO;
@@ -40,6 +43,11 @@
     _task.arguments = @[@"--desktop", [resources stringByAppendingPathComponent:@"opening.scsave"],
                         cz, cz, [resources stringByAppendingPathComponent:@"data"],
                         @"battle", @"197", @"1000000", @"original"];
+    NSMutableDictionary *environment = [@{@"SC_SAVE_ROOT":root ?: @"", @"SC_RESTORE":number ?: @"",
+                          @"HOME":path, @"TMPDIR":path, @"LANG":@"en_US.UTF-8"} mutableCopy];
+    if (probing && root && [NSProcessInfo.processInfo.environment[@"SC_FAST_PROBE"] isEqual:@"1"])
+        environment[@"SC_FAST_PROBE"] = @"1";
+    _task.environment = environment;
     _task.standardInput = input;
     _task.standardOutput = output;
     dispatch_semaphore_t exited = dispatch_semaphore_create(0);
@@ -112,8 +120,9 @@
     free(line);
     return reply;
 }
+- (void)cancel { if (_task.running) [_task terminate]; }
 - (void)stop {
-    if (_task.running) [_task terminate];
+    [self cancel];
     // Never delete a live child's cache or keep the Mac waiting on quit.
     if (_exited && dispatch_semaphore_wait(_exited, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC))) {
         NSLog(@"SpellEngine still exiting; leaving session at %@", _temporary);
@@ -123,6 +132,77 @@
 }
 - (void)dealloc {
     if (_output) fclose(_output);
+}
+@end
+
+// Load in a second process. Publish neither its frames nor its state until the
+// checkpoint has been validated; a bad slot leaves the old battle playable.
+@interface Engine : NSObject
+- (BOOL)start;
+- (NSDictionary *)cursorBitmaps;
+- (NSDictionary *)send:(NSString *)order frame:(void (^)(NSData *))present;
+- (void)stop;
+@end
+@implementation Engine {
+    Child *_game, *_candidate;
+    NSString *_root;
+    BOOL _closed;
+}
+- (BOOL)start {
+    NSFileManager *files = NSFileManager.defaultManager;
+    if (probing) {
+        // Tests opt in with a fresh temporary directory. They never inherit
+        // the normal application's save location, even when run from Finder.
+        NSString *test = NSProcessInfo.processInfo.environment[@"SC_TEST_SLOT_ROOT"];
+        if (test.isAbsolutePath && [files fileExistsAtPath:[test stringByAppendingPathComponent:@".disposable"]])
+            _root = test;
+    } else {
+        NSURL *support = [files URLForDirectory:NSApplicationSupportDirectory inDomain:NSUserDomainMask
+                               appropriateForURL:nil create:YES error:NULL];
+        NSURL *folder = [support URLByAppendingPathComponent:@"Spellcross Mac/Saves/CZ" isDirectory:YES];
+        if (folder && [files createDirectoryAtURL:folder withIntermediateDirectories:YES
+                            attributes:@{NSFilePosixPermissions:@0700} error:NULL]) _root = folder.path;
+    }
+    _game = [Child new];
+    return [_game startAt:_root restore:nil];
+}
+- (NSDictionary *)cursorBitmaps { return [_game cursorBitmaps]; }
+- (NSDictionary *)send:(NSString *)order frame:(void (^)(NSData *))present {
+    NSDictionary *reply = [_game send:order frame:present];
+    if (![reply[@"desktop"][@"panel"] isEqual:@"restore"]) return reply;
+    Child *child = [Child new];
+    @synchronized (self) {
+        if (_closed) return nil;
+        if ([child startAt:_root restore:reply[@"desktop"][@"action"]]) _candidate = child;
+    }
+    __weak Engine *owner = self;
+    __weak Child *awaiting = child;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 120 * NSEC_PER_SEC), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        Engine *engine = owner;
+        if (engine) @synchronized (engine) {
+            if (!engine->_closed && awaiting == engine->_candidate) [engine->_candidate cancel];
+        }
+    });
+    __block NSData *frame = nil;
+    NSDictionary *loaded = _candidate ? [child send:@"observe" frame:^(NSData *data){ frame = data; }] : nil;
+    BOOL valid = frame && [loaded[@"ok"] boolValue] && [loaded[@"desktop"][@"panel"] isEqual:@"loaded"];
+    Child *retire = child;
+    @synchronized (self) {
+        if (_closed) return nil;
+        _candidate = nil;
+        if (valid) { retire = _game; _game = child; }
+    }
+    [retire stop];
+    if (valid) { present(frame); return loaded; }
+    return @{@"state":reply[@"state"], @"ok":@NO, @"desktop":@{@"panel":@"load_failed"}};
+}
+- (void)stop {
+    @synchronized (self) {
+        if (_closed) return;
+        _closed = YES;
+    }
+    [_candidate stop];
+    [_game stop];
 }
 @end
 
@@ -289,7 +369,7 @@ static BOOL checkViewport(void) {
     else if (_overview) { [self applyCursor:NSCursor.crosshairCursor]; return; }
     else if (_busy && !_hovering) { [self applyCursor:_cursors[@"wait"]]; return; }
     if (_overview) return;
-    if ([_overlay isEqual:@"message"]) {
+    if ([_overlay isEqual:@"message"] || [_overlay isEqual:@"slots"] || [_overlay isEqual:@"decision"]) {
         if (hit) [self applyCursor:NSCursor.pointingHandCursor];
         return;
     }
@@ -328,15 +408,16 @@ static BOOL checkViewport(void) {
     BOOL hover = _hovering;
     _busy = _hovering = NO;
     NSDictionary *state = reply[@"state"];
-    if ([state[@"phase"] isEqual:@"message"]) {
-        _overlay = @"message";
+    if ([state[@"phase"] isEqual:@"message"] || [state[@"phase"] isEqual:@"decision"]) {
+        _overlay = state[@"phase"];
         _pendingPan = NSZeroPoint;
         _inspecting = NO;
-        _status.stringValue = [state[@"question"] boolValue] ? @"Choose an answer" : @"Click or press Return to continue";
+        _status.stringValue = [_overlay isEqual:@"decision"] ? @"Choose Yes (Y) or No (N)" :
+            ([state[@"question"] boolValue] ? @"Choose an answer" : @"Click or press Return to continue");
         [self trackPointer];
         return;
     }
-    if (![state[@"phase"] isEqual:@"player"]) {
+    if (![state[@"phase"] isEqual:@"player"] && ![state[@"phase"] isEqual:@"strategy"]) {
         _finished = YES;
         [self applyCursor:NSCursor.arrowCursor];
         _status.stringValue = state ? [NSString stringWithFormat:@"Mission: %@   ·   ⌘R to restart", state[@"phase"]]
@@ -368,6 +449,10 @@ static BOOL checkViewport(void) {
     }
     _normalStatus = [NSString stringWithFormat:@"Turn %@   ·   %@%@", state[@"turn"], detail,
                      [reply[@"ok"] boolValue] ? @"" : @"   ·   Unavailable"];
+    if ([panel isEqual:@"saved"]) _normalStatus = [@"Saved   ·   " stringByAppendingString:_normalStatus];
+    if ([panel isEqual:@"loaded"]) _normalStatus = [@"Loaded   ·   " stringByAppendingString:_normalStatus];
+    if ([panel isEqual:@"load_failed"]) _normalStatus = @"Cannot load this slot. Your game is unchanged.";
+    if ([panel isEqual:@"save_failed"]) _normalStatus = @"Cannot save. Check available disk space and permissions.";
     _status.stringValue = _overview ? @"Map   ·   Click to travel   ·   Esc or M to return" : _normalStatus;
     if (_overview) { _pendingPan = NSZeroPoint; [self trackPointer]; return; }
     if ([panel isEqual:@"close"]) { [self.window performClose:nil]; return; }
@@ -377,7 +462,7 @@ static BOOL checkViewport(void) {
         _inspecting = NO;
         _pendingPan = NSZeroPoint;
         NSString *title = visibleUnit(state, ui[@"unit"])[@"name"] ?:
-            @{@"settings":@"Settings and objectives", @"roster":@"Company list", @"leave":@"Leave mission?"}[_overlay];
+            @{@"settings":@"Settings and objectives", @"roster":@"Company list", @"leave":@"Leave mission?", @"slots":@"Select a slot"}[_overlay];
         _normalStatus = [NSString stringWithFormat:@"%@   ·   Esc or right-click to return", title ?: @"Spellcross"];
         _status.stringValue = _normalStatus;
     }
@@ -437,7 +522,7 @@ static BOOL checkViewport(void) {
 - (void)scrollWheel:(NSEvent *)event {
     if (_overview) return;
     if (_overlay.length) {
-        if ([_overlay isEqual:@"message"]) return;
+        if ([_overlay isEqual:@"message"] || [_overlay isEqual:@"slots"]) return;
         if (event.scrollingDeltaY) [self send:event.scrollingDeltaY < 0 ? @"down" : @"up"];
         return;
     }
@@ -451,7 +536,11 @@ static BOOL checkViewport(void) {
     unichar key = [event.charactersIgnoringModifiers.lowercaseString characterAtIndex:0];
     if (_overlay.length) {
         if (event.isARepeat && key < NSUpArrowFunctionKey) return;
-        if ([_overlay isEqual:@"message"] && key != 27 && key != '\r') return;
+        if ([_overlay isEqual:@"decision"]) {
+            if (key == 'y' || key == 'n') [self send:key == 'y' ? @"yes" : @"no"];
+            return;
+        }
+        if (([_overlay isEqual:@"message"] || [_overlay isEqual:@"slots"]) && key != 27 && key != '\r') return;
         switch (key) {
             case 27: [self send:@"dismiss"]; break;
             case '\r': [self send:@"accept"]; break;
@@ -481,6 +570,8 @@ static BOOL checkViewport(void) {
         case 'c': [self send:@"center"]; break;
         case 'n': [self send:@"next"]; break;
         case 't': if (!event.isARepeat) [self send:@"report"]; break;
+        case 'k': if (!event.isARepeat) [self send:@"save_menu"]; break;
+        case 'l': if (!event.isARepeat) [self send:@"load_menu"]; break;
         case ' ': if (!event.isARepeat) [self send:@"range"]; break;
         case 'h': if (!event.isARepeat) [self send:@"heal"]; break;
         case '\r': if (!event.isARepeat) [self send:@"end_turn"]; break;
@@ -514,7 +605,7 @@ static BOOL checkViewport(void) {
 - (void)restart:(id)sender {
     NSAlert *alert = [NSAlert new];
     alert.messageText = @"Restart the opening mission?";
-    alert.informativeText = @"This preview does not save tactical progress.";
+    alert.informativeText = @"Unsaved progress will be lost. Manual saves are kept.";
     [alert addButtonWithTitle:@"Cancel"];
     [alert addButtonWithTitle:@"Restart"];
     if (alert.runModal == NSAlertSecondButtonReturn) [self newBattle];
@@ -553,9 +644,11 @@ int main(int argc, const char *argv[]) {
     @autoreleasepool {
         signal(SIGPIPE, SIG_IGN);
         for (int i = 1; i < argc; ++i) {
+            probing = YES;
             if (!strcmp(argv[i], "--probe")) return argc == 2 ? probe() : 2;
             if (!strcmp(argv[i], "--ui-probe")) return argc == 2 ? probeView() : 2;
         }
+        probing = NO;
         NSApplication *app = NSApplication.sharedApplication;
         __attribute__((objc_precise_lifetime)) Game *game = [Game new];
         app.delegate = game;

@@ -49,12 +49,17 @@ STEPS = {
     'change': step(['click', 410, 289]),
     'cancel': step(['key', '\x1b'], capture=1),
     'restore': step(['key', 's']),
-    'reset_button': step(['click', 365, 484]),
+    'reset_button': step(['click', 661, 449]),
     'defaults': step(['key', '\r'], capture=1),
     'roster': step(['click', 775, 580], capture=1),
     'focus': step(['click', 545, 290]),
     'leave': step(['click', 837, 624], capture=1),
     'stay': step(['click', 435, 354]),
+    'slot_menu': step(['key', 'l'], capture=1),
+    'slot_escape': step(['key', '\x1b']),
+    'slot_options': step(['key', 's']),
+    'slot_save': step(['click', 301, 517], capture=1),
+    'slot_close': step(['right', 400, 280]),
     'report': step(['key', 't'], capture=1),
     'report_blocked': step(['key', 'h'], ['key', 'm']),
     'report_close': step(['key', '\r']),
@@ -134,6 +139,8 @@ def check_pixels(results):
     for name in ('options', 'roster', 'leave'):
         require(changed(canvas(name), base) > 100000, f'{name}: modal overlay missing')
     require(changed(canvas('report'), base) > 40000, 'mission message missing')
+    require(changed(canvas('slot_menu'), base) > 100000 and changed(canvas('slot_menu'), canvas('slot_save')) > 50,
+            'missing save or load screen')
     footer = opening.crop((0, 676, 1090, 696)).convert('L')
     require(sum(footer.histogram()[170:]) > 100, 'missing footer text')
     right = (650, 540, 1090, 652)

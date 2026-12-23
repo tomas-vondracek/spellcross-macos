@@ -1,0 +1,162 @@
+#pragma once
+#include "../campaign_save.h"
+#include "tactical_rng.h"
+#include <filesystem>
+#include <fstream>
+#include <iomanip>
+#include <sstream>
+#include <unistd.h>
+
+// A trusted same-build checkpoint. The legacy tactical serializer omits parts
+// of a live campaign (including the current round). Keep a full strategic
+// snapshot and only the validated orders since deployment. Replaying a battle
+// runs the real simulation without presentation, never a sequence of clicks.
+class GameSlots {
+    using Path = std::filesystem::path;
+    static constexpr size_t limit = 16*1024*1024;
+    static constexpr std::string_view magic = "SC-MAC-1 CZ 197 original";
+    Path directory;
+    std::vector<std::string> moves;
+    size_t cursor = 0;
+    std::string base, expected, streams;
+    static void require(bool ok) {
+        if (!ok) throw std::runtime_error("invalid or incompatible Mac checkpoint");
+    }
+    Path path(int number) const {
+        require(number >= 0 && number <= 4 && directory.is_absolute());
+        return directory / ("slot-" + std::to_string(number) + ".scmac");
+    }
+    static std::string read(const Path& file) {
+        require(std::filesystem::is_regular_file(std::filesystem::symlink_status(file)));
+        auto n = std::filesystem::file_size(file);
+        require(n && n <= limit);
+        std::string data(n,'\0');
+        std::ifstream in(file, std::ios::binary);
+        require(in.read(data.data(), n) && in.peek() == EOF);
+        return data;
+    }
+    // Detect incomplete copies and accidental damage before parsing an engine
+    // checkpoint. Slots are local game state, not an untrusted import format.
+    static uint64_t checksum(std::string_view data) {
+        uint64_t value = 14695981039346656037ULL;
+        for (unsigned char c : data) value = (value ^ c) * 1099511628211ULL;
+        return value;
+    }
+    void unpack(const Path& file) {
+        const auto bytes = read(file);
+        std::istringstream input(bytes);
+        std::string header;
+        uint64_t check;
+        require(std::getline(input, header) && header == magic && (input >> check) && input.get() == '\n');
+        require(checksum(std::string_view(bytes).substr(size_t(input.tellg()))) == check);
+        size_t count, baseSize, publicSize;
+        require((input >> count >> baseSize >> publicSize >> std::quoted(streams)) && input.get() == '\n' &&
+            count <= 100000 && baseSize <= limit && publicSize && publicSize <= limit);
+        moves.resize(count);
+        for (auto& command : moves)
+            require(std::getline(input,command) && !command.empty() && command.size() < 128);
+        base.resize(baseSize);
+        expected.resize(publicSize);
+        require(input.read(base.data(), baseSize) && input.read(expected.data(),publicSize) && input.peek() == EOF);
+        require(!base.empty() || !moves.empty() || expected.starts_with(R"({"phase":"player")"));
+    }
+public:
+    bool replaying = false, writable = true;
+    std::string pending, state;
+    int restore = -1;
+    void start(CampaignSave& campaign) {
+        if (const char* root = std::getenv("SC_SAVE_ROOT")) directory = root;
+        const char* number = std::getenv("SC_RESTORE");
+        if (!number || !*number) return;
+        require(std::strlen(number) == 1 && *number >= '0' && *number <= '4');
+        restore = *number-'0';
+        unpack(path(restore));
+        if (!base.empty()) {
+            // Before RunTacticalReplay changes cwd: the child owns this fresh
+            // private directory, not the directory containing the user's slot.
+            std::ofstream out("resume.scstrategy",std::ios::binary);
+            out << base;
+            out.close();
+            require(bool(out));
+            campaign.load("resume.scstrategy");
+        }
+        replaying = true;
+    }
+    bool available(int number) const {
+        std::error_code ec;
+        return !directory.empty() && std::filesystem::is_regular_file(std::filesystem::symlink_status(path(number),ec));
+    }
+    std::wstring description(int number) const {
+        try {
+            GameSlots copy;
+            copy.unpack(path(number));
+            auto at = copy.expected.find("\"turn\":");
+            if (at == std::string::npos) return L"?";
+            auto turn = std::to_wstring(std::stoi(copy.expected.substr(at+7)));
+            auto mission = copy.expected.find("\"mission\":\"");
+            if (mission == std::string::npos) return L"Strategie  /  " + turn;
+            auto name = copy.expected.substr(mission+11,7);
+            return std::wstring(name.begin(),name.end()) + L"  /  " + turn;
+        } catch (const std::exception&) { return L"!"; }
+    }
+    bool save(int number) const {
+        if (directory.empty() || replaying || !writable || state.empty()) return false;
+        try {
+            std::ostringstream data;
+            data << moves.size() << ' ' << base.size() << ' ' << state.size() << ' '
+                 << std::quoted(spellcross_tactical::rng::CaptureStreams()) << '\n';
+            for (const auto& order : moves) data << order << '\n';
+            data << base << state;
+            const auto body = data.str();
+            require(body.size()+128 <= limit && moves.size() <= 100000);
+            const auto dest = path(number);
+            const auto tmp = dest.string()+".tmp."+std::to_string(getpid());
+            struct Cleanup { Path file; ~Cleanup(){ std::error_code ec; std::filesystem::remove(file, ec); } } cleanup{tmp};
+            std::ofstream out(tmp, std::ios::binary | std::ios::noreplace);
+            out << magic << '\n' << checksum(body) << '\n' << body;
+            out.close();
+            if (!out) return false;
+            std::filesystem::rename(tmp, dest);
+            return true;
+        } catch (const std::exception&) { return false; }
+    }
+    bool input(std::string& line) {
+        if (replaying) {
+            if (moves.empty()) line = "observe";
+            else { require(cursor < moves.size()); line = moves[cursor++]; }
+        } else if (!std::getline(std::cin,line)) return false;
+        if (line.ends_with('\r')) line.pop_back();
+        pending = line;
+        return true;
+    }
+    void strategy(bool success) {
+        if (replaying && cursor < moves.size()) return;
+        writable = success;
+        base.clear();
+        if (success) {
+            try { base = read("campaign.scstrategy"); }
+            catch (const std::exception&) { writable = false; }
+        }
+        moves.clear();
+        pending.clear();
+    }
+    // Finish loading only if public state AND both random streams agree. A
+    // failed candidate process never replaces the currently playable session.
+    bool settled(const std::string& response, bool ok) {
+        const bool tactic = response.starts_with(R"({"phase":"player")");
+        const bool strategic = response.starts_with(R"({"phase":"strategy")");
+        if (replaying) {
+            require(ok);
+            if (cursor < moves.size()) return false;
+            require((tactic || strategic) && response == expected && streams == spellcross_tactical::rng::CaptureStreams());
+            replaying = false;
+            pending.clear();
+        }
+        if (ok && !pending.empty() && pending != "observe" && !strategic) moves.push_back(pending);
+        const bool autoSave = ok && pending == "end_turn" && tactic;
+        pending.clear();
+        if (tactic || strategic) state = response;
+        if (autoSave && !directory.empty() && !save(0)) std::cerr << "Cannot publish autosave\n";
+        return true;
+    }
+};

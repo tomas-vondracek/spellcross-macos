@@ -1,6 +1,6 @@
 # Spellcross on Apple Silicon
 
-An independent project to bring Spellcross to Apple Silicon. A [native Mac preview](WORKSPACE.md#native-mac-preview) opens the Czech tactical mission. Use Wine for the full graphical campaign. **Bring your own Czech or English retail data.** No original game media or saves are included.
+An independent project to bring Spellcross to Apple Silicon. A [native Mac preview](WORKSPACE.md#native-mac-preview) plays the Czech opening mission with native save and load. Use Wine for the full graphical campaign. **Bring your own Czech or English retail data.** No original game media or saves are included.
 
 **Today:** [Play through Wine](WORKSPACE.md#play-reloaded-under-wine-default-prototype) · [Watch the native scout](WORKSPACE.md#native-spectator) · [Blind play with NemoChonk](WORKSPACE.md#blind-play-with-nemochonk) · [Watch Wine](WORKSPACE.md#watch-an-agent-play-live) · [Setup and research notes](WORKSPACE.md)
 
@@ -18,7 +18,7 @@ An independent project to bring Spellcross to Apple Silicon. A [native Mac previ
 | Milestone | What we'll demonstrate |
 | --- | --- |
 | **Tactical interface** | The preview draws unit information, company cards, settings, objectives and messages with the original game resources. |
-| **Native campaign** | Connect the original menus, strategic screens and deployment to the playable Mac app. Save and resume tactical and strategic progress. |
+| **Native campaign** | Connect the original menus, strategic controls and deployment to the playable Mac app. Tactical and strategic save continuation works in the packaged engine. |
 | **Standalone release** | Play both retail editions with sound, cinematics and fullscreen support on Apple Silicon. |
 
 [Verification](VERIFICATION.md) uses player-visible state to guide the agent and a separate engine record to check outcomes. [Porting decisions](PORTING.md) cover the native scope and how we adopt upstream changes.

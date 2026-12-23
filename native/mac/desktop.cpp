@@ -8,6 +8,7 @@
 #include <array>
 #include <clocale>
 #include "overlays.h"
+#include "slots.h"
 #include <chrono>
 #include <iostream>
 #include <sstream>
@@ -28,6 +29,10 @@ struct Viewport {
     Zoom zoom;
     Overview overview;
     Overlays overlays;
+    GameSlots slots;
+    bool slotPanel = false, writing = false, switchedLayer = false;
+    bool fastCheck = std::getenv("SC_FAST_PROBE") != nullptr;
+    int confirm = -1;
     Clock::time_point next{};
     bool focusNext = false;
     std::string preview;
@@ -97,7 +102,7 @@ struct Viewport {
             replyToPlayer(question && !more ? R"({"phase":"message","question":true})" :
                                               R"({"phase":"message","question":false})", true);
             std::string input, verb, extra;
-            if (!readPlayerOrder(input)) throw std::runtime_error("notification closed");
+            if (!std::getline(std::cin,input)) throw std::runtime_error("notification closed");
             std::istringstream parser(input);
             int x, y;
             bool clicked = (parser >> verb >> x >> y) && verb == "click" && !(parser >> extra) &&
@@ -116,6 +121,7 @@ struct Viewport {
     }
 
     void render(SpellMap& map) {
+        if (slots.replaying || (fastCheck && !pixels.empty())) return;
         if (pixels.empty()) {
             ExportCursors(map.spelldata->gres);
             map.SetRender(true, true, true, true, true, true, false, false, false, false);
@@ -180,7 +186,7 @@ struct Viewport {
     void ui(const std::string& panel, const Hit& hit = {}) const {
         const auto& settings = Current();
         std::cout << "{\"desktop\":{\"panel\":" << jsonString(panel) << ",\"cursor\":" << jsonString(hit.cursor)
-                  << ",\"overlay\":" << jsonString(overlays.panel)
+                  << ",\"overlay\":" << jsonString(slotPanel ? "slots" : overlays.panel)
                   << ",\"unit\":" << jsonString(overlays.panel == "inspect" ? overlays.inspected() : hit.unit)
                   << ",\"action\":" << jsonString(hit.action)
                   << ",\"gamma\":" << int(settings.gamma * 10 + 0.5) << ",\"shadows\":" << int(settings.original_shadows)
@@ -188,6 +194,7 @@ struct Viewport {
     }
 
     std::string translate(SpellMap& map, const ReplayAdvance& advance, std::string input, const CanOrder& allowed) {
+        if (slots.replaying && input != "layer") return input;
         focusNext = false;
         std::istringstream parser(input);
         std::string verb, extra;
@@ -218,6 +225,11 @@ struct Viewport {
             const bool choice = overlays.panel == "choice";
             overlays.panel.clear();
             if (result == "close" || result == "dismiss") { ui(result); return refresh(); }
+            if (result == "save_menu" || result == "load_menu") {
+                refresh();
+                storage(map,result);
+                return "observe";
+            }
             if (choice) {
                 if (allowed(result)) return result;
                 ui("dismiss");
@@ -299,7 +311,7 @@ struct Viewport {
         } else if (pair && verb == "pan" && x >= -2048 && x <= 2048 && y >= -2048 && y <= 2048)
             map.scroller.PanBy(MapPixel(x, zoom.Percent()), MapPixel(y, zoom.Percent()));
         else if (input == "bars") map.OnHUDswitchUnitHUD();
-        else if (input == "layer") map.OnHUDswitchAirLand();
+        else if (input == "layer") { map.OnHUDswitchAirLand(); switchedLayer = true; }
         else if (input == "range") map.SetUnitRangeViewMode(SpellMap::UNIT_RANGE_INCREMENT);
         else if (input == "center") center(map);
         else if (input == "zoom_in" || input == "zoom_out") {
@@ -332,20 +344,142 @@ struct Viewport {
         }
         return refresh();
     }
+
+    void strategic(const wxImage& canvas) {
+        if (!canvas.IsOk()) throw std::runtime_error("no strategic screen");
+        const int width = canvas.GetWidth()*CanvasHeight/canvas.GetHeight();
+        if (width > CanvasWidth) throw std::runtime_error("invalid strategic canvas");
+        auto img = canvas.Scale(width,CanvasHeight,spellcross_display::ResizeQuality());
+        pixels.assign(FrameBytes,0);
+        for (int y=0;y<CanvasHeight;++y) for (int x=0;x<width;++x) {
+            auto* p = img.GetData()+3*(y*width+x);
+            auto* dst = pixels.data()+3*(y*CanvasWidth+(CanvasWidth-width)/2+x);
+            dst[0]=p[2]; dst[1]=p[1]; dst[2]=p[0];
+        }
+        if (!slots.replaying) sendFrame(pixels);
+    }
+
+    void slotScreen(SpellMap& map) const {
+        auto copy = pixels;
+        const bool cz = map.spelldata->GetTextLanguage() == SpellLang::CZE;
+        RetailPanel panel(map, 360, 232);
+        panel.frame();
+        panel.label(20,15,320,18,writing ? (cz ? L"ULOŽIT HRU" : L"SAVE GAME") : (cz ? L"NAHRÁT HRU" : L"LOAD GAME"),229);
+        for (int n=0; n<=4; ++n) {
+            const bool exists = slots.available(n);
+            auto label = n ? std::to_wstring(n) : L"Auto";
+            label += L"   -   ";
+            if (n == confirm) label += cz ? L"Přepsat? Klikněte znovu" : L"Overwrite? Click again";
+            else if (!exists) label += cz ? L"Volné" : L"Empty";
+            else label += slots.description(n);
+            panel.label(15,42+30*n,330,24,label,n==confirm ? 253 : (writing ? n!=0 : exists) ? 232 : 215);
+        }
+        panel.label(15,194,330,20,L"[ Esc ]");
+        panel.blit(copy,275,152,1.5);
+        sendFrame(copy);
+    }
+    bool storage(SpellMap& map, const std::string& line) {
+        std::string verb, extra;
+        int x=0,y=0,n=-1;
+        std::istringstream input(line);
+        input >> verb;
+        if (slotPanel) {
+            if (verb=="click" && (input>>x>>y) && x>=297 && x<793 && y>=215 && y<440)
+                n=(y-215)/45;
+            if (n<0 || (writing ? !n : !slots.available(n))) {
+                if (line=="dismiss" || (verb=="click" && x>=297 && x<793 && y>=443 && y<473)) {
+                    slotPanel=false;
+                    sendFrame(pixels);
+                    ui("dismiss");
+                } else ui("slots");
+                return true;
+            }
+            if (writing && slots.available(n) && confirm!=n) {
+                confirm=n;
+                slotScreen(map);
+                ui("slots");
+                return true;
+            }
+            slotPanel=false;
+            sendFrame(pixels);
+        } else if (line=="save_menu" || line=="load_menu") {
+            slotPanel=true;
+            writing=line=="save_menu";
+            confirm=-1;
+            slotScreen(map);
+            ui("slots");
+            return true;
+        } else {
+            if ((verb!="store" && verb!="restore") || !(input>>n) || (input>>extra) || n<0 || n>4 ||
+                (verb=="store" && !n)) return false;
+            writing=verb=="store";
+        }
+        auto result = writing ? (slots.save(n) ? "saved" : "save_failed") : (slots.available(n) ? "restore" : "load_failed");
+        ui(result,{std::to_string(n),"pointer",{}});
+        return true;
+    }
 };
 }
 
 int RunDesktop(const std::vector<std::wstring>& args) {
     if (!std::setlocale(LC_CTYPE, "en_US.UTF-8")) throw std::runtime_error("UTF-8 character locale unavailable");
     Viewport view;
-    return RunTacticalReplay(args, [&](SpellMap& map, unsigned) { view.render(map); },
-        [&](SpellMap& map, const ReplayAdvance& advance) {
-            map.SetMessageInterface([&](SpellTextRec* text, bool question, std::function<void(bool)> done) {
-                const bool answer = text && view.message(map, text->text, question);
-                if (done) done(answer);
-            }, [] { return false; });
-            PlayBattle(map, advance, false, {}, [&](const std::string& line, const CanOrder& allowed) {
-                return view.translate(map, advance, line, allowed);
-            });
-        });
+    namespace fs = std::filesystem;
+    CampaignSave campaign;
+    campaign.seed = args[5];
+    campaign.mode = args[7];
+    auto& slots = view.slots;
+    slots.start(campaign);
+    if (slots.replaying) {
+        std::string first;
+        if (!std::getline(std::cin,first) || first != "observe") return 2;
+    }
+    const auto aux = fs::absolute(args[3]);
+    return RunTacticalReplay(args, [&](SpellMap& map, unsigned) {
+        view.render(map);
+    }, [&](SpellMap& map, const ReplayAdvance& advance) {
+        fs::create_directory("data");
+        for (auto file : {"C_NAMES.DEF", "units.json"}) fs::copy_file(aux/file,fs::path("data")/file);
+        fs::create_directory("locales");
+        for (auto file : {"cs.lang", "en.lang"}) fs::copy_file(aux.parent_path()/"locales"/file,fs::path("locales")/file);
+        map.SetMessageInterface([&](SpellTextRec* text, bool question, std::function<void(bool)> done) {
+            if (slots.replaying && question) throw std::runtime_error("unexpected saved prompt");
+            const bool answer = !slots.replaying && text && view.message(map, text->text, question);
+            if (done) done(answer);
+        }, [] { return false; });
+        DesktopChannel driver;
+        bool stable = false;
+        driver.input = [&](std::string& line) {
+            while (slots.input(line)) {
+                if (slots.replaying || !stable || !view.overlays.panel.empty() || view.overview.active || !view.storage(map,line)) return true;
+                slots.pending.clear();
+                replyToPlayer(slots.state,true);
+            }
+            return false;
+        };
+        driver.output = [&](const std::string& state, bool ok) {
+            if (state.starts_with(R"({"phase":"message")")) { stable=false; return true; }
+            const bool loading = slots.replaying;
+            if (!slots.settled(state,ok)) return false;
+            const bool tactical = state.starts_with(R"({"phase":"player")");
+            stable = tactical || state.starts_with(R"({"phase":"strategy")");
+            if (loading) {
+                if (tactical) { view.pixels.clear(); view.render(map); }
+                else { ExportCursors(map.spelldata->gres); view.sendFrame(view.pixels); }
+                view.ui("loaded");
+            }
+            return true;
+        };
+        driver.tactical = [&](const std::string& line, const CanOrder& allowed) {
+            view.switchedLayer = false;
+            auto order = view.translate(map,advance,line,allowed);
+            slots.pending = view.switchedLayer ? "layer" : order;
+            return order;
+        };
+        driver.checkpoint = [&](bool ready) { slots.strategy(ready); };
+        driver.strategy = [&](const wxImage& image) { view.strategic(image); view.focusNext = true; };
+        desktopChannel = &driver;
+        struct Reset { ~Reset(){ desktopChannel=nullptr; } } reset;
+        PlayCampaign(map,advance,campaign,false);
+    }, &campaign.progress);
 }

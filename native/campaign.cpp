@@ -631,7 +631,8 @@ public:
         view.RefreshOriginalStrategicView(&image);
         if (streams != spellcross_tactical::rng::CaptureStreams())
             throw std::runtime_error("spectator changed strategic randomness");
-        PublishStrategicFrame(image);
+        if (desktopChannel) desktopChannel->strategy(image);
+        else PublishStrategicFrame(image);
     }
 
     void run(bool spectate) {
@@ -639,13 +640,23 @@ public:
         Order last{"", Kind::EndTurn};
         bool ok = true;
         unsigned decision = 0;
+        bool dirty = true;
         for (;;) {
             // Fixed private destinations. The player cannot select a save path,
             // read a checkpoint or use it to roll back a decision.
-            const auto checkpoint = fs::path("strategy") / (std::to_string(decision) + ".json");
-            if (!current->frame.SaveStrategicGameToPath(checkpoint, false))
-                throw std::runtime_error("cannot write strategic checkpoint");
-            if (spectate) render(checkpoint, last);
+            const auto checkpoint = fs::path("strategy") / (desktopChannel ? "live.json" : std::to_string(decision) + ".json");
+            if (!desktopChannel || dirty) {
+                const bool saved = current->frame.SaveStrategicGameToPath(checkpoint, false);
+                if (!desktopChannel && !saved) throw std::runtime_error("cannot write strategic checkpoint");
+                if (desktopChannel) {
+                    bool ready = saved;
+                    try { if (saved) publish(checkpoint); }
+                    catch (const std::exception&) { ready = false; }
+                    desktopChannel->checkpoint(ready);
+                    dirty = !ready;
+                }
+                if (saved && (spectate || desktopChannel)) render(checkpoint, last);
+            }
             // A fresh campaign owes a reply to the winning tactical order.
             // A resumed session waits for its first command (usually observe).
             if (decision != 0 || !slot.progress.resume) replyToPlayer(state, ok);
@@ -669,6 +680,7 @@ public:
                 return;
             }
             state = observe();
+            dirty = true;
             ok = true;
         }
     }

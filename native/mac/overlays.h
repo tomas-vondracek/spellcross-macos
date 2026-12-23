@@ -54,7 +54,11 @@ class Overlays {
             label(200, y, 204, e->label + (done ? L" {" : L" |"), done ? 232 : 253);
             y += 20;
         }
-        label(23, 262, 145, cz ? L"[ Výchozí ]" : L"[ Defaults ]");
+        label(32, 262, 51, cz ? L"Uložit" : L"Save");
+        label(118, 262, 51, cz ? L"Nahrát" : L"Load");
+        auto* button = map.spelldata->gres.wm_map_opt_btn_idle;
+        if (button) { p.sprite(button,34,284); p.sprite(button,121,284); }
+        label(244, 240, 110, cz ? L"[ Výchozí ]" : L"[ Defaults ]");
         label(194, 262, 100, cz ? L"[ Použít ]" : L"[ Apply ]", 253);
         label(300, 262, 105, cz ? L"[ Zrušit ]" : L"[ Cancel ]");
         p.blit(image, settingsX, settingsY, 1.5);
@@ -197,8 +201,10 @@ public:
                     if (y >= 130 && y < 150) gamma = std::clamp(7+(x-30)/10, 7, 20);
                     if (y >= 162 && y < 198) shadows = !shadows;
                     if (y >= 212 && y < 248) smooth = !smooth;
-                    if (buttons) { gamma = 13; shadows = smooth = true; speeds[0] = speeds[1] = 2; }
+                    if (y >= 258 && y < 313 && x < 85) return "save_menu";
+                    if (y >= 258 && y < 313 && x >= 115) return "load_menu";
                 }
+                if (y >= 237 && y < 258 && x >= 244 && x < 354) { gamma = 13; shadows = smooth = true; speeds[0] = speeds[1] = 2; }
                 if (buttons && x >= 300 && x < 405) return "dismiss";
             }
             if (verb == "accept" || (verb == "click" && buttons && x >= 194 && x < 294)) {

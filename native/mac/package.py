@@ -67,6 +67,7 @@ def build(app):
         shutil.copyfile(LOCAL / 'reloaded/game_data/cz' / name, resources / 'cz' / name)
     shutil.copyfile(LOCAL / 'reference/50894730597/czturn001.scsave', resources / 'opening.scsave')
     shutil.copytree(UPSTREAM / 'spellcross-remaster-main/data', resources / 'data')
+    shutil.copytree(UPSTREAM / 'spellcross-remaster-main/locales', resources / 'locales')
     shutil.copytree(UPSTREAM / 'docs/legal', resources / 'legal')
     shutil.copyfile(ROOT / 'NOTICES.md', resources / 'NOTICES.md')
     run('codesign', '--force', '--sign', '-', app)
@@ -74,6 +75,7 @@ def build(app):
     # Don't replace a working app with a stale or incompatible engine.
     run(sys.executable, '-B', HERE / 'check_input.py', app)
     run(sys.executable, '-B', HERE / 'check_ui.py', app)
+    run(sys.executable, '-B', HERE / 'check_saves.py', app)
 
 
 if __name__ == '__main__':

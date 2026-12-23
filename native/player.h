@@ -16,3 +16,14 @@ class wxImage;
 void PublishStrategicFrame(const wxImage& image);
 void PlayCampaign(SpellMap& map, const ReplayAdvance& advance, CampaignSave& slot, bool spectate);
 void CheckChapterTransfers(SpellMap& map, const ReplayAdvance& advance, CampaignSave& slot);
+
+// Only installed for the lifetime of a single native desktop session. Normal
+// replay, spectator and pilot channels retain their line protocol unchanged.
+struct DesktopChannel {
+    std::function<bool(std::string&)> input;
+    std::function<bool(const std::string&,bool)> output;
+    TranslateOrder tactical;
+    std::function<void(bool)> checkpoint;
+    std::function<void(const wxImage&)> strategy;
+};
+inline thread_local DesktopChannel* desktopChannel = nullptr;

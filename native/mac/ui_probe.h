@@ -73,7 +73,7 @@
     if ([kind isEqual:@"key"] && event.count == 2) {
         NSString *key = event[1];
         if (![key isKindOfClass:NSString.class] || key.length != 1 ||
-            ![@"cinmsht +-=\r\033\uF700\uF701\uF702\uF703" containsString:key]) return NO;
+            ![@"cinmshtkl +-=\r\033\uF700\uF701\uF702\uF703" containsString:key]) return NO;
         [self keyDown:[NSEvent keyEventWithType:NSEventTypeKeyDown location:self.pointer modifierFlags:0
             timestamp:0 windowNumber:0 context:nil characters:key charactersIgnoringModifiers:key isARepeat:NO keyCode:0]];
         return YES;

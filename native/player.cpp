@@ -29,12 +29,14 @@ std::string jsonString(const std::string& text) {
 }
 
 void replyToPlayer(const std::string& state, bool ok) {
+    if (desktopChannel && !desktopChannel->output(state,ok)) return;
     std::cout << (ok ? R"({"ok":true,"state":)" : R"({"ok":false,"error":"illegal_action","state":)")
               << state << '}' << std::endl;
     if (!std::cout) throw std::runtime_error("player channel closed");
 }
 
 bool readPlayerOrder(std::string& line) {
+    if (desktopChannel) return desktopChannel->input(line);
     if (!std::getline(std::cin, line)) {
         if (!std::cin.eof()) throw std::runtime_error("player channel read failed");
         return false;
@@ -291,7 +293,8 @@ bool dispatch(SpellMap& map, const Order& order, const ReplayAdvance& advance,
 
 bool PlayBattle(SpellMap& map, const ReplayAdvance& advance, bool campaign,
                 const std::function<void()>& retreat,
-                const TranslateOrder& translate) {
+                const TranslateOrder& translator) {
+    const auto& translate = desktopChannel ? desktopChannel->tactical : translator;
     auto state = observe(map, bool(retreat), bool(translate));
     if (retreat) {
         // The launch itself receives the first tactical observation.
