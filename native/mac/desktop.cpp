@@ -5,6 +5,9 @@
 #include "map.h"
 #include "cursors.h"
 #include "overview.h"
+#include <array>
+#include <clocale>
+#include "overlays.h"
 #include <chrono>
 #include <iostream>
 #include <sstream>
@@ -24,6 +27,7 @@ struct Hit {
 struct Viewport {
     Zoom zoom;
     Overview overview;
+    Overlays overlays;
     Clock::time_point next{};
     bool focusNext = false;
     std::string preview;
@@ -42,6 +46,75 @@ struct Viewport {
         camera.SetPos(x + 40 - w / 2, y + 24 - MapExtent(LogicalExtent(CanvasHeight) - 80, zoom.Percent()) / 2);
     }
 
+    static void sendFrame(std::vector<uint8_t>& bgr) {
+        if (bgr.size() != FrameBytes) throw std::runtime_error("wrong frame size");
+        std::vector<uint8_t> rgb(bgr);
+        for (size_t i = 0; i < rgb.size(); i += 3) std::swap(rgb[i], rgb[i + 2]);
+        std::cout << "RGB\n";
+        std::cout.write(reinterpret_cast<const char*>(rgb.data()), rgb.size()).flush();
+        if (!std::cout) throw std::runtime_error("window closed");
+    }
+
+    // Suspend the actual handler. Never re-enter Tick or render a partially
+    // updated map from a notification; use the last presented surface.
+    bool message(SpellMap& map, const std::wstring& text, bool question = false) const {
+        auto* font = map.spelldata->font;
+        std::vector<std::wstring> lines;
+        std::wstring current;
+        int width = 0;
+        for (wchar_t c : text) {
+            if (c == L'\r') continue;
+            const int advance = c == L'\n' ? 0 : font->GetSymbolWidth(c);
+            if (c == L'\n' || width+advance > 406) {
+                auto split = c == L'\n' ? std::wstring::npos : current.find_last_of(L' ');
+                lines.push_back(current.substr(0,split));
+                current = split == std::wstring::npos ? L"" : current.substr(split+1);
+                auto rest = wstring2stringCP895(current);
+                width = font->GetTextWidth(rest);
+            }
+            if (c != L'\n') { current += c; width += advance; }
+        }
+        if (!current.empty()) lines.push_back(current);
+        const bool cz = map.spelldata->GetTextLanguage() == SpellLang::CZE;
+        constexpr int count = 19;
+        int start = 0;
+        for (;;) {
+            int rows = std::min(count, int(lines.size())-start);
+            const int height = 72+rows*16;
+            RetailPanel dialog(map, 450, height);
+            dialog.frame();
+            for (int i = 0; i < rows; ++i) dialog.label(20, 17+i*16, 410, 16, lines[start+i]);
+            bool more = start+rows < int(lines.size());
+            if (question && !more) {
+                dialog.label(25, height-41, 190, 24, cz ? L"[ Ne ]" : L"[ No ]", 232);
+                dialog.label(235, height-41, 190, 24, cz ? L"[ Ano ]" : L"[ Yes ]", 253);
+            } else dialog.label(25, height-41, 400, 24, more ? L"[ > ]" : L"[ OK ]", 232);
+            auto frame = pixels;
+            int left = (CanvasWidth-675)/2, top = (CanvasHeight-height*3/2)/2;
+            dialog.blit(frame, left, top, 1.5);
+            sendFrame(frame);
+            ui("message");
+            replyToPlayer(question && !more ? R"({"phase":"message","question":true})" :
+                                              R"({"phase":"message","question":false})", true);
+            std::string input, verb, extra;
+            if (!readPlayerOrder(input)) throw std::runtime_error("notification closed");
+            std::istringstream parser(input);
+            int x, y;
+            bool clicked = (parser >> verb >> x >> y) && verb == "click" && !(parser >> extra) &&
+                x >= left && x < left+675 && y >= top && y < top+height*3/2;
+            if (input == "dismiss") return false;
+            if (question && !more) {
+                if (!clicked || y < top+(height-41)*3/2 || y >= top+(height-17)*3/2) continue;
+                if (x >= left+352 && x < left+637) return true;
+                if (x >= left+37 && x < left+322) return false;
+                continue;
+            }
+            if (!clicked && input != "accept") continue;
+            if (!more) return true;
+            start += count;
+        }
+    }
+
     void render(SpellMap& map) {
         if (pixels.empty()) {
             ExportCursors(map.spelldata->gres);
@@ -56,10 +129,8 @@ struct Viewport {
         else if (map.Render(pixels, CanvasWidth, CanvasHeight, zoom.Percent(), Current().scale_percent))
             throw std::runtime_error("cannot render battlefield");
         if (pixels.size() != FrameBytes) throw std::runtime_error("wrong frame size");
-        for (size_t i = 0; i < pixels.size(); i += 3) std::swap(pixels[i], pixels[i + 2]);
-        std::cout << "RGB\n";
-        std::cout.write(reinterpret_cast<const char*>(pixels.data()), pixels.size()).flush();
-        if (!std::cout) throw std::runtime_error("window closed");
+        if (!overlays.panel.empty()) overlays.render(map, pixels);
+        sendFrame(pixels);
     }
 
     Hit pick(SpellMap& map, int x, int y, const CanOrder& allowed) const {
@@ -74,14 +145,15 @@ struct Viewport {
             const auto* button = graphics.wm_btn_idle;
             struct Control { int left, top; const char* action; };
             static constexpr Control controls[] = {
-                {246,26,"unused"}, {282,26,"next"}, {354,26,"heal"},
+                {246,26,"unused"}, {282,26,"next"}, {318,26,"special"}, {354,26,"heal"},
                 {413,29,"map"}, {449,29,"layer"}, {485,29,"roster"}, {534,29,"end_turn"},
                 {413,63,"bars"}, {449,63,"info"}, {485,63,"settings"}, {534,63,"leave"}
             };
             for (auto [left, top, action] : controls) {
                 if (x >= left && y >= top && x < left + button->x_size + button->x_ofs &&
                     y < top + button->y_size + button->y_ofs)
-                    return {action, std::string_view(action) == "heal" && !allowed(action) ? "pointer" : "button", {}};
+                    return {action, (std::string_view(action) == "heal" || std::string_view(action) == "special") &&
+                        !allowed(action) ? "pointer" : "button", {}};
             }
             return {};
         }
@@ -99,6 +171,7 @@ struct Viewport {
             if (allowed(action)) return {action, verb, target};
             return {"inspect", "info", target};
         }
+        if (allowed("object " + pos)) return {"object " + pos, "attack", {}};
         const auto move = "move " + pos;
         return allowed(move) ? Hit{move, "move", {}} : Hit{};
     }
@@ -107,7 +180,9 @@ struct Viewport {
     void ui(const std::string& panel, const Hit& hit = {}) const {
         const auto& settings = Current();
         std::cout << "{\"desktop\":{\"panel\":" << jsonString(panel) << ",\"cursor\":" << jsonString(hit.cursor)
-                  << ",\"unit\":" << jsonString(hit.unit) << ",\"action\":" << jsonString(hit.action)
+                  << ",\"overlay\":" << jsonString(overlays.panel)
+                  << ",\"unit\":" << jsonString(overlays.panel == "inspect" ? overlays.inspected() : hit.unit)
+                  << ",\"action\":" << jsonString(hit.action)
                   << ",\"gamma\":" << int(settings.gamma * 10 + 0.5) << ",\"shadows\":" << int(settings.original_shadows)
                   << ",\"smooth\":" << int(settings.smooth_scaling) << "}}\n";
     }
@@ -125,6 +200,36 @@ struct Viewport {
             overview.active = false;
             ui("back");
             return refresh();
+        }
+        if (!overlays.panel.empty()) {
+            if (pair && verb == "hover") {
+                bool redraw = overlays.hover(x, y);
+                ui("hover", {"", overlays.hot() ? "button" : "pointer", {}});
+                return redraw ? refresh() : "observe";
+            }
+            if (!(pair && verb == "click") && input != "dismiss" && input != "previous" && input != "next" &&
+                input != "up" && input != "down" && input != "text" && input != "accept") return {};
+            auto result = overlays.action(map, verb, x, y);
+            if (result.empty()) { ui(overlays.panel); return refresh(); }
+            if (result.starts_with("focus ") && !allowed("select " + result.substr(6))) {
+                ui(overlays.panel);
+                return refresh();
+            }
+            const bool choice = overlays.panel == "choice";
+            overlays.panel.clear();
+            if (result == "close" || result == "dismiss") { ui(result); return refresh(); }
+            if (choice) {
+                if (allowed(result)) return result;
+                ui("dismiss");
+                return refresh();
+            }
+            if (result.starts_with("focus ")) {
+                ui("focus");
+                focusNext = true;
+                return "select " + result.substr(6);
+            }
+            input = result;
+            verb = "display";
         }
         Hit hit;
         if (pair && (verb == "click" || verb == "hover" || verb == "inspect")) {
@@ -146,21 +251,36 @@ struct Viewport {
                 preview = hit.unit;
                 return refresh(); // original right-hand HUD follows the visible unit
             }
+            if (verb == "click" && (hit.action.starts_with("move ") || hit.action.starts_with("object ") ||
+                                    hit.action.starts_with("attack ") || hit.action.starts_with("select "))) {
+                const auto tile = hit.unit.empty() ? hit.action.substr(hit.action.find(' ')+1) :
+                                                    hit.unit.substr(0,hit.unit.rfind(' '));
+                if (overlays.choose(map, allowed, tile, x, y)) {
+                    preview.clear();
+                    ui("choice");
+                    return refresh();
+                }
+            }
             input = verb == "inspect" ? (hit.unit.empty() ? "" : "inspect") : hit.action;
         }
         const bool hadPreview = !preview.empty();
         preview.clear();
         map.scroller.Move(-1, -1);
-        if (input == "inspect" && !hit.unit.empty()) {
-            preview = hit.unit;
-            // Restore the hit after clearing the previous pointer.
-            map.scroller.Move(MapPixel(ToLogical(x), zoom.Percent()), MapPixel(ToLogical(y), zoom.Percent()));
-            ui("inspect", hit);
+        if (input == "inspect" || input == "settings" || input == "roster" || input == "leave") {
+            if (!overlays.open(map, input, hit.unit, allowed)) return {};
+            ui(input, hit);
             return refresh();
         }
-        if (input == "settings" || input == "info" || input == "roster" || input == "leave") {
+        if (input == "info") {
             ui(input);
             return hadPreview ? refresh() : "observe";
+        }
+        if (input == "report") {
+            std::wstring report = map.spelldata->GetTextLanguage() == SpellLang::CZE ? L"CÍLE MISE\n" : L"MISSION OBJECTIVES\n";
+            if (map.events) for (auto* e : map.events->GetEvents()) if (e && e->is_objective)
+                report += L"\n" + e->label + (e->is_done && !e->HasPendingActions() ? L" {" : L" |");
+            message(map, report);
+            return refresh();
         }
         if (input == "map") {
             overview.active = true;
@@ -216,9 +336,14 @@ struct Viewport {
 }
 
 int RunDesktop(const std::vector<std::wstring>& args) {
+    if (!std::setlocale(LC_CTYPE, "en_US.UTF-8")) throw std::runtime_error("UTF-8 character locale unavailable");
     Viewport view;
     return RunTacticalReplay(args, [&](SpellMap& map, unsigned) { view.render(map); },
         [&](SpellMap& map, const ReplayAdvance& advance) {
+            map.SetMessageInterface([&](SpellTextRec* text, bool question, std::function<void(bool)> done) {
+                const bool answer = text && view.message(map, text->text, question);
+                if (done) done(answer);
+            }, [] { return false; });
             PlayBattle(map, advance, false, {}, [&](const std::string& line, const CanOrder& allowed) {
                 return view.translate(map, advance, line, allowed);
             });

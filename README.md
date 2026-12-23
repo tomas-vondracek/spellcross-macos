@@ -17,7 +17,7 @@ An independent project to bring Spellcross to Apple Silicon. A [native Mac previ
 
 | Milestone | What we'll demonstrate |
 | --- | --- |
-| **Tactical interface** | Replace the preview's Mac alerts with Spellcross's original unit, roster, settings and mission screens. |
+| **Tactical interface** | The preview draws unit information, company cards, settings, objectives and messages with the original game resources. |
 | **Native campaign** | Connect the original menus, strategic screens and deployment to the playable Mac app. Save and resume tactical and strategic progress. |
 | **Standalone release** | Play both retail editions with sound, cinematics and fullscreen support on Apple Silicon. |
 

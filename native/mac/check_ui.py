@@ -12,8 +12,8 @@ from PIL import Image, ImageChops
 from check_input import has_unit, require
 
 
-def step(*events, capture=0, **answer):
-    return dict(events=events, answer=answer, capture=capture)
+def step(*events, capture=0):
+    return dict(events=events, capture=capture)
 
 
 # Coordinates are logical view points, NOT engine pixels. Events within a step
@@ -21,26 +21,45 @@ def step(*events, capture=0, **answer):
 STEPS = {
     'opening': step(capture=1),
     'enemy': step(['move', 445, 96], capture=1),
-    'inspect': step(['right', 445, 96]),
+    'inspect': step(['right', 445, 96], capture=1),
+    'enemy_text': step(['key', 'i'], capture=1),
+    'turn_page': step(['key', '\uf703'], capture=1),
+    'close_card': step(['click', 633, 484]),
+    'card_double': step(['double', 633, 484]),
     'friendly': step(['move', 545, 275]),
     'shift': step(['move', 445, 96], ['shift', 445, 96]),
+    'shift_close': step(['key', '\x1b']),
     'terrain': step(['move', 545, 216]),
     'fog': step(['move', 8, 8]),
     'sprite': step(['right', 445, 60]),
+    'sprite_close': step(['right', 445, 96]),
     'cleared': step(['move', 10, 680], capture=1),
     'info': step(['click', 730, 624]),
     'queued': step(['move', 445, 96], ['click', 445, 96]),
+    'queued_close': step(['key', '\x1b']),
     'rearm': step(['key', 'i']),
     'escape': step(['move', 545, 275], ['key', '\x1b'], ['move', 445, 96]),
     'button': step(['move', 775, 624]),
-    'settings': step(['click', 775, 624], capture=1, button='Apply', gamma=10,
-                     **{'Original unit shadows': False, 'Smooth scaling': False}),
-    'cancel': step(['key', 's'], gamma=17, capture=1),
-    'defaults': step(['key', 's'], button='Defaults', capture=1),
-    'roster': step(['click', 775, 580], button='Select'),
-    'stay': step(['click', 837, 624]),
+    'options': step(['click', 775, 624], capture=1),
+    'gamma': step(['click', 316, 289]),
+    'shadows': step(['click', 368, 355]),
+    'smooth': step(['click', 368, 430]),
+    'settings': step(['click', 578, 484], capture=1),
+    'open_again': step(['key', 's']),
+    'change': step(['click', 410, 289]),
+    'cancel': step(['key', '\x1b'], capture=1),
+    'restore': step(['key', 's']),
+    'reset_button': step(['click', 365, 484]),
+    'defaults': step(['key', '\r'], capture=1),
+    'roster': step(['click', 775, 580], capture=1),
+    'focus': step(['click', 545, 290]),
+    'leave': step(['click', 837, 624], capture=1),
+    'stay': step(['click', 435, 354]),
+    'report': step(['key', 't'], capture=1),
+    'report_blocked': step(['key', 'h'], ['key', 'm']),
+    'report_close': step(['key', '\r']),
     'map': step(['click', 685, 580], capture=1),
-    'blocked': step(['key', '\r'], ['click', 1030, 670]),
+    'blocked': step(['key', '\r'], ['key', 'h']),
     'back': step(['key', '\x1b']),
     'shortcut': step(['move', 685, 580], ['key', 'm']),
     'dismiss': step(['right', 540, 310]),
@@ -48,14 +67,16 @@ STEPS = {
     'jump': step(['click', 540, 310], capture=1),
     'double': step(['double', 540, 310]),
     'center': step(['key', 'c']),
-    'zoom': step(['click', 900, 670], capture=1),
+    'zoom': step(['key', '+'], capture=1),
     'reset': step(['key', '-'], capture=1),
-    'wide': step(['size', 1400, 746], ['move', 100, 96], capture=1),
+    'wide': step(['size', 1400, 696], ['move', 100, 96], capture=1),
     'margin': step(['click', 100, 96]),
     'offset': step(['right', 600, 96]),
-    'tall': step(['size', 1090, 906], ['move', 10, 40], capture=2),
+    'offset_close': step(['key', '\x1b']),
+    'tall': step(['size', 1090, 856], ['move', 10, 40], capture=2),
     'scaled': step(['move', 445, 176], ['right', 445, 176]),
-    'small': step(['size', 920, 580], ['move', 386, 72]),
+    'scaled_close': step(['key', '\x1b']),
+    'small': step(['size', 920, 530], ['move', 386, 72]),
     'attack': step(['click', 386, 72]),
     'move': step(['click', 460, 161]),
     'end': step(['key', '\r'], ['key', '\r'], ['click', 386, 72]),
@@ -78,7 +99,7 @@ def run_view(app):
 
 
 def check_pixels(results):
-    def image(name, size=(1090, 746)):
+    def image(name, size=(1090, 696)):
         data = base64.b64decode(results[name]['png'], validate=True)
         with Image.open(io.BytesIO(data)) as im:
             require(im.size == size, f'{name}: unexpected view size {im.size}')
@@ -104,7 +125,16 @@ def check_pixels(results):
         require(sum(g > 150 and r < 120 and b < 120 for r, g, b in hud) >= 20,
                 f'{name}: missing green company name')
     require(changed(canvas('map'), canvas('jump')) > 50000, 'map stayed open after travel')
-    footer = opening.crop((0, 688, 1090, 742)).convert('L')
+    card = canvas('inspect')
+    require(changed(card, base) > 400000, 'missing retail dossier')
+    art = (292, 134, 648, 458)
+    require(changed(card.crop(art), canvas('turn_page').crop(art)) > 50000, 'unit illustration missing')
+    require(not ImageChops.difference(card.crop(art), canvas('enemy_text').crop(art)).getbbox(),
+            'unresearched enemy description exposed')
+    for name in ('options', 'roster', 'leave'):
+        require(changed(canvas(name), base) > 100000, f'{name}: modal overlay missing')
+    require(changed(canvas('report'), base) > 40000, 'mission message missing')
+    footer = opening.crop((0, 676, 1090, 696)).convert('L')
     require(sum(footer.histogram()[170:]) > 100, 'missing footer text')
     right = (650, 540, 1090, 652)
     require(changed(canvas('enemy').crop(right), base.crop(right)) > 200, 'missing enemy HUD')
@@ -113,55 +143,62 @@ def check_pixels(results):
     require(not ImageChops.difference(canvas('settings'), canvas('cancel')).getbbox(), 'Cancel applied settings')
     for name in ('cleared', 'defaults', 'reset'):
         require(not ImageChops.difference(canvas(name), base).getbbox(), f'{name}: battlefield not restored')
-    wide = image('wide', (1400, 746))
+    wide = image('wide', (1400, 696))
     delta = ImageChops.difference(wide.crop((155, 0, 1245, 652)), base)
     require(delta.getbbox() is None, f'wide: canvas mismatch {delta.getbbox()} {delta.getextrema()}')
     for box in ((0, 0, 155, 652), (1245, 0, 1400, 652)):
         require(wide.crop(box).getbbox() is None, 'wide: non-black letterbox')
-    tall = image('tall', (2180, 1812))
+    tall = image('tall', (2180, 1712))
     require(tall.crop((0, 0, 2180, 160)).getbbox() is None and
             tall.crop((0, 1464, 2180, 1624)).getbbox() is None, '2x: incorrect letterbox')
     require(tall.crop((862, 236, 920, 241)).getchannel('R').getextrema()[1] > 180,
             '2x: misplaced enemy health bar')
 
 
-def check(app):
+def check(app, evidence=False):
     results = run_view(app)
+    if evidence:
+        folder = Path(tempfile.mkdtemp(prefix='app-ui-', dir=Path(__file__).resolve().parents[2] / 'local'))
+        print('Private renders:', folder)
+        for name, result in results.items():
+            if 'png' in result:
+                (folder / f'{name}.png').write_bytes(base64.b64decode(result['png'], validate=True))
     for name, result in results.items():
         for reply in result['responses']:
             require(reply['ok'] is True, f'{name}: rejected {reply["order"]}')
-        if name not in ('attack', 'move', 'end'):
+        if name in ('report', 'report_blocked'):
+            require(result['state'] == {'phase':'message', 'question':False}, 'expected mission report')
+        elif name not in ('attack', 'move', 'end'):
             require(result['state'] == results['opening']['state'], f'{name}: changed gameplay')
     for name, orders in {
         'shift': ['hover 445 96', 'inspect 445 96', 'hover 445 96'],
         'queued': ['hover 445 96', 'inspect 445 96', 'hover 445 96'],
-        'roster': ['click 775 580', 'focus 5 39 land', 'hover 775 580'],
+        'focus': ['click 545 290', 'hover 545 290'],
         'end': ['end_turn', 'hover 446 97'],
     }.items():
         actual = [reply['order'] for reply in results[name]['responses']]
         require(actual == orders, f'{name}: wrong order sequence {actual}')
-    require(results['blocked']['disabledHit'], 'end turn button active over map')
+    require(results['focus']['responses'][0]['ui']['panel'] == 'focus', 'roster did not focus unit')
     require(results['attack']['wait'] and results['end']['wait'], 'missing wait cursor')
     for name, expected in {'enemy':'attack', 'friendly':'select', 'terrain':'move', 'fog':'pointer',
-                           'cleared':'arrow', 'info':'info', 'queued':'attack', 'rearm':'info',
+                           'cleared':'arrow', 'info':'info', 'queued':'pointer', 'rearm':'info',
                            'escape':'attack', 'button':'button', 'map':'crosshair', 'shortcut':'crosshair',
-                           'offset':'attack', 'wide':'arrow', 'tall':'arrow', 'small':'attack'}.items():
+                           'offset':'pointer', 'wide':'arrow', 'tall':'arrow', 'small':'attack'}.items():
         require(results[name]['cursor'] == expected, f'{name}: expected {expected}, got {results[name]["cursor"]}')
     require('Orkové' in results['enemy']['status'] and '71 AP' in results['cleared']['status'],
             'status did not follow pointer')
     for name in ('inspect', 'shift', 'sprite', 'queued', 'offset', 'scaled'):
-        dialog = results[name]['dialog'] or {}
-        require(dialog.get('title') == 'Orkové' and 'Enemy' in dialog['text'] and
-                'Active: 100' in dialog['text'] and 'Action points' not in dialog['text'],
-                f'{name}: incorrect enemy information: {dialog}')
-    for name, title in [('roster', 'Select a company'), ('stay', 'Leave the opening mission?'),
-                        ('settings', 'Battlefield settings')]:
-        require((results[name]['dialog'] or {}).get('title') == title, f'{name}: wrong dialog')
-    for name in ('double', 'blocked', 'margin'):
+        ui = results[name]['responses'][-1]['ui']
+        require(ui['overlay'] == 'inspect' and ui['unit'] == '4 33 land' and 'Orkové' in results[name]['status'],
+                f'{name}: incorrect enemy information: {ui}')
+    require(results['turn_page']['responses'][-1]['ui']['unit'] == '5 39 land', 'next dossier')
+    for name, panel in [('roster', 'roster'), ('leave', 'leave'), ('options', 'settings')]:
+        require(results[name]['responses'][-1]['ui']['overlay'] == panel, f'{name}: wrong overlay')
+    for name in ('double', 'card_double', 'blocked', 'report_blocked', 'margin'):
         require(not results[name]['responses'], f'{name}: input passed through')
     for name, panel in [('back', 'back'), ('jump', 'back'), ('dismiss', 'back'), ('roster', 'roster')]:
         require(results[name]['responses'][0]['ui']['panel'] == panel, f'{name}: wrong panel')
-    settings = results['settings']['responses'][1]['ui']
+    settings = results['settings']['responses'][0]['ui']
     require([settings[k] for k in ('gamma', 'shadows', 'smooth')] == [10, 0, 0], 'settings controls failed')
     require(has_unit(results['attack']['state'], 'enemy', men=74, x=4, y=33) and
             has_unit(results['attack']['state'], 'friendly', selected=True, ap=54), 'resized attack failed')
@@ -174,4 +211,4 @@ def check(app):
 
 
 if __name__ == '__main__':
-    check(Path(sys.argv[1]))
+    check(Path(sys.argv[1]), sys.argv[2:] == ['--evidence'])

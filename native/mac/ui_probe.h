@@ -15,10 +15,10 @@
 
 @interface ProbeBattlefield : Battlefield
 @property NSPoint pointer;
-@property(nonatomic, strong) NSDictionary *state, *dialog, *answer, *glyphs;
+@property(nonatomic, strong) NSDictionary *state, *glyphs;
 @property(nonatomic, copy) NSString *cursorName, *failure;
 @property(nonatomic, strong) NSMutableArray *responses;
-@property BOOL showedWait, disabledHit;
+@property BOOL showedWait;
 @end
 
 @implementation ProbeBattlefield
@@ -50,27 +50,6 @@
         self.failure = @"unrecognized AppKit cursor";
     }
 }
-- (NSModalResponse)present:(NSAlert *)alert {
-    if (self.dialog) self.failure = @"unexpected second alert";
-    NSMutableArray *choices = [NSMutableArray array];
-    for (NSButton *button in alert.buttons) [choices addObject:button.title];
-    self.dialog = @{@"title":alert.messageText, @"text":alert.informativeText, @"buttons":choices};
-    for (NSView *control in alert.accessoryView.subviews) {
-        if ([control isKindOfClass:NSSlider.class] && self.answer[@"gamma"])
-            [(NSSlider *)control setIntValue:[self.answer[@"gamma"] intValue]];
-        if ([control isKindOfClass:NSButton.class]) {
-            NSButton *box = (NSButton *)control;
-            if (self.answer[box.title]) box.state = [self.answer[box.title] boolValue];
-        }
-    }
-    NSString *choice = self.answer[@"button"] ?: (choices.count == 1 ? choices.firstObject : @"Cancel");
-    NSUInteger index = [choices indexOfObject:choice];
-    if (index == NSNotFound || [choice isEqual:@"Close Mission"]) {
-        self.failure = @"invalid test dialog choice";
-        return NSModalResponseCancel;
-    }
-    return NSAlertFirstButtonReturn + index;
-}
 - (void)settled:(NSDictionary *)reply {
     if (!reply) { self.failure = @"engine stopped"; return; }
     self.state = reply[@"state"];
@@ -94,7 +73,7 @@
     if ([kind isEqual:@"key"] && event.count == 2) {
         NSString *key = event[1];
         if (![key isKindOfClass:NSString.class] || key.length != 1 ||
-            ![@"cinmsh +-=\r\033\uF700\uF701\uF702\uF703" containsString:key]) return NO;
+            ![@"cinmsht +-=\r\033\uF700\uF701\uF702\uF703" containsString:key]) return NO;
         [self keyDown:[NSEvent keyEventWithType:NSEventTypeKeyDown location:self.pointer modifierFlags:0
             timestamp:0 windowNumber:0 context:nil characters:key charactersIgnoringModifiers:key isARepeat:NO keyCode:0]];
         return YES;
@@ -102,7 +81,7 @@
     if (event.count != 3) return NO;
     NSInteger x = [event[1] integerValue], y = [event[2] integerValue];
     if ([kind isEqual:@"size"]) {
-        if (x < 920 || x > 1920 || y < 580 || y > 1200) return NO;
+        if (x < 920 || x > 1920 || y < 530 || y > 1200) return NO;
         [self.superview setFrameSize:NSMakeSize(x, y)];
         [self setFrameSize:NSMakeSize(x, y)];
         self.needsLayout = YES;
@@ -123,11 +102,7 @@
     if (type == NSEventTypeMouseMoved) [self mouseMoved:e];
     else if (hit == self && type == NSEventTypeRightMouseDown) [self rightMouseDown:e];
     else if (hit == self) [self mouseDown:e];
-    else if (type == NSEventTypeLeftMouseDown && [hit isKindOfClass:NSButton.class]) {
-        NSButton *button = (NSButton *)hit;
-        if (button.enabled) [button performClick:nil];
-        else self.disabledHit = YES;
-    } else return NO;
+    else return NO;
     return YES;
 }
 - (NSString *)imageAtScale:(NSInteger)scale {
@@ -145,9 +120,7 @@
     return [png base64EncodedStringWithOptions:0];
 }
 - (NSDictionary *)step:(NSDictionary *)request {
-    self.showedWait = self.disabledHit = NO;
-    self.dialog = nil;
-    self.answer = request[@"answer"];
+    self.showedWait = NO;
     self.responses = [NSMutableArray array];
     NSArray *events = request[@"events"];
     if (![events isKindOfClass:NSArray.class] || events.count > 16) return nil;
@@ -155,8 +128,7 @@
     for (NSArray *event in events) if (![self dispatchLocal:event]) return nil;
     if (![self waitForInput]) return nil;
     NSMutableDictionary *result = [@{@"state":self.state, @"cursor":self.cursorName ?: @"none",
-        @"responses":self.responses, @"dialog":self.dialog ?: NSNull.null,
-        @"wait":@(self.showedWait), @"disabledHit":@(self.disabledHit)} mutableCopy];
+        @"responses":self.responses, @"wait":@(self.showedWait)} mutableCopy];
     for (NSView *view in self.subviews)
         if ([view isKindOfClass:NSTextField.class]) result[@"status"] = [(NSTextField *)view stringValue];
     NSInteger scale = [request[@"capture"] integerValue];

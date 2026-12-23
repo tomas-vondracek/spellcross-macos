@@ -174,7 +174,7 @@ static int probe(void) {
     return ok && frames ? 0 : 1;
 }
 
-static const CGFloat Footer = 94;
+static const CGFloat Footer = 44;
 static NSRect viewport(NSSize bounds) {
     CGFloat scale = MIN(bounds.width / CanvasWidth, (bounds.height - Footer) / CanvasHeight);
     CGFloat w = CanvasWidth * scale, h = CanvasHeight * scale;
@@ -210,9 +210,8 @@ static BOOL checkViewport(void) {
 @implementation Battlefield {
     NSImage *_frameImage;
     NSTextField *_status;
-    NSArray<NSButton *> *_buttons;
-    NSArray<NSString *> *_orders;
-    BOOL _busy, _finished, _hovering, _overview, _inspecting, _modal, _mapClick;
+    NSString *_overlay;
+    BOOL _busy, _finished, _hovering, _overview, _inspecting, _panelClick;
     NSPoint _pendingPan;
     NSString *_queuedOrder, *_lastHover, *_normalStatus;
     NSDictionary<NSString *, NSCursor *> *_cursors;
@@ -229,28 +228,12 @@ static BOOL checkViewport(void) {
     _status.font = [NSFont monospacedDigitSystemFontOfSize:14 weight:NSFontWeightMedium];
     _status.lineBreakMode = NSLineBreakByTruncatingTail;
     [self addSubview:_status];
-    _orders = @[@"next", @"center", @"zoom_out", @"zoom_in", @"heal", @"end_turn"];
-    NSMutableArray *buttons = [NSMutableArray array];
-    for (NSString *label in @[@"Next", @"Center", @"−", @"+", @"Heal", @"End Turn"]) {
-        NSButton *button = [NSButton buttonWithTitle:label target:self action:@selector(action:)];
-        button.tag = buttons.count;
-        [buttons addObject:button];
-        [self addSubview:button];
-    }
-    _buttons = buttons;
     return self;
 }
 - (void)layout {
     [super layout];
     CGFloat y = NSHeight(self.bounds) - Footer;
-    CGFloat left = NSWidth(self.bounds) - 394;
-    _status.frame = NSMakeRect(16, y + 10, left - 22, 21);
-    const CGFloat widths[] = {64, 76, 43, 43, 64, 91};
-    for (NSButton *button in _buttons) {
-        CGFloat width = widths[button.tag];
-        button.frame = NSMakeRect(left, y + 5, width, 30);
-        left += width;
-    }
+    _status.frame = NSMakeRect(16, y + 3, NSWidth(self.bounds) - 32, 20);
 }
 - (void)drawRect:(NSRect)dirty {
     [NSColor.blackColor setFill];
@@ -262,14 +245,8 @@ static BOOL checkViewport(void) {
     NSRectFill(NSMakeRect(0, y, NSWidth(self.bounds), Footer));
     NSDictionary *style = @{NSFontAttributeName: [NSFont systemFontOfSize:12],
                             NSForegroundColorAttributeName: [NSColor colorWithWhite:0.84 alpha:1]};
-    [@"Click to move, select or attack   ·   Right-click to inspect   ·   M map   ·   S settings   ·   Space ranges   ·   Scroll to pan   ·   + / − zoom   ·   Return ends turn"
-        drawAtPoint:NSMakePoint(16, y + 37) withAttributes:style];
     [@"Spellcross Reloaded by Luboš Horák; foundations by Stanislav Mašláň.   Copyright (c) 2026 Luboš Horák   ·   https://github.com/luboshorak/spellcross-reloaded"
-        drawAtPoint:NSMakePoint(16, y + 63) withAttributes:style];
-}
-- (void)action:(NSButton *)sender {
-    [self.window makeFirstResponder:self];
-    [self send:_orders[sender.tag]];
+        drawAtPoint:NSMakePoint(16, y + 24) withAttributes:style];
 }
 - (void)displayFrame:(NSData *)pixels {
     NSBitmapImageRep *rep = bitmap(pixels);
@@ -291,14 +268,13 @@ static BOOL checkViewport(void) {
     _cursors = cursors;
 }
 // Keep WindowServer effects at this boundary. The offscreen driver supplies
-// only local pointer positions, records cursor choices and answers alerts.
+// only local pointer positions and records cursor choices.
 - (BOOL)pointerLocation:(NSPoint *)location {
     if (!self.window.isKeyWindow) return NO;
     *location = self.window.mouseLocationOutsideOfEventStream;
     return YES;
 }
 - (void)applyCursor:(NSCursor *)cursor { [cursor set]; }
-- (NSModalResponse)present:(NSAlert *)alert { return alert.runModal; }
 - (BOOL)busy { return _busy; }
 - (NSString *)currentHit {
     NSPoint location;
@@ -307,12 +283,16 @@ static BOOL checkViewport(void) {
     return clickAt(self.bounds.size, point);
 }
 - (void)trackPointer {
-    if (_finished || _modal) return;
+    if (_finished) return;
     NSString *hit = [self currentHit];
     if (!hit) [self applyCursor:NSCursor.arrowCursor];
     else if (_overview) { [self applyCursor:NSCursor.crosshairCursor]; return; }
     else if (_busy && !_hovering) { [self applyCursor:_cursors[@"wait"]]; return; }
     if (_overview) return;
+    if ([_overlay isEqual:@"message"]) {
+        if (hit) [self applyCursor:NSCursor.pointingHandCursor];
+        return;
+    }
     NSString *hover = hit ? [@"hover" stringByAppendingString:[hit substringFromIndex:5]] : @"hover -1 -1";
     if ([hover isEqual:_lastHover]) return;
     if (_busy) {
@@ -333,11 +313,12 @@ static BOOL checkViewport(void) {
     }
     NSString *cursor = _inspecting ? @"info" : ui[@"cursor"];
     [self applyCursor:_cursors[cursor] ?: NSCursor.arrowCursor];
+    if (_overlay.length) { _status.stringValue = _normalStatus; return; }
     NSDictionary *unit = visibleUnit(state, ui[@"unit"]);
     NSDictionary *buttons = @{@"map":@"Map (M)", @"layer":@"Switch ground / air priority", @"roster":@"Company list",
         @"end_turn":@"End turn (Return)", @"bars":@"Toggle unit indicators", @"info":@"Inspect a unit (I)",
         @"settings":@"Battlefield settings (S)", @"leave":@"Leave mission…", @"heal":@"Heal (H)",
-        @"next":@"Next unit (N)", @"unused":@"Next unit with AP"};
+        @"next":@"Next unit (N)", @"unused":@"Next unit with AP", @"special":@"Special action"};
     if (_inspecting) _status.stringValue = @"Click a unit to inspect it   ·   Esc cancels";
     else if (unit) _status.stringValue = [NSString stringWithFormat:@"%@   ·   %@ active   ·   %@ wounded   ·   Right-click for info",
                                          unit[@"name"], unit[@"men"], unit[@"wounded"]];
@@ -347,6 +328,14 @@ static BOOL checkViewport(void) {
     BOOL hover = _hovering;
     _busy = _hovering = NO;
     NSDictionary *state = reply[@"state"];
+    if ([state[@"phase"] isEqual:@"message"]) {
+        _overlay = @"message";
+        _pendingPan = NSZeroPoint;
+        _inspecting = NO;
+        _status.stringValue = [state[@"question"] boolValue] ? @"Choose an answer" : @"Click or press Return to continue";
+        [self trackPointer];
+        return;
+    }
     if (![state[@"phase"] isEqual:@"player"]) {
         _finished = YES;
         [self applyCursor:NSCursor.arrowCursor];
@@ -380,28 +369,23 @@ static BOOL checkViewport(void) {
     _normalStatus = [NSString stringWithFormat:@"Turn %@   ·   %@%@", state[@"turn"], detail,
                      [reply[@"ok"] boolValue] ? @"" : @"   ·   Unavailable"];
     _status.stringValue = _overview ? @"Map   ·   Click to travel   ·   Esc or M to return" : _normalStatus;
-    for (NSButton *button in _buttons)
-        button.enabled = !_overview && (button.tag < 4 || [state[@"actions"] containsObject:_orders[button.tag]]);
     if (_overview) { _pendingPan = NSZeroPoint; [self trackPointer]; return; }
-    NSString *follow = nil;
-    _modal = YES;
-    [self applyCursor:NSCursor.arrowCursor];
-    PresentAlert present = ^NSModalResponse(NSAlert *alert) { return [self present:alert]; };
+    if ([panel isEqual:@"close"]) { [self.window performClose:nil]; return; }
     if ([panel isEqual:@"info"]) _inspecting = !_inspecting;
-    else if ([panel isEqual:@"inspect"]) {
-        _inspecting = NO; // only a confirmed inspection consumes info mode
-        inspectUnit(visibleUnit(state, ui[@"unit"]), present);
+    _overlay = ui[@"overlay"];
+    if (_overlay.length) {
+        _inspecting = NO;
+        _pendingPan = NSZeroPoint;
+        NSString *title = visibleUnit(state, ui[@"unit"])[@"name"] ?:
+            @{@"settings":@"Settings and objectives", @"roster":@"Company list", @"leave":@"Leave mission?"}[_overlay];
+        _normalStatus = [NSString stringWithFormat:@"%@   ·   Esc or right-click to return", title ?: @"Spellcross"];
+        _status.stringValue = _normalStatus;
     }
-    else if ([panel isEqual:@"settings"]) follow = displayOptions(ui, present);
-    else if ([panel isEqual:@"roster"]) follow = chooseCompany(state, present);
-    else if ([panel isEqual:@"leave"]) { confirmLeave(self.window, present); if (self.window && !self.window.isVisible) return; }
-    _modal = NO;
-    if (follow) { [self send:follow]; return; }
     [self flushPan];
     [self trackPointer];
 }
 - (void)send:(NSString *)order {
-    if (_finished || _modal) return;
+    if (_finished) return;
     if (_overview && ![order isEqual:@"map"] && ![order isEqual:@"dismiss"] && ![order hasPrefix:@"click "]) return;
     if (_busy) {
         // Coalesce pointer motion, but never lose a click behind its own hover.
@@ -412,7 +396,6 @@ static BOOL checkViewport(void) {
     _hovering = [order hasPrefix:@"hover "];
     _lastHover = _hovering ? order : nil;
     if (!_hovering) {
-        for (NSButton *button in _buttons) button.enabled = NO;
         if ([self currentHit]) [self applyCursor:_cursors[@"wait"]];
     }
     if ([order isEqual:@"end_turn"]) _status.stringValue = @"Enemy turn…";
@@ -427,19 +410,19 @@ static BOOL checkViewport(void) {
     });
 }
 - (void)mouseDown:(NSEvent *)event {
-    // Do not turn the second half of a map double-click into a battlefield order.
-    if (event.clickCount > 1 && (_mapClick || _overview)) return;
-    _mapClick = _overview;
+    // Neither opening nor dismissing a panel can pass a double-click through.
+    if (event.clickCount > 1 && (_panelClick || _overview || _overlay.length)) return;
+    _panelClick = _overview || _overlay.length;
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     NSString *order = clickAt(self.bounds.size, p);
     if (!order) return;
-    if (!_overview && (_inspecting || (event.modifierFlags & (NSEventModifierFlagShift | NSEventModifierFlagControl)))) {
+    if (!_overview && !_overlay.length && (_inspecting || (event.modifierFlags & (NSEventModifierFlagShift | NSEventModifierFlagControl)))) {
         order = [@"inspect" stringByAppendingString:[order substringFromIndex:5]];
     }
     [self send:order];
 }
 - (void)rightMouseDown:(NSEvent *)event {
-    if (_overview) { [self send:@"dismiss"]; return; }
+    if (_overview || _overlay.length) { [self send:@"dismiss"]; return; }
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
     NSString *hit = clickAt(self.bounds.size, p);
     if (hit) [self send:[@"inspect" stringByAppendingString:[hit substringFromIndex:5]]];
@@ -453,6 +436,11 @@ static BOOL checkViewport(void) {
 }
 - (void)scrollWheel:(NSEvent *)event {
     if (_overview) return;
+    if (_overlay.length) {
+        if ([_overlay isEqual:@"message"]) return;
+        if (event.scrollingDeltaY) [self send:event.scrollingDeltaY < 0 ? @"down" : @"up"];
+        return;
+    }
     CGFloat gain = event.hasPreciseScrollingDeltas ? 1 : 32;
     _pendingPan.x -= gain * event.scrollingDeltaX;
     _pendingPan.y -= gain * event.scrollingDeltaY;
@@ -460,7 +448,23 @@ static BOOL checkViewport(void) {
 }
 - (void)keyDown:(NSEvent *)event {
     if (!event.charactersIgnoringModifiers.length) return;
-    switch ([event.charactersIgnoringModifiers.lowercaseString characterAtIndex:0]) {
+    unichar key = [event.charactersIgnoringModifiers.lowercaseString characterAtIndex:0];
+    if (_overlay.length) {
+        if (event.isARepeat && key < NSUpArrowFunctionKey) return;
+        if ([_overlay isEqual:@"message"] && key != 27 && key != '\r') return;
+        switch (key) {
+            case 27: [self send:@"dismiss"]; break;
+            case '\r': [self send:@"accept"]; break;
+            case NSLeftArrowFunctionKey: [self send:@"previous"]; break;
+            case NSRightArrowFunctionKey: [self send:@"next"]; break;
+            case NSUpArrowFunctionKey: [self send:@"up"]; break;
+            case NSDownArrowFunctionKey: [self send:@"down"]; break;
+            case 'i': [self send:@"text"]; break;
+            case 's': if ([_overlay isEqual:@"settings"]) [self send:@"dismiss"]; break;
+        }
+        return;
+    }
+    switch (key) {
         case NSLeftArrowFunctionKey: [self send:@"pan -96 0"]; break;
         case NSRightArrowFunctionKey: [self send:@"pan 96 0"]; break;
         case NSUpArrowFunctionKey: [self send:@"pan 0 -72"]; break;
@@ -476,6 +480,7 @@ static BOOL checkViewport(void) {
         case 'i': if (!event.isARepeat) [self send:@"info"]; break;
         case 'c': [self send:@"center"]; break;
         case 'n': [self send:@"next"]; break;
+        case 't': if (!event.isARepeat) [self send:@"report"]; break;
         case ' ': if (!event.isARepeat) [self send:@"range"]; break;
         case 'h': if (!event.isARepeat) [self send:@"heal"]; break;
         case '\r': if (!event.isARepeat) [self send:@"end_turn"]; break;
@@ -530,7 +535,7 @@ static BOOL checkViewport(void) {
     _window.releasedWhenClosed = NO;
     _window.acceptsMouseMovedEvents = YES;
     _window.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary;
-    _window.contentMinSize = NSMakeSize(920, 580);
+    _window.contentMinSize = NSMakeSize(920, 530);
     [_window center];
     [self newBattle];
     [_window makeKeyAndOrderFront:nil];

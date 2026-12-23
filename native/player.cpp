@@ -44,7 +44,26 @@ bool readPlayerOrder(std::string& line) {
 }
 
 namespace {
-enum class Kind { Select, Move, Attack, Heal, EndTurn, Retreat };
+enum class Kind { Select, Move, Attack, Object, Special, Heal, EndTurn, Retreat };
+using Special = void (SpellMap::*)();
+
+// The same five actions offered by the original middle HUD button.
+Special specialAction(SpellMap& map, MapUnit* u) {
+    if (!u || !u->unit || u->is_enemy || !u->isActive() || !u->CanSpecAction()) return nullptr;
+    auto* type = u->unit;
+    using A = SpellMap::QuickGroupAction;
+    if (type->isActionTurretDown() || type->isActionTurretUp())
+        return map.CanStartUnitAction(u, type->isActionTurretDown() ? A::TurretDown : A::TurretUp) ? &SpellMap::OnHUDturretToggle : nullptr;
+    if (type->isActionToggleRadar())
+        return map.CanStartUnitAction(u, u->radar_up ? A::RadarOff : A::RadarOn) ? &SpellMap::OnHUDradarToggle : nullptr;
+    if (type->isActionLand() || type->isActionTakeOff())
+        return map.CanStartUnitAction(u, type->isActionLand() ? A::Land : A::Takeoff) ? &SpellMap::OnHUDairLandTakeOff : nullptr;
+    if (type->isActionToFortres() || type->isActionFromFortres())
+        return map.CanStartUnitAction(u, type->isActionToFortres() ? A::Deploy : A::Undeploy) ? &SpellMap::OnHUDfortresToggle : nullptr;
+    if (type->isActionCreateUnit() && !u->child && type->gr_action && type->gr_base && type->action_ap >= 0)
+        return &SpellMap::OnHUDcreateUnit;
+    return nullptr;
+}
 struct Order {
     std::string text;
     Kind kind;
@@ -85,7 +104,7 @@ const char* terrain(const MapSprite& tile) {
     return tile.flags == 0 ? "ground" : "other";
 }
 
-Observation observe(SpellMap& map, bool allowRetreat, bool afterAttack = false) {
+Observation observe(SpellMap& map, bool allowRetreat, bool desktop, bool afterAttack = false) {
     if (!map.isGameMode() || map.IsShowMapCheatEnabled() || map.IsDeploymentMode() ||
         map.IsGroupMode() || !map.unit_view || !map.unit_range)
         throw std::runtime_error("unsupported player session");
@@ -184,9 +203,13 @@ Observation observe(SpellMap& map, bool allowRetreat, bool afterAttack = false) 
         out << '[' << x << ',' << y << ',' << (sight[index] >= 2 ? 2 : 1) << ','
             << tile.elev << ",\"" << terrain(tile) << "\"]";
         MapXY pos(x, y);
+        if (desktop && sight[index] >= 2 && selected && pos != selected->coor &&
+            map.CanUnitAttackObject(pos) && !map.CanUnitAttackLand(pos))
+            result.actions.push_back({"object " + std::to_string(x) + ' ' + std::to_string(y), Kind::Object, pos});
         if (sight[index] >= 2 && selected && pos != selected->coor && map.CanUnitMove(pos))
             result.actions.push_back({"move " + std::to_string(x) + ' ' + std::to_string(y), Kind::Move, pos});
     }
+    if (desktop && specialAction(map, selected)) result.actions.push_back({"special", Kind::Special, {}});
     if (selected && selected->isActive() && selected->CanHeal())
         result.actions.push_back({"heal", Kind::Heal, {}});
     if (allowRetreat && !map.start.empty())
@@ -233,6 +256,15 @@ bool dispatch(SpellMap& map, const Order& order, const ReplayAdvance& advance,
     case Kind::Move:
         if (map.MoveUnit(order.tile)) return false;
         break;
+    case Kind::Special: {
+        auto action = specialAction(map, map.GetSelectedUnit());
+        if (!action) return false;
+        (map.*action)();
+        break;
+    }
+    case Kind::Object:
+        if (map.CanUnitAttackLand(order.tile) || !map.CanUnitAttackObject(order.tile)) return false;
+        [[fallthrough]];
     case Kind::Attack:
         if (map.Attack(order.tile, order.air ? 1 : 0)) return false;
         break;
@@ -260,7 +292,7 @@ bool dispatch(SpellMap& map, const Order& order, const ReplayAdvance& advance,
 bool PlayBattle(SpellMap& map, const ReplayAdvance& advance, bool campaign,
                 const std::function<void()>& retreat,
                 const TranslateOrder& translate) {
-    auto state = observe(map, bool(retreat));
+    auto state = observe(map, bool(retreat), bool(translate));
     if (retreat) {
         // The launch itself receives the first tactical observation.
         advance(ReplayAction::Boundary);
@@ -277,7 +309,7 @@ bool PlayBattle(SpellMap& map, const ReplayAdvance& advance, bool campaign,
             auto* before = map.GetSelectedUnit();
             line = translate(line, [&](const auto& text) { return findOrder(text) != state.actions.end(); });
             // Switching air/ground preference can select the other friendly layer.
-            if (before != map.GetSelectedUnit()) state = observe(map, bool(retreat));
+            if (before != map.GetSelectedUnit()) state = observe(map, bool(retreat), true);
         }
         bool ok = line == "observe";
         if (!ok) {
@@ -285,11 +317,14 @@ bool PlayBattle(SpellMap& map, const ReplayAdvance& advance, bool campaign,
             // probes and arbitrary commands from reaching the engine.
             const auto it = findOrder(line);
             ok = it != state.actions.end() && dispatch(map, *it, advance, retreat);
+            if (ok && translate && it->kind != Kind::Select && it->kind != Kind::Retreat)
+                map.FinishDesktopNotifications();
             if (ok && campaign && map.m_mission_end_req.pending) return true;
             if (ok) {
                 const auto kind = it->kind;
-                state = observe(map, bool(retreat), kind == Kind::Attack);
-                if (kind == Kind::Select || (translate && kind == Kind::Attack))
+                const bool changed = kind == Kind::Attack || kind == Kind::Object || kind == Kind::Special;
+                state = observe(map, bool(retreat), bool(translate), changed);
+                if (kind == Kind::Select || (translate && changed))
                     advance(ReplayAction::Refresh); // include the newly settled move range
             }
         }

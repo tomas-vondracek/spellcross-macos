@@ -1,10 +1,12 @@
 diff --git a/docs/legal/CHANGES.md b/docs/legal/CHANGES.md
-index 8df9e48c906868ab4a02cf1e735c29a0e90c603e..ba5fc14dd8e8eee70df56b155d80ca17fef8ad11 100644
+index 8df9e48c906868ab4a02cf1e735c29a0e90c603e..e247da29b4cf4de0799cb579d2af8eae5544eec5 100644
 --- a/docs/legal/CHANGES.md
 +++ b/docs/legal/CHANGES.md
-@@ -1,5 +1,33 @@
+@@ -1,5 +1,35 @@
  # Changes to Covered Code
  
++- 2026-12-23: Independent macOS tactical UI derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Share the original unit dossier's INFO.FS decoder, layout, statistics and research restrictions with a windowless wxImage surface. Restrict inspected enemy data to visible strength and type, share special-action eligibility checks and drain synchronous mission notifications.
++
 +- 2026-12-22: Independent macOS tactical preview derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Restrict the air/ground HUD switch to live friendly roster members on the opposite layer of the selected square. Keep the current unit selected when a loaded render chain contains a duplicate.
 +
 +- 2026-12-22: Independent macOS campaign spectator derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Share the original strategic renderer with a windowless image output, draw original navigation sprites and visible markers on the software surface, and refresh tactical frames at deployment and selection boundaries without advancing simulation.
@@ -1702,6 +1704,139 @@ index faa90dc100087884264b86de290b3c42f59bdf02..4eb719bc97f88e7dd60b7646fb3bbf5e
  }
  
  void StrategicLevelFrame::CompletePendingUnitOperation(size_t unitIndex)
+diff --git a/spellcross-remaster-main/source/forms/tactical_unit_info.h b/spellcross-remaster-main/source/forms/tactical_unit_info.h
+index 78cc1cce02954c210e19b137ae1064b355ab5e08..6a99da72a9a934f047958f5f293827db50be2848 100644
+--- a/spellcross-remaster-main/source/forms/tactical_unit_info.h
++++ b/spellcross-remaster-main/source/forms/tactical_unit_info.h
+@@ -40,6 +40,14 @@
+ #include <string>
+ #include <vector>
+ 
++#ifdef SPELLCROSS_SILENT_REPLAY
++// Share the retail decoder, layout, descriptions and stat generation without
++// constructing a wxPanel or allocating native bitmap handles.
++class TacticalUnitInfoContent
++{
++protected:
++    using InfoImage = wxImage;
++#else
+ class TacticalUnitInfoDialog final : public wxPanel
+ {
+ public:
+@@ -108,6 +116,8 @@ public:
+     }
+ 
+ private:
++    using InfoImage = wxBitmap;
++#endif
+     // Retail screen uses 1024x768: source illustrations are 437x390 pixels,
+     // and original layout bitmaps are 1024x768 / 640x480 / 433x63.
+     static constexpr int kW = 1024;
+@@ -131,18 +141,20 @@ private:
+     std::function<void(MapUnit*)> m_onClose;
+     std::vector<MapUnit*> m_units;
+     size_t m_index = 0;
+-    wxBitmap m_background;
+-    wxBitmap m_panel;
+-    wxBitmap m_footer;
++    InfoImage m_background;
++    InfoImage m_panel;
++    InfoImage m_footer;
++#ifndef SPELLCROSS_SILENT_REPLAY
+     // Composite the expensive original bitmaps and bitmap font off-screen.
+     // The paint handler then performs only one blit, eliminating scroll flicker.
+     wxBitmap m_composite;
+     wxBitmap m_scaledComposite;
+     wxImageResizeQuality m_cachedQuality = wxIMAGE_QUALITY_NEAREST;
++#endif
+     std::vector<uint8_t> m_infoPalette;
+     std::vector<std::string> m_pictures;
+     size_t m_pictureIndex = 0;
+-    wxBitmap m_picture;
++    InfoImage m_picture;
+     std::vector<wxString> m_statsLines;
+     std::vector<wxString> m_descriptionLines;
+     bool m_showDescription = false;
+@@ -195,12 +207,12 @@ private:
+         return true;
+     }
+ 
+-    wxBitmap MakeInfoBitmap(const char* name, int width, int height,
++    InfoImage MakeInfoBitmap(const char* name, int width, int height,
+         bool transparent)
+     {
+-        if (m_infoPalette.size() < 256 * 3) return wxBitmap();
++        if (m_infoPalette.size() < 256 * 3) return {};
+         std::vector<uint8_t> input;
+-        if (!ReadFile(name, input)) return wxBitmap();
++        if (!ReadFile(name, input)) return {};
+         try
+         {
+             LZWexpand decoder(width * height + 8);
+@@ -208,7 +220,7 @@ private:
+                 decoder.Decode(input.data(), input.data() + input.size());
+             // Retail LZW files can carry one or two final flush bytes.
+             if (pixels.size() < static_cast<size_t>(width * height))
+-                return wxBitmap();
++                return {};
+             wxImage image(width, height, false);
+             if (transparent) image.InitAlpha();
+             unsigned char* rgb = image.GetData();
+@@ -221,9 +233,9 @@ private:
+                 rgb[i * 3 + 2] = m_infoPalette[index + 2];
+                 if (alpha) alpha[i] = pixels[i] ? 255 : 0;
+             }
+-            return wxBitmap(image);
++            return InfoImage(image);
+         }
+-        catch (...) { return wxBitmap(); }
++        catch (...) { return {}; }
+     }
+ 
+     void LoadChrome()
+@@ -238,7 +250,7 @@ private:
+ 
+     void LoadPicture()
+     {
+-        m_picture = wxBitmap();
++        m_picture = InfoImage();
+         if (m_pictures.empty()) return;
+         const std::string& stem = m_pictures[m_pictureIndex];
+         std::vector<uint8_t> compressed, pal;
+@@ -262,7 +274,7 @@ private:
+                 rgb[3 * i + 1] = pal[offset + 1];
+                 rgb[3 * i + 2] = pal[offset + 2];
+             }
+-            m_picture = wxBitmap(img);
++            m_picture = InfoImage(img);
+         }
+         catch (...) { /* Corrupt/missing optional picture does not crash the battle. */ }
+     }
+@@ -372,6 +384,10 @@ private:
+         add(wxString::Format(czech ? L"   Mrtví: %d" : L"   Dead: %d",
+             std::max(0, unit->unit->cnt - unit->man - unit->wounded)));
+ 
++#ifdef SPELLCROSS_SILENT_REPLAY
++        // Windowless inspection is restricted to public enemy information.
++        if (unit->is_enemy) return;
++#endif
+         add(czech ? L"Akční body:" : L"Action points:");
+         add(wxString::Format(czech ? L"   Aktuální: %d" : L"   Current: %d", unit->action_points));
+         add(wxString::Format(czech ? L"   Maximální: %d" : L"   Maximum: %d", unit->GetMaxAP()));
+@@ -444,6 +460,7 @@ private:
+                 AppendWrapped(m_statsLines, wxString(L"   ") + DecodeText(label), kTextW);
+     }
+ 
++#ifndef SPELLCROSS_SILENT_REPLAY
+     // COMMON.FS .ICO/.BTN graphics are used by several UIs with different
+     // palettes. The tactical INFO palette is PALETA.NRM from INFO.FS; using
+     // map_pal here turns original grey buttons neon green/magenta.
+@@ -808,4 +825,5 @@ private:
+         default: ev.Skip(); break;
+         }
+     }
++#endif
+ };
 diff --git a/spellcross-remaster-main/source/fs_archive.cpp b/spellcross-remaster-main/source/fs_archive.cpp
 index 3a27e517a4a6f837bab11d369d9c8df277187e5c..5a620fe26edd59bd67a9e854d09c9b36b019c1ea 100644
 --- a/spellcross-remaster-main/source/fs_archive.cpp
@@ -2777,7 +2912,7 @@ index 09bc5c6da04e8b5b68a8c58c8c038b04bcd67b5e..f061db57e5707b1799557623c606ccdb
  
  	// relative sound position normalized to +-1.0
 diff --git a/spellcross-remaster-main/source/map.h b/spellcross-remaster-main/source/map.h
-index 69760cfd28ec5e7d1486ac0a82d76919d6c34cf4..58c7358c7f9b8600bfffbedf5fc28dc2ef1e385a 100644
+index 69760cfd28ec5e7d1486ac0a82d76919d6c34cf4..8e220be36bb9a504810d5e438f1bbbfa06e1f16b 100644
 --- a/spellcross-remaster-main/source/map.h
 +++ b/spellcross-remaster-main/source/map.h
 @@ -261,9 +261,12 @@ class SpellMap
@@ -2802,7 +2937,27 @@ index 69760cfd28ec5e7d1486ac0a82d76919d6c34cf4..58c7358c7f9b8600bfffbedf5fc28dc2
  		int hud_enabled;
  
  
-@@ -1135,10 +1140,13 @@ public:
+@@ -680,6 +685,19 @@ public:
+ 		bool CompleteAllMissionObjectivesForCheat();
+ 		void CheckAndTriggerMissionEnd();
+ 		void CheckObjectiveNotifications();
++#ifdef SPELLCROSS_SILENT_REPLAY
++        // The desktop presenter returns only after acknowledgement. Consume
++        // pending notifications without advancing AP, animations or combat.
++        void FinishDesktopNotifications() {
++            if ((m_commander_death_queue.empty() && m_objective_notify_queue.empty()) ||
++                !isGameMode() || !m_msg_creator || m_mission_end_req.pending) return;
++            for (auto n = m_commander_death_queue.size()+1; n && !m_commander_death_queue.empty(); --n)
++                CheckCommanderDeathNotifications();
++            for (auto n = m_objective_notify_queue.size()+1; n && !m_objective_notify_queue.empty(); --n)
++                CheckObjectiveNotifications();
++            CheckAndTriggerMissionEnd();
++        }
++#endif
+ 
+ 		static constexpr int SELECT_ADD = 1;
+ 		static constexpr int SELECT_CLEAR = 2;
+@@ -1135,10 +1153,13 @@ public:
  		int IvalidateTiles(vector<MapXY> tiles,std::function<void(std::string)> status_cb=NULL);
  		int RenderPrepare(TScroll* scroll=NULL);
  		vector<MapXY> GetVisibleTiles();
@@ -2816,6 +2971,14 @@ index 69760cfd28ec5e7d1486ac0a82d76919d6c34cf4..58c7358c7f9b8600bfffbedf5fc28dc2
  		int GetRender(uint8_t* buf, int x_size, int y_size, int x_pos, int y_pos);
  		void SetDefaultRenderFilter(uint8_t* filter);
  		void SetRenderFilter(uint8_t* filter);
+@@ -1206,6 +1227,7 @@ public:
+         bool IsQuickGroupActionRunning() const;
+         bool MatchesQuickGroupAction(MapUnit* u, QuickGroupAction action);
+         bool CanQuickGroupAction(MapUnit* u, QuickGroupAction action);
++        bool CanStartUnitAction(MapUnit* u, QuickGroupAction action);
+         std::pair<int,int> GetQuickGroupActionCounts(QuickGroupAction action);
+         int RunQuickGroupAction(QuickGroupAction action);
+         // Shared native special-action starters: explicit owner, no selection changes.
 diff --git a/spellcross-remaster-main/source/other.cpp b/spellcross-remaster-main/source/other.cpp
 index c09c157c25847128dc75f577945a6fd77a045904..8d4ac2d89696edc37d78172caaf77f5e1f8d4d9e 100644
 --- a/spellcross-remaster-main/source/other.cpp
@@ -4167,6 +4330,24 @@ index 55c01dd59082310c8f6b9abfd4bb3394f03e483e..1644aeef6e9e608db8395fb403297974
  	spellcross_diag::Log(spellcross_diag::Level::Info, "SAVE",
  		"Tactical load stage: reloading base map");
  	if (Load(map_path_w, spelldata))
+diff --git a/spellcross-remaster-main/source/tactical/map_selection.cpp b/spellcross-remaster-main/source/tactical/map_selection.cpp
+index 521c9a2146a65928a37f69d1857c90228f60f080..a0f2f97c7c0e05468b9e6bbae75277afe4ce8979 100644
+--- a/spellcross-remaster-main/source/tactical/map_selection.cpp
++++ b/spellcross-remaster-main/source/tactical/map_selection.cpp
+@@ -279,7 +279,12 @@ bool SpellMap::MatchesQuickGroupAction(MapUnit* u, QuickGroupAction action)
+ 
+ bool SpellMap::CanQuickGroupAction(MapUnit* u, QuickGroupAction action)
+ {
+-    if (!MatchesQuickGroupAction(u, action) || IsUnitBusy(u) ||
++    return MatchesQuickGroupAction(u, action) && CanStartUnitAction(u, action);
++}
++
++bool SpellMap::CanStartUnitAction(MapUnit* u, QuickGroupAction action)
++{
++    if (!u || !u->unit || IsUnitBusy(u) ||
+         u->panic_turns > 0 || !u->CanSpecAction() || u->unit->action_ap < 0 ||
+         !u->unit->gr_base)
+         return false;
 diff --git a/spellcross-remaster-main/source/tactical/map_tick.cpp b/spellcross-remaster-main/source/tactical/map_tick.cpp
 index 2ba0fb36d3515d036ef1d56784878a03d4498d1e..91fc763c00c483c8343575ae07c520f9d54c2d3c 100644
 --- a/spellcross-remaster-main/source/tactical/map_tick.cpp

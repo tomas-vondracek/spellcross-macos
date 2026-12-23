@@ -1,5 +1,6 @@
 #pragma once
 #include "canvas.h"
+#include "frame.h"
 #include "map.h"
 #include "display_settings.h"
 #include "tactical_zoom.h"
@@ -74,7 +75,9 @@ public:
                 dot(x1, y, value, value, value); dot(x2, y, value, value, value);
             }
         };
-        box(left - 1, top - 1, left + width, top + height, 112);
+        RetailPanel border(map, width+20, height+20);
+        border.frame(false);
+        border.blit(bgr, left-10, top-10);
         box(xAt(sx), yAt(sy), xAt(sx + sw), yAt(sy + sh - MapExtent(80, zoom)), 255);
         map.scroller.SetPos(0, 0);
         if (map.RenderPrepare()) throw std::runtime_error("overview position failed");
