@@ -4,6 +4,17 @@ An independent project to bring Spellcross to Apple Silicon. The [native ARM64 p
 
 **Today:** [Play natively](WORKSPACE.md#native-mac-preview) · [Play through Wine](WORKSPACE.md#play-reloaded-under-wine-default-prototype) · [Watch the native scout](WORKSPACE.md#native-spectator) · [Blind play with NemoChonk](WORKSPACE.md#blind-play-with-nemochonk) · [Watch Wine](WORKSPACE.md#watch-an-agent-play-live) · [Setup and research notes](WORKSPACE.md)
 
+## Build on an Apple Silicon Mac
+
+With Xcode Command Line Tools (`xcode-select --install`) and [Homebrew](https://brew.sh) installed, run these commands in the repository or extracted source folder:
+
+```sh
+brew install cmake libpng wxwidgets@3.2 python
+./build-mac.sh
+```
+
+Open **`local/mac-build/Spellcross.app`** in Finder and select your original Czech or English ISO or extracted game folder. The first build fetches pinned Reloaded sources from GitHub. No game files, Windows saves, Wine or Docker are needed to compile. Tested on macOS 27.3. See [build details](WORKSPACE.md#build-from-public-source) for prerequisites, checks and rebuilds.
+
 ## What we know
 
 - The [native replay](WORKSPACE.md#native-tactical-replay) loaded a Windows save and played the Czech opening enemy turn. Its complete 473-tick trace matched the [Windows build under Wine](WORKSPACE.md#replay-the-czech-opening-turn) byte-for-byte across two fresh runs on each platform.

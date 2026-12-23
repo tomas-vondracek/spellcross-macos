@@ -1,4 +1,4 @@
-"""Build a private, relocatable Czech tactical preview. Never distribute this bundle."""
+"""Assemble a relocatable Apple Silicon preview for personal use."""
 import argparse
 import json
 from pathlib import Path
@@ -52,7 +52,7 @@ def bundle_libraries(engine, frameworks):
         run('codesign', '--force', '--sign', '-', binary)
 
 
-def build(app, *, portable=False):
+def assemble(app, upstream, executable):
     contents = app / 'Contents'
     mac = contents / 'MacOS'
     resources = contents / 'Resources'
@@ -63,9 +63,45 @@ def build(app, *, portable=False):
     run('xcrun', 'clang', '-arch', 'arm64', '-fobjc-arc', '-O2', '-Wall', '-Wextra',
         '-framework', 'Cocoa', HERE / 'Spellcross.m', '-o', mac / 'Spellcross')
     engine = mac / 'SpellEngine'
-    shutil.copy(LOCAL / 'replay-release/tactical_replay', engine)
+    shutil.copy(executable, engine)
     bundle_libraries(engine, frameworks)
     shutil.copyfile(HERE / 'retail.json', resources / 'retail.json')
+    shutil.copytree(upstream / 'spellcross-remaster-main/data', resources / 'data')
+    shutil.copytree(upstream / 'spellcross-remaster-main/locales', resources / 'locales')
+    shutil.copytree(upstream / 'docs/legal', resources / 'legal')
+    shutil.copyfile(ROOT / 'NOTICES.md', resources / 'NOTICES.md')
+    return resources
+
+
+def sign_and_check(app):
+    run('codesign', '--force', '--sign', '-', app)
+    run('bash', HERE / 'check_bundle.sh', app)
+
+
+def from_source(app, upstream):
+    # No retail data or diagnostic save is ever staged in this build.
+    resources = assemble(app, upstream, LOCAL / 'mac-build/build/tactical_replay')
+    if any((resources / name).exists() for name in ('cz', 'en', 'opening.scsave')):
+        raise ValueError('unexpected private resources')
+    sign_and_check(app)
+    mac = app / 'Contents/MacOS'
+    subprocess.run([sys.executable, '-B', '-m', 'verification.native', mac / 'SpellEngine'], cwd=ROOT, check=True)
+    # An empty install must reject an incomplete import without opening a window.
+    launcher = mac / 'Spellcross'
+    if b'--probe\0' not in launcher.read_bytes():
+        raise ValueError('missing windowless probe')
+    with tempfile.TemporaryDirectory() as tmp:
+        (Path(tmp) / '.disposable').touch()
+        result = subprocess.run([launcher, '--probe'], cwd=tmp,
+                                env={'SC_TEST_SLOT_ROOT': tmp, 'SC_TEST_IMPORT': tmp},
+                                input=b'observe\n', stdout=subprocess.PIPE, timeout=15)
+        if result.returncode != 2 or result.stdout:
+            raise ValueError('expected rejection of missing retail data')
+    print('PASS: no embedded game media; incomplete import rejected. Retail gameplay checks NOT RUN.')
+
+
+def build(app, *, portable=False):
+    resources = assemble(app, UPSTREAM, LOCAL / 'replay-release/tactical_replay')
     # Run the complete fixture suite on these executables before stripping
     # private inputs from the portable build and testing the first-run import.
     catalog = json.loads((HERE / 'retail.json').read_text())
@@ -77,12 +113,7 @@ def build(app, *, portable=False):
         for name in catalog[edition]:
             shutil.copyfile(source / name, folder / name)
     shutil.copyfile(LOCAL / 'reference/50894730597/czturn001.scsave', resources / 'opening.scsave')
-    shutil.copytree(UPSTREAM / 'spellcross-remaster-main/data', resources / 'data')
-    shutil.copytree(UPSTREAM / 'spellcross-remaster-main/locales', resources / 'locales')
-    shutil.copytree(UPSTREAM / 'docs/legal', resources / 'legal')
-    shutil.copyfile(ROOT / 'NOTICES.md', resources / 'NOTICES.md')
-    run('codesign', '--force', '--sign', '-', app)
-    run('bash', HERE / 'check_bundle.sh', app)
+    sign_and_check(app)
     # Don't replace a working app with a stale or incompatible engine.
     run(sys.executable, '-B', HERE / 'check_input.py', app)
     run(sys.executable, '-B', HERE / 'check_ui.py', app)
@@ -97,20 +128,27 @@ def build(app, *, portable=False):
             if (resources / edition).exists():
                 shutil.rmtree(resources / edition)
         (resources / 'opening.scsave').unlink()
-        run('codesign', '--force', '--sign', '-', app)
-        run('bash', HERE / 'check_bundle.sh', app)
+        sign_and_check(app)
         run(sys.executable, '-B', HERE / 'check_editions.py', app, '--portable')
 
 
 if __name__ == '__main__':
     parser = argparse.ArgumentParser()
-    parser.add_argument('--portable', action='store_true', help='omit retail media and diagnostic save; verify imports')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--portable', action='store_true', help='omit retail media and diagnostic save; verify imports')
+    mode.add_argument('--from-source', type=Path, metavar='ENGINE_DIR', help='media-free build via build-mac.sh')
     options = parser.parse_args()
-    destination = (LOCAL / 'portable' if options.portable else LOCAL) / 'Spellcross.app'
+    folder = LOCAL / 'portable' if options.portable else LOCAL
+    if options.from_source:
+        folder = LOCAL / 'mac-build'
+    destination = folder / 'Spellcross.app'
     destination.parent.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory(dir=LOCAL, prefix='Mac build ') as tmp:
         staged = Path(tmp) / destination.name
-        build(staged, portable=options.portable)
+        if options.from_source:
+            from_source(staged, options.from_source)
+        else:
+            build(staged, portable=options.portable)
         backup = None
         if destination.exists():
             backup = Path(tempfile.mkdtemp(dir=LOCAL, prefix='previous-app-')) / destination.name

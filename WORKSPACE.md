@@ -2,6 +2,22 @@
 
 [Project direction](README.md) · [Porting decisions](PORTING.md) · [Verification plan](VERIFICATION.md) · [Agent controls](AGENTS.md)
 
+## Build from public source
+
+Use a native Terminal on an Apple Silicon Mac. Install the Xcode Command Line Tools with `xcode-select --install` if missing, then install [Homebrew](https://brew.sh). From a fresh checkout or an extracted source archive containing `build-mac.sh`:
+
+```sh
+brew install cmake libpng wxwidgets@3.2 python
+./build-mac.sh
+```
+
+Open `local/mac-build/Spellcross.app` from Finder, or copy it to Applications. At first launch choose your own Czech or English ISO or extracted retail directory. The app is ad-hoc signed for personal use. No Homebrew libraries, Python, Wine or Docker are required at runtime. Tested on macOS 27.3; compatibility with older systems is unverified.
+
+- The first build fetches the [pinned engine](#reloaded-source-baseline) directly from GitHub and applies `native/reloaded-macos.patch` in a separate cache. It never uses the development checkout or embeds private retail media or saves. The checks run before installation. It leaves the private and portable development bundles alone.
+- Build requirements: CMake 3.27+, Python 3.11+, AppleClang with C++23, ARM64 Homebrew libpng and wxWidgets 3.2. If necessary set `PYTHON` to your interpreter and `WX_CONFIG` to your `wx-config-3.2` executable. Set `CMAKE_BUILD_PARALLEL_LEVEL=2` on a memory-constrained Mac. Pillow is only required by the additional rendering checks.
+- Rerun `./build-mac.sh` to rebuild from the cached sources. A patch or baseline change selects a new cache. If the script reports a changed checkout, move the indicated cached directory aside and rerun. If killed mid-build, make sure no build is active before removing an empty `local/mac-build/.building` lock directory. Previous apps are kept under `local/previous-app-*`.
+- The script runs the media-free component suite, verifies the signed ARM64 bundle and library paths, and checks that the packaged engine rejects a missing save and the windowless launcher rejects an incomplete import. It does not claim gameplay verification. The [development build](#native-mac-preview) below also requires private data and test fixtures.
+
 ## Native Mac preview
 
 Double-click **`local/Spellcross.app`** in Finder. This private Apple Silicon build defaults to Czech and remembers the last edition. Use **Spellcross → Use English Data** or **Use Czech Data** to switch. Confirming a switch discards unsaved progress. **Nová hra** starts `M01_01A` from its mission definition, seed 197. **Pokračovat** resumes a paused game or loads the newest slot at startup. **Načíst hru** opens the slot picker. It contains the game data it needs. It can be moved as a bundle; no Wine, Rosetta, browser, Python or Terminal is needed to play. **Do not distribute it.** It includes personal retail resources and a save. The ad-hoc signature is for local use only.
@@ -17,7 +33,7 @@ Double-click **`local/Spellcross.app`** in Finder. This private Apple Silicon bu
 - **Credits** and **Intro** play the original films. Click, Space, Return or Escape skips one cinematic. The game uses `MUSIC.DEF` to select the original General MIDI track for each scene. The Czech opening mission has no music assignment. Adjust music and sound in strategic Options. The English disc has no `MUSIC.FS`; English play uses the matching General MIDI archive if you also supplied Czech data. Speaker output remains unverified.
 - The English **Tutorial** opens four separate training maps. Follow the Basic messages, press **M** and press and release the right button on the battlefield. Lessons do not save over the campaign.
 
-To rebuild on this Mac, first configure the [native replay](#native-tactical-replay) in `local/replay-release`. You'll need the patched checkout in `local/spellcross-reloaded`, Xcode Command Line Tools, Python 3.11+ with Pillow for the rendering checks, the eleven Czech game archives (including `MUSIC.FS`, `SAMPLES.FS`, `MOVIE.FS` and `SPEAKER.FS`) under `local/reloaded/game_data/cz` and the [opening fixture](#replay-the-czech-opening-turn) `local/reference/50894730597/czturn001.scsave`. To embed English too, put the ten listed English archives in `local/retail-en/`. Building the portable preview also runs real first-run imports with `local/original/Spellcross.iso` and `local/original/Spellcross_EN.iso`.
+For the full development and regression builds (not needed to [build from public source](#build-from-public-source)), first configure the [native replay](#native-tactical-replay) in `local/replay-release`. You'll need the patched checkout in `local/spellcross-reloaded`, Xcode Command Line Tools, Python 3.11+ with Pillow for the rendering checks, the eleven Czech game archives (including `MUSIC.FS`, `SAMPLES.FS`, `MOVIE.FS` and `SPEAKER.FS`) under `local/reloaded/game_data/cz` and the [opening fixture](#replay-the-czech-opening-turn) `local/reference/50894730597/czturn001.scsave`. To embed English too, put the ten listed English archives in `local/retail-en/`. Building the portable preview also runs real first-run imports with `local/original/Spellcross.iso` and `local/original/Spellcross_EN.iso`.
 
 ```sh
 cmake --build local/replay-release --target tactical_replay -j 6
