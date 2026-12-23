@@ -2,6 +2,7 @@
 
 import argparse
 import base64
+from contextlib import contextmanager
 import hashlib
 import io
 import json
@@ -17,15 +18,38 @@ from ..trace import require
 from . import windows
 
 CATALOG = Path(__file__).with_name('catalog.json')
-# Reviewed RGB playfields from the idle, held RMB and held A Windows frames.
+# Reviewed RGB playfields from Windows. Use (545,45) for 75% to keep the
+# animated selection arrow above the crop; compare every playfield pixel.
 # Exclude the HUD (the Wine client height varies with window decorations).
 MODES = {
     'normal': '0e095f0bba17f6df5e683a2432a8d3b3b4cb19ba6e86b9c324a50a8669dd5bff',
     'move': '9dc60996a23eef2c86ee81f1b75166c62f963cbc222ce84d0a0c9e6a10db97cc',
     'attack': 'c4a738113232b9e4f3b2e9d92dff61f2b363e99d729d42686afe660dcbbe6b02',
+    'zoom75': 'd7f6f4b932c5d995dd18a6312a01b80f35e902a44a4031f251f1d5fb79fdd236',
+    'zoom125': 'ca000c89ee3cb882a2e0bfc8fc1c66ca43e30a3754c519fe574545052b597c26',
+    'zoom150': '1f30a6c402609ab83e06372bcb06bacfc0a249df43ee282d87f7f8e55843bbf5',
+    'move125': '9f01ade57c1d5de05a33ab15b533325c9d3560237b43bb7e850d656cce602a90',
+    'center125': '0c77b2a4c2ac506f91face36d7a97089ce803b122732f8932e8493b6a4ac3503',
+    # Visible open terrain with the original hover diamond at (150,100).
+    'tile100': '8e1961bb5e51202b44005ea47e387227445a6c132309a915e558b2e1b885ce68',
+    'tile125': 'ea1b8ba0605ab2d3f336d37987575af41f6612807e1806c4eda12eec76c580f1',
+    'tile150': '1c8e298b18082c256e3bf9f527e3b921277d29e7bf346776694484a049e553e7',
+    'tile175': '80ef1a6f1fa745183aaa7843e429d3bc7e7bed03b57acfd7d4e265fc411de584',
+    'tile200': '817ef352c9d04a62e78d2fa2083d9419130fb2bfefafe3cb9655767d1cf5cbac',
+    'tile250': '5272dff8a5efafcfbc9610352fd3d20d7c54f1978e151dbf5f64953e76d4bf43',
+    'tile300': 'c4a0c2b22399afa02696e223c3949f59a9e0019733ecdaad8e38add069348cce',
 }
 # Commands are allowlisted here, never interpreted as shell input from an audit.
 EVENTS = {
+    'field': (['move', 450, 300], ['move', 355, 205]),
+    'upper': (['move', 640, 140], ['move', 545, 45]),
+    'tile': (['move', 245, 195], ['move', 150, 100]),
+    'away': (['move', 640, 410], ['move', 545, 315]),
+    'hud': (['move', 780, 675], ['move', 685, 580]),
+    'wheel-up': (['wheel', 'up'], ['wheel', 0, 1]),
+    'wheel-down': (['wheel', 'down'], ['wheel', 0, -1]),
+    'wheel-left': (['wheel', 'left'], ['wheel', 1, 0]),
+    'wheel-right': (['wheel', 'right'], ['wheel', -1, 0]),
     'r+': (['rdown'], ['rdown', 545, 315]),
     'hold': (['shot'], ['hold']),
     'drag': (['move', 780, 445], ['rdrag', 685, 350]),
@@ -72,7 +96,8 @@ def measure(canvas):
     return dict(mode=mode, field=field, selection=rgb(canvas, (235, 555, 438, 643)))
 
 
-def windows_run(out, cases):
+@contextmanager
+def windows_session(out):
     from PIL import Image
 
     def command(*args):
@@ -117,6 +142,13 @@ def windows_run(out, cases):
         frame = opening(send())
         hud = measure(frame.crop(CANVAS))['selection']
         frame.save(out / 'opening.png')
+        yield send, hud
+    finally:
+        subprocess.run([ref.ROOT / 'agent.sh', 'stop'], check=True, timeout=15, stdout=subprocess.DEVNULL)
+
+
+def windows_run(out, cases):
+    with windows_session(out) as (send, hud):
         for case in cases:
             frame = send('move', 640, 410)
             require(measure(frame.crop(CANVAS))['mode'] == 'normal', 'wrong case entry')
@@ -129,8 +161,6 @@ def windows_run(out, cases):
                 case['windows'].append(observed)
                 require(observed['mode'] == expected and observed['selection'] == hud,
                         f'{case["id"]} step {i} {action}: reference {observed}, expected {expected}')
-    finally:
-        subprocess.run([ref.ROOT / 'agent.sh', 'stop'], check=True, timeout=15, stdout=subprocess.DEVNULL)
 
 
 def mac_run(app, out, case):
@@ -143,7 +173,7 @@ def mac_run(app, out, case):
     pointer = [545, 315]
     for action, _ in case['steps']:
         event = EVENTS[action][1]
-        if action == 'drag':
+        if event[0] in ('move', 'rdrag'):
             pointer = event[1:]
         if action in ('r+', 'r-'):
             event = [event[0], *pointer]
@@ -167,7 +197,8 @@ def mac_run(app, out, case):
                     any(u.get('selected') and u['ap'] == 71 and (u['x'], u['y']) == (5, 39)
                         for u in state['units']), 'wrong fixture')
         orders = [r['order'] for r in row['responses']]
-        current.update(orders=orders, cursor=row['cursor'],
+        ui = row['responses'][-1]['ui'] if orders else {}
+        current.update(orders=orders, cursor=row['cursor'], action=ui.get('action'), zoom=ui.get('zoom'),
                        accepted=all(r['ok'] for r in row['responses']), unchanged=row['state'] == state and
                        current['selection'] == hud)
         if i < 0:
@@ -178,6 +209,10 @@ def mac_run(app, out, case):
 
 
 def matches(observed, expected):
+    if expected.startswith('tile') and not (
+            observed['cursor'] == 'move' and observed['action'] == 'move 6 43' and
+            observed['zoom'] == int(expected[4:]) and observed['orders'][-1:] == ['hover 150 100']):
+        return False
     return observed['mode'] == expected and observed['accepted'] and observed['unchanged']
 
 
@@ -186,10 +221,16 @@ def compare(case, paired):
     require(count and len(case['mac']) == count and (not paired or len(case['windows']) == count),
             'incomplete observations')
     held = set()
+    pointer = [545, 315]
     for i, (action, expected) in enumerate(case['steps']):
         mac = case['mac'][i]
         required = []
-        if action.endswith(('+', '-')):
+        event = EVENTS[action][1]
+        if event[0] in ('move', 'rdrag'):
+            pointer = event[1:]
+        elif event[0] == 'wheel' and event[2]:
+            required = [f'wheel {pointer[0]} {pointer[1]} {event[2]}']
+        elif action.endswith(('+', '-')):
             if action.endswith('+'):
                 held.add(action[0])
             else:

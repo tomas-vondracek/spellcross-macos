@@ -7,7 +7,7 @@ name=spellcross-agent
 out="$PWD/local/agent"
 
 usage() {
-    echo 'Usage: ./agent.sh build | smoke | start | reference | watch | shot | move X Y | click X Y | right X Y | rdown | rup | key KEYSYM | tap KEYSYM | keydown KEYSYM | keyup KEYSYM | logs | stop' >&2
+    echo 'Usage: ./agent.sh build | smoke | start | reference | watch | shot | move X Y | click X Y | right X Y | rdown | rup | wheel up|down|left|right | key KEYSYM | tap KEYSYM | keydown KEYSYM | keyup KEYSYM | logs | stop' >&2
     exit 2
 }
 
@@ -102,7 +102,7 @@ case "${1:-}" in
             [[ -z "$current" ]] || break
             sleep 1
         done ;;
-    shot|move|click|right|rdown|rup|key|tap|keydown|keyup|logs|stop) ;;
+    shot|move|click|right|rdown|rup|wheel|key|tap|keydown|keyup|logs|stop) ;;
     *) usage ;;
 esac
 
@@ -124,6 +124,14 @@ case "$1" in
         esac ;;
     rdown) run xdotool mousedown 3 ;;
     rup) run xdotool mouseup 3 ;;
+    wheel)
+        case "${2:-}" in
+            up) run xdotool click 4 ;;
+            down) run xdotool click 5 ;;
+            left) run xdotool click 6 ;;
+            right) run xdotool click 7 ;;
+            *) usage ;;
+        esac ;;
     key|tap|keydown|keyup)
         [[ $# == 2 && $2 =~ ^[a-zA-Z0-9_+]+$ ]] || usage
         case "$1" in

@@ -18,12 +18,27 @@
       ["space","move"], ["r+","move"], ["space","move"], ["r-","attack"], ["space","normal"]]},
     {"id":"restore-persistent", "lines":"331-353,1237-1269", "steps":[
       ["space","move"], ["a+","attack"], ["m+","attack"], ["m-","attack"], ["a-","move"],
-      ["space","attack"], ["r+","move"], ["r-","attack"], ["space","normal"]]}
+      ["space","attack"], ["r+","move"], ["r-","attack"], ["space","normal"]]},
+    {"id":"wheel-zoom", "lines":"1058-1072", "steps":[
+      ["field","normal"], ["wheel-up","zoom125"], ["wheel-up","zoom150"], ["wheel-down","zoom125"],
+      ["wheel-down","normal"], ["upper","normal"], ["wheel-down","zoom75"], ["wheel-up","normal"]]},
+    {"id":"wheel-center", "lines":"1058-1072", "steps":[
+      ["wheel-up","center125"], ["wheel-down","normal"]]},
+    {"id":"wheel-horizontal", "lines":"1033-1040", "steps":[
+      ["field","normal"], ["wheel-left","normal"], ["wheel-right","normal"]]},
+    {"id":"wheel-held-rmb", "lines":"355-391,1058-1072", "steps":[
+      ["field","normal"], ["r+","move"], ["wheel-up","move125"], ["wheel-down","move"], ["r-","normal"]]},
+    {"id":"wheel-hud", "lines":"1033-1040", "steps":[
+      ["hud","normal"], ["wheel-up","normal"], ["wheel-down","normal"]]},
+    {"id":"tile-hover", "lines":"964-997,1058-1072", "steps":[
+      ["tile","tile100"], ["wheel-up","tile125"], ["wheel-up","tile150"], ["wheel-up","tile175"],
+      ["wheel-up","tile200"], ["wheel-up","tile250"], ["wheel-up","tile300"], ["wheel-up","tile300"],
+      ["wheel-down","tile250"], ["wheel-down","tile200"], ["wheel-down","tile175"], ["wheel-down","tile150"],
+      ["wheel-down","tile125"], ["wheel-down","tile100"], ["away","normal"]]}
   ],
   "backlog": [
     {"id":"shift-inspection", "lines":"394-414,950-955", "note":"Check dossier opening on release and drag cancellation against Windows; Mac probe only so far."},
     {"id":"focus-loss", "lines":"305-330", "note":"Check capture loss and transient input reset on real windows."},
-    {"id":"wheel-zoom", "lines":"1023-1071", "note":"Windows zooms about the pointer. Mac scroll currently pans."},
     {"id":"modified-left", "lines":"613-646", "note":"Review Shift/Control-click inspection aliases before changing left-click orders."},
     {"id":"box-selection", "lines":"503-558", "note":"Check delayed click, box drag and secondary-button cancellation."},
     {"id":"group-keys", "lines":"1167-1195", "note":"Check 1–8, keypad and Alt+A in English group mode."}

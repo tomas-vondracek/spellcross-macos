@@ -42,7 +42,7 @@ def check_controls(app):
         ('inspect 445 60', 'inspect', 'info', False, True),
         ('dismiss', 'dismiss', 'pointer', True, True),
         ('hover 545 275', 'hover', 'select', False, True),
-        ('hover 545 216', 'hover', 'move', True, True),
+        ('hover 545 216', 'hover', 'move', False, True), # original tile diamond
         ('hover 8 8', 'hover', 'pointer', True, True),
         ('inspect 8 8', None, None, True, False),
         ('hover 775 624', 'hover', 'button', True, True),

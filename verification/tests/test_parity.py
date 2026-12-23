@@ -49,6 +49,20 @@ class ParityTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             audit.compare(case, True)
 
+    def test_zoom_needs_correct_anchor_and_repick(self):
+        def seen(percent, *orders):
+            mode = f'tile{percent}'
+            return dict(mode=mode, field=audit.MODES[mode], accepted=True, unchanged=True,
+                        zoom=percent, cursor='move', action='move 6 43', orders=[*orders, 'hover 150 100'])
+        mac = [seen(100), seen(125, 'wheel 150 100 1')]
+        case = dict(steps=[('tile', 'tile100'), ('wheel-up', 'tile125')], mac=mac, windows=deepcopy(mac))
+        self.assertEqual(audit.compare(case, True), 'MATCH')
+        for change in (dict(zoom=100), dict(cursor='pointer'), dict(action='move 7 43'),
+                       dict(orders=['wheel 150 100 1']), dict(orders=['wheel 545 315 1', 'hover 150 100'])):
+            altered = deepcopy(case)
+            altered['mac'][1].update(change)
+            self.assertEqual(audit.compare(altered, True), 'DIFFERENT')
+
     def test_failed_start_does_not_stop_another_session(self):
         with tempfile.TemporaryDirectory() as root, patch.object(audit.subprocess, 'run', side_effect=OSError) as run:
             try:

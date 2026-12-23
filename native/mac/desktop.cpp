@@ -53,7 +53,7 @@ struct Viewport {
     std::vector<std::wstring> intro;
     Clock::time_point next{};
     bool focusNext = false;
-    std::string preview;
+    MapXY preview; // tile drawn by the original cursor layer, including empty terrain
     std::vector<uint8_t> pixels;
 
     void center(SpellMap& map) const {
@@ -71,6 +71,39 @@ struct Viewport {
         if (map.RenderPrepare()) throw std::runtime_error("cannot position camera");
         const auto [x, y] = map.GetSurfPos(tile);
         camera.SetPos(x + 40 - w / 2, y + 24 - MapExtent(LogicalExtent(CanvasHeight) - 80, zoom.Percent()) / 2);
+    }
+
+    void zoomAt(SpellMap& map, int x, int y, int steps) {
+        const int old = zoom.Percent();
+        if (!zoom.Wheel(steps, 1)) return;
+        const int current = zoom.Percent();
+        const auto [sx, sy] = map.scroller.GetScroll();
+        map.scroller.SetSurface(MapExtent(LogicalExtent(CanvasWidth), current),
+                                MapExtent(LogicalExtent(CanvasHeight), current));
+        map.scroller.SetPos(AnchoredScroll(sx, x, old, current), AnchoredScroll(sy, y, old, current));
+        map.InvalidateHUDbuttons();
+    }
+
+    enum class WheelResult { Invalid, Idle, Zoomed };
+    WheelResult wheel(SpellMap& map, const std::string& line, const CanOrder& allowed) {
+        std::istringstream input(line);
+        std::string verb, extra;
+        int x, y, steps;
+        if (!(input >> verb >> x >> y >> steps) || (input >> extra) ||
+            x < 0 || x >= CanvasWidth || y < 0 || y >= CanvasHeight || !steps || steps < -8 || steps > 8)
+            return WheelResult::Invalid;
+        const int before = zoom.Percent();
+        if (ToLogical(y) < map.GetHUDtop(ToLogical(x))) zoomAt(map, ToLogical(x), ToLogical(y), steps);
+        if (zoom.Percent() == before) {
+            ui("wheel_idle"); // a queued click still addresses the same camera
+            return WheelResult::Idle;
+        }
+        // Prepare the new projection before picking, so the first zoom frame
+        // already includes the tile under the pointer, even near map edges.
+        if (map.RenderPrepare()) throw std::runtime_error("cannot prepare zoomed camera");
+        preview.Clear();
+        if (!placement) pointerHit(map, x, y, allowed, "hover", &preview);
+        return WheelResult::Zoomed;
     }
 
     static void sendFrame(std::vector<uint8_t>& bgr) {
@@ -150,7 +183,7 @@ struct Viewport {
         }
         if (!placement && (pixels.empty() || focusNext)) center(map);
         focusNext = false;
-        if (preview.empty()) map.scroller.Move(-1, -1);
+        if (!preview.IsSelected()) map.scroller.Move(-1, -1);
         std::this_thread::sleep_until(next);
         next = Clock::now() + std::chrono::milliseconds(32);
         if (overview.active) overview.render(map, pixels, zoom.Percent());
@@ -161,7 +194,7 @@ struct Viewport {
         if (!startup) sendFrame(pixels);
     }
 
-    Hit pick(SpellMap& map, int x, int y, const CanOrder& allowed) const {
+    Hit pick(SpellMap& map, int x, int y, const CanOrder& allowed, MapXY* highlight = nullptr) const {
         if (x < 0 || x >= CanvasWidth || y < 0 || y >= CanvasHeight) return {};
         x = ToLogical(x);
         y = ToLogical(y);
@@ -188,6 +221,9 @@ struct Viewport {
         map.scroller.Move(MapPixel(x, zoom.Percent()), MapPixel(y, zoom.Percent()));
         const auto tile = map.GetSelection();
         if (!tile.IsSelected()) return {};
+        // RenderHUD also reads live destructible health at the cursor. Never
+        // feed it a tile that is only remembered under fog.
+        if (highlight && map.unit_view->view.at(map.ConvXY(tile.x, tile.y)) >= 2) *highlight = tile;
         const auto pos = std::to_string(tile.x) + ' ' + std::to_string(tile.y);
         auto* unit = map.GetCursorUnit();
         if (unit && unit->unit && !unit->hide && !unit->isDead() &&
@@ -204,6 +240,30 @@ struct Viewport {
         return allowed(move) ? Hit{move, "move", {}} : Hit{};
     }
 
+    Hit pointerHit(SpellMap& map, int x, int y, const CanOrder& allowed, const std::string& verb,
+                   MapXY* highlight = nullptr) {
+        auto hit = pick(map, x, y, allowed, highlight);
+        if (x < 0 || x >= CanvasWidth || y < 0 || y >= CanvasHeight || ToLogical(y) >= map.GetHUDtop(ToLogical(x)))
+            return hit;
+        if (training && verb == "click" && lessonStep == 7) {
+            auto tile = map.GetSelection();
+            if (tile.IsSelected()) lessonStep = training->AdvanceTraining(false,false,map.ConvXY(tile));
+        }
+        // Tall sprites allow inspection above their tiles, never a larger attack
+        // hit box. Restore the original pick if the lower tile has no unit.
+        if (hit.unit.empty() && (hit.action.empty() || verb == "inspect")) {
+            MapXY lowerTile;
+            const int below = y + ToDevice(20 * zoom.Percent() / 100);
+            auto lower = pick(map, x, below, allowed, &lowerTile);
+            if (!lower.unit.empty()) {
+                if (highlight) *highlight = lowerTile;
+                return {"inspect", "info", lower.unit};
+            }
+            map.scroller.Move(MapPixel(ToLogical(x), zoom.Percent()), MapPixel(ToLogical(y), zoom.Percent()));
+        }
+        return hit;
+    }
+
     // Separate presentation metadata from the canonical simulation reply.
     void ui(const std::string& panel, const Hit& hit = {}) const {
         const auto& settings = Current();
@@ -212,6 +272,7 @@ struct Viewport {
                   << ",\"unit\":" << jsonString(overlays.panel == "inspect" ? overlays.inspected() : hit.unit)
                   << ",\"action\":" << jsonString(hit.action)
                   << ",\"screen\":" << (strategy.active() ? strategy.page() : -1)
+                  << ",\"zoom\":" << zoom.Percent()
                   << ",\"gamma\":" << int(settings.gamma * 10 + 0.5) << ",\"shadows\":" << int(settings.original_shadows)
                   << ",\"smooth\":" << int(settings.smooth_scaling);
         if (training) std::cout << ",\"training\":" << lessonStep;
@@ -270,6 +331,11 @@ struct Viewport {
             input = result;
             verb = "display";
         }
+        if (verb == "wheel") {
+            const auto result = wheel(map, input, allowed);
+            if (result == WheelResult::Invalid) return {};
+            return result == WheelResult::Idle ? "observe" : refresh();
+        }
         if (verb == "held" || input == "cancel_ranges") {
             // Physical inputs, not an overlay selected by the host. Share the
             // Windows precedence rule and SpellMap's persistent SPACE state.
@@ -294,43 +360,28 @@ struct Viewport {
         }
         Hit hit;
         if (pair && (verb == "click" || verb == "hover" || verb == "inspect")) {
-            hit = pick(map, x, y, allowed);
-            if (training && verb == "click" && lessonStep == 7 && x >= 0 && x < CanvasWidth &&
-                y >= 0 && y < CanvasHeight && ToLogical(y) < map.GetHUDtop(ToLogical(x))) {
-                auto tile = map.GetSelection();
-                if (tile.IsSelected()) lessonStep = training->AdvanceTraining(false,false,map.ConvXY(tile));
-            }
-            // Tall sprites extend above their tiles. Allow inspection of the
-            // upper body, but never expand an attack hit box onto another tile.
-            if (x >= 0 && x < CanvasWidth && y >= 0 && y < CanvasHeight && hit.unit.empty() &&
-                (hit.action.empty() || verb == "inspect") && ToLogical(y) < map.GetHUDtop(ToLogical(x))) {
-                const int below = y + ToDevice(20 * zoom.Percent() / 100);
-                auto lower = pick(map, x, below, allowed);
-                if (!lower.unit.empty()) {
-                    hit = {"inspect", "info", lower.unit};
-                    y = below;
-                }
-            }
+            MapXY highlight;
+            hit = pointerHit(map, x, y, allowed, verb, &highlight);
             if (verb == "hover") {
                 ui("hover", hit);
-                if (hit.unit == preview) return "observe";
-                preview = hit.unit;
-                return refresh(); // original right-hand HUD follows the visible unit
+                if (preview == highlight) return "observe";
+                preview = highlight;
+                return refresh(); // original tile diamond and right-hand unit HUD
             }
             if (verb == "click" && (hit.action.starts_with("move ") || hit.action.starts_with("object ") ||
                                     hit.action.starts_with("attack ") || hit.action.starts_with("select "))) {
                 const auto tile = hit.unit.empty() ? hit.action.substr(hit.action.find(' ')+1) :
                                                     hit.unit.substr(0,hit.unit.rfind(' '));
                 if (overlays.choose(map, allowed, tile, x, y)) {
-                    preview.clear();
+                    preview.Clear();
                     ui("choice");
                     return refresh();
                 }
             }
             input = verb == "inspect" ? (hit.unit.empty() ? "" : "inspect") : hit.action;
         }
-        const bool hadPreview = !preview.empty();
-        preview.clear();
+        const bool hadPreview = preview.IsSelected();
+        preview.Clear();
         map.scroller.Move(-1, -1);
         if (input == "inspect" || input == "settings" || input == "roster" || input == "leave") {
             if (!overlays.open(map, input, hit.unit, allowed)) return {};
@@ -369,11 +420,8 @@ struct Viewport {
         else if (input == "range" && !map.IsGroupMode()) map.SetUnitRangeViewMode(SpellMap::UNIT_RANGE_INCREMENT);
         else if (input == "center") center(map);
         else if (input == "zoom_in" || input == "zoom_out") {
-            const int old = zoom.Percent();
-            zoom.Wheel(input == "zoom_in" ? 1 : -1, 1);
-            const auto [sx, sy] = map.scroller.GetScroll();
-            map.scroller.SetPos(AnchoredScroll(sx, LogicalExtent(CanvasWidth) / 2, old, zoom.Percent()),
-                                AnchoredScroll(sy, (LogicalExtent(CanvasHeight) - 80) / 2, old, zoom.Percent()));
+            zoomAt(map, LogicalExtent(CanvasWidth) / 2, (LogicalExtent(CanvasHeight) - 80) / 2,
+                   input == "zoom_in" ? 1 : -1);
         } else if (input == "next" || input == "unused") {
             auto& units = map.units;
             const auto start = std::find(units.begin(), units.end(), map.GetSelectedUnit()) - units.begin();
@@ -418,7 +466,7 @@ struct Viewport {
         placement = true;
         if (slots.replaying) return;
         if (first) {
-            preview.clear();
+            preview.Clear();
             pixels.clear();
             nextPick = 0;
             if (map.start.empty()) throw std::runtime_error("empty deployment zone");
@@ -444,6 +492,11 @@ struct Viewport {
         std::string verb;
         int x,y;
         if (!(input >> verb >> x >> y)) return line;
+        if (verb == "wheel") {
+            const auto result = wheel(map, line, allowed);
+            drawPlacement = result == WheelResult::Zoomed;
+            return result == WheelResult::Invalid ? "" : "observe";
+        }
         if (verb == "pan") {
             map.scroller.PanBy(MapPixel(std::clamp(x,-2048,2048),zoom.Percent()),
                                MapPixel(std::clamp(y,-2048,2048),zoom.Percent()));
@@ -493,7 +546,7 @@ struct Viewport {
             map.m_start_text_pending = false;
             if (slots.replaying) return;
             media.music(*map.spelldata,battleMusic);
-            preview.clear();
+            preview.Clear();
             pixels.clear();
             render(map);
             auto* texts = map.spelldata->texts;

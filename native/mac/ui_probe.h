@@ -22,6 +22,10 @@
 @end
 
 @implementation ProbeBattlefield
+- (NSPoint)wheelLocation:(NSEvent *)event {
+    // Synthetic CG events have no associated window.
+    return self.pointer;
+}
 - (BOOL)pointerLocation:(NSPoint *)location {
     *location = self.pointer;
     return YES;
@@ -90,6 +94,20 @@
     }
     if (event.count != 3) return NO;
     NSInteger x = [event[1] integerValue], y = [event[2] integerValue];
+    if ([kind isEqual:@"wheel"] || [kind isEqual:@"precise"] || [kind isEqual:@"precise_begin"]) {
+        // Construct a local scroll event; never post it to the window server.
+        if (x < -32 || x > 32 || y < -32 || y > 32) return NO;
+        CGScrollEventUnit unit = [kind isEqual:@"wheel"] ? kCGScrollEventUnitLine : kCGScrollEventUnitPixel;
+        CGEventRef raw = CGEventCreateScrollWheelEvent2(NULL, unit, 2, (int)y, (int)x, 0);
+        if (!raw) return NO;
+        if ([kind isEqual:@"precise_begin"])
+            CGEventSetIntegerValueField(raw, kCGScrollWheelEventScrollPhase, kCGScrollPhaseBegan);
+        NSEvent *scroll = [NSEvent eventWithCGEvent:raw];
+        CFRelease(raw);
+        if (scroll.type != NSEventTypeScrollWheel) return NO;
+        [self scrollWheel:scroll];
+        return YES;
+    }
     // Camera setup only. Use the existing pan command to align the reference canvas.
     if ([kind isEqual:@"pan"] && x >= -2048 && x <= 2048 && y >= -2048 && y <= 2048) {
         [self send:[NSString stringWithFormat:@"pan %ld %ld", (long)x, (long)y]];
@@ -101,7 +119,6 @@
         [self setFrameSize:NSMakeSize(x, y)];
         self.needsLayout = YES;
         [self.superview layoutSubtreeIfNeeded];
-        [self trackPointer];
         return YES;
     }
     if (![@[@"move", @"click", @"right", @"shift", @"double", @"shiftright", @"rdown", @"rup",

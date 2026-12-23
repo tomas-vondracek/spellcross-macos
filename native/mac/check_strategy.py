@@ -35,6 +35,7 @@ def check(app, fixture):
             'research':page(4), 'project':step(hit(480,46)), 'start':step(hit(345,449)),
             'return':page(0), 'sector':step(hit(170,72),capture=1), 'select':step(hit(480,88)),
             'deploy':step(hit(451,453),capture=1), 'blank':step(['click',838,578]),
+            'zoom':step(['move',545,275],['wheel',0,1]), 'unzoom':step(['wheel',0,-1]),
             'place':step(['click',545,275],capture=1), 'finish':step(['click',565,580]),
             'begin':enter, 'save':step(['key','k']), 'saved':step(['click',540,322]),
             'reload':step(['key','l']), 'restored':step(['click',540,322]),
@@ -73,6 +74,10 @@ def check(app, fixture):
     require(any(p['active'] for p in rows['start']['state']['projects']), 'research did not start')
     require(rows['select']['state']['companies'][0]['selected'] and rows['deploy']['state']['phase']=='deployment',
             'missing tactical deployment')
+    for name, percent in [('zoom',125), ('unzoom',100)]:
+        hover = rows[name]['responses'][-1]['ui']
+        require(rows[name]['state']==rows['deploy']['state'] and hover['zoom']==percent and
+                hover['action']=='place 12 58', f'{name}: deployment anchor changed')
     require(rows['blank']['state']==rows['deploy']['state'] and rows['place']['state']['companies'][0]['tile']==[12,58],
             'bad START picking or phantom end-turn button')
     require(rows['finish']['state']['phase']=='message' and rows['begin']['state']['mission']=='M02_04A' and

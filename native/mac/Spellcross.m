@@ -322,6 +322,10 @@ static BOOL checkViewport(void) {
 
 enum { RangeRight = 1, RangeMove = 2, RangeAttack = 4 };
 
+static BOOL cameraOrder(NSString *order) {
+    return [order hasPrefix:@"wheel "] || [order hasPrefix:@"pan "] || [order hasPrefix:@"zoom_"];
+}
+
 @interface Battlefield : NSView
 @property(nonatomic, strong) Engine *engine;
 - (void)send:(NSString *)order;
@@ -334,10 +338,13 @@ enum { RangeRight = 1, RangeMove = 2, RangeAttack = 4 };
     NSUInteger _movieRevision;
     NSNumber *_movieScene, *_skipMovie;
     BOOL _busy, _finished, _hovering, _overview, _inspecting, _panelClick, _smooth;
-    NSPoint _pendingPan, _rightStart;
+    NSPoint _rightStart;
+    CGFloat _wheelRemainder;
+    BOOL _preciseWheel;
+    NSString *_wheelAnchor;
     BOOL _rightPressed, _rightDragged, _rangeInput, _cameraInput;
     unsigned _held;
-    NSMutableArray<NSString *> *_pendingRanges;
+    NSMutableArray<NSString *> *_pendingInputs; // physical range transitions and camera moves, in delivery order
     NSString *_queuedOrder, *_lastHover, *_normalStatus;
     NSDictionary<NSString *, NSCursor *> *_cursors;
 }
@@ -345,7 +352,7 @@ enum { RangeRight = 1, RangeMove = 2, RangeAttack = 4 };
 - (BOOL)acceptsFirstResponder { return YES; }
 - (instancetype)initWithFrame:(NSRect)rect {
     if (!(self = [super initWithFrame:rect])) return nil;
-    _pendingRanges = [NSMutableArray array];
+    _pendingInputs = [NSMutableArray array];
     [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect
         options:NSTrackingInVisibleRect | NSTrackingMouseEnteredAndExited | NSTrackingMouseMoved |
                 NSTrackingCursorUpdate | NSTrackingActiveInKeyWindow owner:self userInfo:nil]];
@@ -362,9 +369,15 @@ enum { RangeRight = 1, RangeMove = 2, RangeAttack = 4 };
     if (window) [center addObserver:self selector:@selector(lostFocus:) name:NSWindowDidResignKeyNotification object:window];
     [super viewWillMoveToWindow:window];
 }
+- (void)discardCameraInput {
+    _wheelAnchor = nil;
+    for (NSString *order in [_pendingInputs copy]) {
+        if (cameraOrder(order)) [_pendingInputs removeObject:order];
+    }
+}
 - (void)lostFocus:(NSNotification *)note {
     _queuedOrder = nil;
-    _pendingPan = NSZeroPoint;
+    [self discardCameraInput];
     [self cancelRanges];
 }
 - (BOOL)resignFirstResponder {
@@ -372,8 +385,14 @@ enum { RangeRight = 1, RangeMove = 2, RangeAttack = 4 };
     return [super resignFirstResponder];
 }
 - (void)setFrameSize:(NSSize)size {
-    if (_rightPressed && !NSEqualSizes(size, self.frame.size)) [self cancelRanges];
+    BOOL changed = !NSEqualSizes(size, self.frame.size);
+    if (changed) {
+        _queuedOrder = nil;
+        [self discardCameraInput];
+        if (_rightPressed) [self cancelRanges];
+    }
     [super setFrameSize:size];
+    if (changed && _phase) [self trackPointer];
 }
 - (void)viewDidChangeBackingProperties {
     [super viewDidChangeBackingProperties];
@@ -480,19 +499,23 @@ enum { RangeRight = 1, RangeMove = 2, RangeAttack = 4 };
     else _status.stringValue = buttons[ui[@"action"]] ?: _normalStatus;
 }
 - (void)settled:(NSDictionary *)reply {
-    BOOL hover = _hovering, range = _rangeInput;
+    BOOL hover = _hovering, transient = _rangeInput || _cameraInput;
+    // Only the engine knows the exact HUD silhouette and zoom limits. A
+    // pending hit survives only if every camera request was a confirmed no-op.
+    if (_cameraInput && !([reply[@"ok"] boolValue] && [reply[@"desktop"][@"panel"] isEqual:@"wheel_idle"]))
+        _queuedOrder = nil;
     _busy = _hovering = _rangeInput = _cameraInput = NO;
     NSDictionary *state = reply[@"state"];
     NSUInteger revision = ++_movieRevision;
-    if (range && ![state[@"phase"] isEqual:@"player"]) {
+    if (transient && ![state[@"phase"] isEqual:@"player"] && ![state[@"phase"] isEqual:@"deployment"]) {
         _rightPressed = NO;
         _held = 0;
-        [_pendingRanges removeAllObjects];
+        [_pendingInputs removeAllObjects];
         _queuedOrder = nil;
     }
     if ([state[@"phase"] isEqual:@"movie"]) {
         _overlay = @"movie";
-        _pendingPan = NSZeroPoint;
+        _wheelAnchor = nil;
         _inspecting = NO;
         _queuedOrder = nil;
         _status.stringValue = @"Click or press Esc to skip";
@@ -510,7 +533,7 @@ enum { RangeRight = 1, RangeMove = 2, RangeAttack = 4 };
     if ([state[@"phase"] isEqual:@"message"] || [state[@"phase"] isEqual:@"decision"]) {
         _overlay = state[@"phase"];
         _overview = NO;
-        _pendingPan = NSZeroPoint;
+        _wheelAnchor = nil;
         _inspecting = NO;
         _status.stringValue = [_overlay isEqual:@"decision"] ? @"Choose Yes (Y) or No (N)" :
             ([state[@"question"] boolValue] ? @"Choose an answer" : @"Click or press Return to continue");
@@ -538,10 +561,10 @@ enum { RangeRight = 1, RangeMove = 2, RangeAttack = 4 };
         _smooth = [ui[@"smooth"] boolValue];
         self.needsDisplay = YES;
     }
-    if (hover || range) {
-        if (_pendingRanges.count) {
-            NSString *next = _pendingRanges.firstObject;
-            [_pendingRanges removeObjectAtIndex:0];
+    if (hover || transient) {
+        if (_pendingInputs.count) {
+            NSString *next = _pendingInputs.firstObject;
+            [_pendingInputs removeObjectAtIndex:0];
             [self send:next];
             return;
         }
@@ -550,8 +573,6 @@ enum { RangeRight = 1, RangeMove = 2, RangeAttack = 4 };
         if (order) { [self send:order]; return; }
     }
     if (hover) {
-        [self flushPan];
-        if (_busy) return;
         // Sample again instead of replaying motion events from an old viewport.
         [self trackPointer];
         if (!_busy) [self showHover:ui state:state];
@@ -583,13 +604,13 @@ enum { RangeRight = 1, RangeMove = 2, RangeAttack = 4 };
     if ([panel isEqual:@"load_failed"]) _normalStatus = @"Cannot load this slot. Your game is unchanged.";
     if ([panel isEqual:@"save_failed"]) _normalStatus = @"Cannot save. Check available disk space and permissions.";
     _status.stringValue = _overview ? @"Map   ·   Click to travel   ·   Esc or O to return" : _normalStatus;
-    if (_overview) { _pendingPan = NSZeroPoint; [self trackPointer]; return; }
+    if (_overview) { _wheelAnchor = nil; [self trackPointer]; return; }
     if ([panel isEqual:@"close"]) { [self.window performClose:nil]; return; }
     if ([panel isEqual:@"info"]) _inspecting = !_inspecting;
     _overlay = ui[@"overlay"];
     if (_overlay.length) {
         _inspecting = NO;
-        _pendingPan = NSZeroPoint;
+        _wheelAnchor = nil;
         NSString *title = visibleUnit(state, ui[@"unit"])[@"name"] ?:
             @{@"menu":@"Spellcross", @"settings":@"Settings and objectives", @"roster":@"Company list", @"leave":@"Leave mission?", @"slots":@"Select a slot"}[_overlay];
         if ([_overlay isEqual:@"menu"]) {
@@ -597,7 +618,6 @@ enum { RangeRight = 1, RangeMove = 2, RangeAttack = 4 };
         } else _normalStatus = [NSString stringWithFormat:@"%@   ·   Esc or right-click to return", title ?: @"Spellcross"];
         _status.stringValue = _normalStatus;
     }
-    [self flushPan];
     [self trackPointer];
 }
 - (void)send:(NSString *)order {
@@ -609,22 +629,32 @@ enum { RangeRight = 1, RangeMove = 2, RangeAttack = 4 };
     }
     BOOL range = [order hasPrefix:@"held "] || [order isEqual:@"cancel_ranges"] || [order isEqual:@"range"];
     BOOL hover = [order hasPrefix:@"hover "];
-    BOOL camera = [order hasPrefix:@"pan "] || [order hasPrefix:@"zoom_"];
-    // Never replay a hit against a camera different from the one clicked.
-    if (_cameraInput && !range) return;
+    BOOL camera = cameraOrder(order);
+    // Never replay a hit against a camera different from the one clicked,
+    // including a wheel notch still queued behind a hover or range change.
+    if (!range && !camera && !hover) {
+        BOOL moving = _cameraInput;
+        for (NSString *pending in _pendingInputs) if (cameraOrder(pending)) moving = YES;
+        if (moving) {
+            if (!_queuedOrder && !_held && !_rightPressed && [order hasPrefix:@"click "]) _queuedOrder = order;
+            return;
+        }
+    }
     // A rapid release must survive both its own down reply and a preceding
     // hover. Keep the existing single-click limit; never replay gameplay orders.
     if (!range && !hover && !camera && (_held || _rightPressed)) [self cancelRanges];
     if (_busy) {
-        if (_hovering || _rangeInput) {
-            if (range) [_pendingRanges addObject:order];
-            else if (!_queuedOrder) _queuedOrder = order;
+        if (_hovering || _rangeInput || _cameraInput) {
+            if (range) [_pendingInputs addObject:order];
+            else if (camera) {
+                if (!_queuedOrder && _pendingInputs.count < 24) [_pendingInputs addObject:order];
+            } else if (!_queuedOrder && !hover) _queuedOrder = order;
         }
         return;
     }
     _busy = YES;
     _cameraInput = camera;
-    _rangeInput = range || (camera && _held);
+    _rangeInput = range;
     _hovering = hover;
     _lastHover = _hovering ? order : nil;
     if (!_hovering && ![order isEqual:@"video"]) {
@@ -657,7 +687,7 @@ enum { RangeRight = 1, RangeMove = 2, RangeAttack = 4 };
     // Limit new presses, never remove an existing transition: cancel and
     // release have different tutorial semantics. At most three ups remain.
     return [_phase isEqual:@"player"] && !_overview && !_overlay.length && !_queuedOrder &&
-        _pendingRanges.count < 24 && (!_busy || _hovering || _rangeInput);
+        _pendingInputs.count < 24 && (!_busy || _hovering || _rangeInput || _cameraInput);
 }
 - (void)cancelRanges {
     _rightPressed = NO;
@@ -699,12 +729,8 @@ enum { RangeRight = 1, RangeMove = 2, RangeAttack = 4 };
     NSString *hit = clickAt(self.bounds.size, p);
     if (hit) [self send:[@"inspect" stringByAppendingString:[hit substringFromIndex:5]]];
 }
-- (void)flushPan {
-    if (_busy || _finished) return;
-    int dx = (int)round(_pendingPan.x), dy = (int)round(_pendingPan.y);
-    if (!dx && !dy) return;
-    _pendingPan = NSZeroPoint;
-    [self send:[NSString stringWithFormat:@"pan %d %d", MAX(-2048, MIN(2048, dx)), MAX(-2048, MIN(2048, dy))]];
+- (NSPoint)wheelLocation:(NSEvent *)event {
+    return event.locationInWindow;
 }
 - (void)scrollWheel:(NSEvent *)event {
     if (_overview) return;
@@ -718,10 +744,21 @@ enum { RangeRight = 1, RangeMove = 2, RangeAttack = 4 };
         if (event.scrollingDeltaY) [self send:event.scrollingDeltaY < 0 ? @"down" : @"up"];
         return;
     }
-    CGFloat gain = event.hasPreciseScrollingDeltas ? 1 : 32;
-    _pendingPan.x -= gain * event.scrollingDeltaX;
-    _pendingPan.y -= gain * event.scrollingDeltaY;
-    [self flushPan];
+    if (![_phase isEqual:@"player"] && ![_phase isEqual:@"deployment"]) return;
+    NSPoint point = [self convertPoint:[self wheelLocation:event] fromView:nil];
+    NSString *hit = clickAt(self.bounds.size, point);
+    // Reset even for zero-delta gesture boundaries. AppKit reports points on
+    // precise devices and lines on ordinary wheels; never mix the two units.
+    if (![hit isEqual:_wheelAnchor] || _preciseWheel != event.hasPreciseScrollingDeltas ||
+        (event.phase & (NSEventPhaseBegan | NSEventPhaseEnded | NSEventPhaseCancelled))) _wheelRemainder = 0;
+    _wheelAnchor = hit;
+    _preciseWheel = event.hasPreciseScrollingDeltas;
+    if (!hit || event.momentumPhase || !event.scrollingDeltaY ||
+        fabs(event.scrollingDeltaX) > fabs(event.scrollingDeltaY)) return;
+    _wheelRemainder += event.scrollingDeltaY / (_preciseWheel ? 32.0 : 1.0);
+    int steps = (int)fmax(-8, fmin(8, trunc(_wheelRemainder)));
+    _wheelRemainder = fmod(_wheelRemainder, 1.0);
+    if (steps) [self send:[NSString stringWithFormat:@"wheel%@ %d", [hit substringFromIndex:5], steps]];
 }
 - (void)keyUp:(NSEvent *)event {
     NSString *key = event.charactersIgnoringModifiers.lowercaseString;

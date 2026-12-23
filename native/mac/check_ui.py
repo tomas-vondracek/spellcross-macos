@@ -48,10 +48,11 @@ STEPS = {
     'retina': step(capture=2),
     'open_again': step(['key', 's']),
     'change': step(['click', 410, 289]),
-    'cancel': step(['key', '\x1b'], capture=1),
+    # Compare Cancel at the same pointer position as Apply (tile highlight).
+    'cancel': step(['key', '\x1b'], ['move', 578, 484], capture=1),
     'restore': step(['key', 's']),
     'reset_button': step(['click', 661, 449]),
-    'defaults': step(['key', '\r'], capture=1),
+    'defaults': step(['key', '\r'], ['move', 10, 680], capture=1),
     'roster': step(['click', 775, 580], capture=1),
     'focus': step(['click', 545, 290]),
     'leave': step(['click', 837, 624], capture=1),
@@ -74,7 +75,7 @@ STEPS = {
     'double': step(['double', 540, 310]),
     'center': step(['key', 'c']),
     'zoom': step(['key', '+'], capture=1),
-    'reset': step(['key', '-'], capture=1),
+    'reset': step(['key', '-'], ['move', 10, 680], capture=1),
     'wide': step(['size', 1400, 696], ['move', 100, 96], capture=1),
     'margin': step(['click', 100, 96]),
     'offset': step(['shiftright', 600, 96]),
@@ -222,6 +223,59 @@ def check_gestures(app):
     print(f'PASS: {len(rows)} AppKit gesture stress steps')
 
 
+def check_wheel(app):
+    up, down = ['wheel', 0, 1], ['wheel', 0, -1]
+    rows = run_view(app, {
+        'enemy': step(['move', 445, 96]),
+        'fraction': step(['precise', 0, 24]),
+        'boundary': step(['precise_begin', 0, 0], ['precise', 0, 8]),
+        'threshold': step(['precise', 0, 24]),
+        'device': step(['precise', 0, 24], down),
+        'burst': step(['rdown', 445, 96], up, up, ['rup', 445, 96]),
+        'reverse': step(down, down, ['click', 445, 96]),
+        'blur': step(['rdown', 445, 96], up, ['blur'], ['rup', 445, 96]),
+        'queued': step(['move', 545, 216], up, ['click', 545, 216]),
+        'reset': step(down),
+        'hud': step(['move', 685, 580], up, ['click', 685, 580]),
+        'overview': step(down),
+        'dismiss': step(['key', '\x1b']),
+        'stationary': step(['move', 600, 96]),
+        'resize': step(['size', 1400, 696]),
+        'wide': step(['move', 100, 96], up),
+        'scaled': step(['move', 600, 96], up),
+        'max': step(['wheel', 0, 8]),
+        'max-stop': step(up),
+        'min': step(['wheel', 0, -8]),
+        'min-stop': step(down),
+    })
+    def orders(name):
+        return [r['order'] for r in rows[name]['responses'] if not r['order'].startswith('hover ')]
+
+    for name, row in rows.items():
+        require(row['state'] == rows['enemy']['state'] and all(r['ok'] for r in row['responses']),
+                f'{name}: wheel issued a gameplay order or was rejected')
+    for name, expected in {
+        'fraction': [], 'boundary': [], 'threshold': ['wheel 445 96 1'], 'device': ['wheel 445 96 -1'],
+        'burst': ['held 100', 'wheel 445 96 1', 'wheel 445 96 1', 'held 000'],
+        'reverse': ['wheel 445 96 -1'] * 2, 'blur': ['held 100', 'cancel_ranges'],
+        'queued': ['wheel 545 216 1'], 'hud': ['wheel 685 580 1', 'click 685 580'],
+        'overview': [], 'wide': [], 'scaled': ['wheel 445 96 1'],
+    }.items():
+        require(orders(name) == expected, f'{name}: {orders(name)}')
+    require(rows['hud']['cursor'] == 'crosshair', 'HUD wheel swallowed the Map click')
+    require(rows['resize']['cursor'] == 'attack' and rows['resize']['responses'][-1]['order'] == 'hover 445 96',
+            'resize did not repick the stationary pointer')
+    for name, percent in [('threshold',125), ('device',100), ('burst',150), ('reverse',100), ('blur',100),
+                          ('queued',125), ('reset',100), ('scaled',125), ('max',300), ('max-stop',300),
+                          ('min',50), ('min-stop',50)]:
+        reply = rows[name]['responses'][-1]
+        require(reply['ui']['zoom'] == percent, f'{name}: wrong zoom')
+        if name in ('threshold', 'burst', 'scaled', 'max'):
+            require(reply['order'] == 'hover 445 96' and reply['ui']['action'] == 'attack 4 33 land' and
+                    rows[name]['cursor'] == 'attack', f'{name}: enemy no longer under pointer')
+    print(f'PASS: {len(rows)} AppKit wheel steps')
+
+
 def check(app, evidence=False):
     results = run_view(app)
     if evidence:
@@ -275,6 +329,7 @@ def check(app, evidence=False):
             'enemy turn or busy input suppression failed')
     check_pixels(results)
     check_gestures(app)
+    check_wheel(app)
     print(f'PASS: {len(results)} offscreen AppKit steps, {sum("png" in r for r in results.values())} view renders')
 
 
