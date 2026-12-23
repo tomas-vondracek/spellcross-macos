@@ -6,7 +6,9 @@ from contextlib import contextmanager
 import hashlib
 import io
 import json
+import os
 from pathlib import Path
+import secrets
 import subprocess
 import sys
 import tempfile
@@ -15,7 +17,7 @@ import time
 from .. import reference as ref
 from ..frames import CANVAS, SIZE
 from ..trace import require
-from . import windows
+from . import formation, windows
 
 CATALOG = Path(__file__).with_name('catalog.json')
 # Reviewed RGB playfields from Windows. Use (545,45) for 75% to keep the
@@ -71,6 +73,12 @@ def expected_hud(mode, original, *, mac):
     return original
 
 
+FORMATION_EVENTS = {
+    'target': (['move', 640, 365], ['move', 545, 270]),
+    'member': (['move', 595, 307], ['move', 500, 212]),
+    'release-alt': (['lup', 'late-alt'], ['alt_lup']),
+}
+
 # Commands are allowlisted here, never interpreted as shell input from an audit.
 EVENTS = {
     'blur-a': (['restore'], ['blur']),
@@ -105,10 +113,10 @@ EVENTS = {
     'wheel-down': (['wheel', 'down'], ['wheel', 0, -1]),
     'wheel-left': (['wheel', 'left'], ['wheel', 1, 0]),
     'wheel-right': (['wheel', 'right'], ['wheel', -1, 0]),
-    'r+': (['rdown'], ['rdown', 545, 315]),
+    'r+': (['rdown'], ['rdown']),
     'hold': (['shot'], ['hold']),
     'drag': (['move', 780, 445], ['rdrag', 685, 350]),
-    'r-': (['rup'], ['rup', 545, 315]),
+    'r-': (['rup'], ['rup']),
     'space': (['tap', 'space'], ['key', ' ']),
     'shift-space': (['tap', 'Shift_L+space'], ['shiftkey', ' ']),
     **{key + sign: ([kind, key], [kind, key])
@@ -120,7 +128,8 @@ def catalog(path=CATALOG):
     spec = json.loads(path.read_text())
     require(spec['mission'] == 'M01_01A' and spec['cases'], 'wrong or empty catalog')
     seen = set()
-    for case in spec['cases'] + spec['backlog']:
+    formation.expand(spec['formations'])
+    for case in spec['cases'] + spec['formations'] + spec['backlog']:
         name = case['id']
         require(name.replace('-', '').isalnum() and name not in seen and case['lines'], 'bad case ID/source')
         seen.add(name)
@@ -167,11 +176,14 @@ def measure(canvas, moved=False):
 
 
 @contextmanager
-def windows_session(out):
+def windows_session(out, *, english=False):
     from PIL import Image
 
-    def command(*args):
-        subprocess.run([ref.ROOT / 'agent.sh', *map(str, args)], check=True, stdout=subprocess.DEVNULL, timeout=130)
+    env = dict(os.environ, SC_AGENT_SESSION=secrets.token_hex(16))
+
+    def command(*args, timeout=130):
+        subprocess.run([ref.ROOT / 'agent.sh', *map(str, args)], check=True, env=env,
+                       stdout=subprocess.DEVNULL, timeout=timeout)
 
     def send(*args):
         if args:
@@ -182,16 +194,24 @@ def windows_session(out):
 
     def opening(frame):
         frame.save(out / 'menu.png')
-        # The hovered New Game row pulses. Require the logo and other Czech rows.
-        require(rgb(frame, (420, 202, 827, 382)) == 'd44e3fbd06de70ceaaf7e8025b023674816376d081fdea9e90b374f9366f6427' and
-                rgb(frame, (475, 445, 792, 633)) == 'f9b11afb35bc5a08385697c2bacb27a857074bb227763a73ec8272bf5392ea76',
-                'Czech New Game not visible')
-        frame = send('click', 640, 410)
+        # The hovered row pulses. Require stable art and edition-specific rows.
+        if english:
+            # Continue pulses at y=380..442. Include Start New Game above it.
+            require(rgb(frame, (420, 202, 827, 378)) == '4a4c513e334e4e076079fff299a1b37ed0c57862db5e4698a965ea94a7d48214' and
+                    rgb(frame, (470, 445, 789, 656)) == '0e9bf6c4c05894830a62090c6ccee4d7780ee64af75e75a791da34d7708bcf39',
+                    'English New Game not visible')
+            briefing = '14413437b526d49f33ad9b99ca5ceb24230b96d2acdd39ac1b2d4fb93ae11a9b'
+        else:
+            require(rgb(frame, (420, 202, 827, 382)) == 'd44e3fbd06de70ceaaf7e8025b023674816376d081fdea9e90b374f9366f6427' and
+                    rgb(frame, (475, 445, 792, 633)) == 'f9b11afb35bc5a08385697c2bacb27a857074bb227763a73ec8272bf5392ea76',
+                    'Czech New Game not visible')
+            briefing = '1cc7b13d3a36c600c67ce87c237b97b6f74b0ace06efb79145c3f41da8c31016'
+        frame = send('click', 640, 365 if english else 410)
         deadline, skipped, acknowledged = time.monotonic() + 55, False, False
         while time.monotonic() < deadline:
-            if acknowledged and measure(frame.crop(CANVAS))['mode'] == 'normal':
+            if acknowledged and measure(frame.crop(CANVAS))['field'] == (formation.FIELDS['empty'] if english else MODES['normal']):
                 return frame
-            if not acknowledged and rgb(frame, (500, 390, 780, 430)) == '1cc7b13d3a36c600c67ce87c237b97b6f74b0ace06efb79145c3f41da8c31016':
+            if not acknowledged and rgb(frame, (500, 390, 780, 430)) == briefing:
                 frame.save(out / 'briefing.png')
                 acknowledged = True
                 frame = send('click', 640, 410)
@@ -207,14 +227,23 @@ def windows_session(out):
     out.mkdir()
     # A failed start already cleans up its own container. Never stop a session
     # which was running before our start attempt.
-    command('reference')
+    try:
+        command('reference-en' if english else 'reference', timeout=210)
+    except subprocess.TimeoutExpired:
+        # SIGKILL bypasses the shell's EXIT trap. The session label prevents
+        # stopping a preexisting or replacement desktop, even in this checkout.
+        try:
+            command('stop', timeout=15)
+        except subprocess.CalledProcessError:
+            pass  # No matching container was created or remains.
+        raise
     try:
         frame = opening(send())
         hud = measure(frame.crop(CANVAS))['selection']
         frame.save(out / 'opening.png')
         yield send, hud
     finally:
-        subprocess.run([ref.ROOT / 'agent.sh', 'stop'], check=True, timeout=15, stdout=subprocess.DEVNULL)
+        command('stop', timeout=15)
 
 
 def windows_run(out, cases):
@@ -259,35 +288,48 @@ def windows_batch(out, cases):
                         f'{case["id"]} step {i} {action}: reference {observed}, expected {expected}')
 
 
-def mac_run(app, out, case):
+def mac_frames(app, out, name, inputs, *, english=False):
     from PIL import Image
 
     exe = app.resolve() / 'Contents/MacOS/Spellcross'
-    require(b'--ui-probe\0' in exe.read_bytes(), 'launcher lacks offscreen probe')
+    launcher = exe.read_bytes()
+    require(b'--ui-probe\0' in launcher, 'launcher lacks offscreen probe')
     # Align the centered fixture with the New Game camera (400,1100).
-    events = [[['pan', 396, 197]], [['move', 545, 315]]]
+    events = [['pan', 396, 197], ['move', 545, 315]]
+    if english:
+        require(b'SC_TEST_EDITION' in launcher, 'launcher lacks English probe')
+        events[:0] = [['click', 525, 265], ['key', '\r']]
+    start = len(events)
     pointer = [545, 315]
-    for action, _ in case['steps']:
-        event = EVENTS[action][1]
+    for event in inputs:
         if event[0] in ('move', 'rdrag', 'shift_rdrag', 'ldrag'):
             pointer = event[1:]
-        if event[0].endswith(('rdown', 'rup', 'ldown', 'lup')):
+        if len(event) == 1 and event[0].endswith(('rdown', 'rup', 'ldown', 'lup')):
             event = [event[0], *pointer]
-        events.append([event])
-    data = ''.join(json.dumps(dict(events=row, capture=1)) + '\n' for row in events)
+        events.append(event)
+    data = ''.join(json.dumps(dict(events=[event], capture=1)) + '\n' for event in events)
     with tempfile.TemporaryDirectory(dir=out) as cwd:
+        env = {}
+        if english:
+            (Path(cwd) / '.disposable').touch()
+            env.update(SC_TEST_SLOT_ROOT=cwd, SC_RETAIL='1', SC_TEST_EDITION='en')
         run = subprocess.run([exe, '--ui-probe'], input=data.encode(), stdout=subprocess.PIPE,
-                             env={}, cwd=cwd, timeout=60, check=True)
+                             env=env, cwd=cwd, timeout=90, check=True)
     lines = run.stdout.splitlines()
     require(len(lines) == len(events), 'incomplete probe')
-    for i, line in enumerate(lines, -2):
+    for i, line in enumerate(lines, -start):
         row = json.loads(line)
         png = base64.b64decode(row.pop('png'), validate=True)
-        (out / f'{case["id"]}-{i}.png').write_bytes(png)
+        (out / f'{name}-{i}.png').write_bytes(png)
         with Image.open(io.BytesIO(png)) as image:
             require(image.size == (1090, 696), 'wrong Mac view')
-            moved = i >= 0 and case['steps'][i][1] == 'moved'
-            current = measure(image.convert('RGB').crop((0, 0, *SIZE)), moved)
+            yield i, row, image.convert('RGB').crop((0, 0, *SIZE))
+
+
+def mac_run(app, out, case):
+    inputs = [EVENTS[action][1] for action, _ in case['steps']]
+    for i, row, canvas in mac_frames(app, out, case['id'], inputs):
+        current = measure(canvas, i >= 0 and case['steps'][i][1] == 'moved')
         if i == -2:
             state, hud = row['state'], current['selection']
             require(state['phase'] == 'player' and state['mission'] == 'M01_01A' and state['turn'] == 1 and
@@ -321,6 +363,44 @@ def mac_run(app, out, case):
                     f'wrong Mac entry: {current}')
         else:
             case['mac'].append(current)
+
+
+def formation_run(app, out, case, paired):
+    name = case['id']
+    events = EVENTS | FORMATION_EVENTS
+    if paired:
+        folder = out / 'windows' / name
+        with windows_session(folder, english=True) as (send, _):
+            for i, (action, mode) in enumerate(case['steps']):
+                frame = send(*events[action][0])
+                expected = formation.FIELDS[mode]
+                observed = formation.measure(frame.crop(CANVAS), mode, rgb)
+                if action in ('l-', 'release-alt'):
+                    deadline = time.monotonic() + 15
+                    while observed['field'] != expected and time.monotonic() < deadline:
+                        frame = send('shot')
+                        observed = formation.measure(frame.crop(CANVAS), mode, rgb)
+                frame.save(folder / f'{name}-{i}.png')
+                case['windows'].append(observed)
+                require(observed['field'] == expected and observed['selection'] == formation.hud(mode, mac=False),
+                        f'{name} step {i}: unexpected Windows {mode} field or HUD')
+    inputs = [events[action][1] for action, _ in case['steps']]
+    for i, row, canvas in mac_frames(app, out / 'mac', name, inputs, english=True):
+        if i < 0:
+            setup = [['click 525 265'], ['accept', 'hover 525 265'], ['pan 396 197', 'hover 525 265'], ['hover 545 315']]
+            require([r['order'] for r in row['responses']] == setup[i] and all(r['ok'] for r in row['responses']) and
+                    row['state']['phase'] == ('message' if i == -4 else 'player'), 'English setup rejected')
+            if i == -1:
+                previous = row['state']
+                require(formation.state_matches(previous, 'opening', name) and
+                        measure(canvas)['field'] == formation.FIELDS['empty'], 'wrong English opening')
+            continue
+        action, mode = case['steps'][i]
+        observed = formation.measure(canvas, mode, rgb)
+        observed.update(formation.observe(row, previous, action, mode, name))
+        case['mac'].append(observed)
+        previous = row['state']
+    return formation.compare(case, paired)
 
 
 def matches(observed, expected):
@@ -397,8 +477,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('app', type=Path)
     parser.add_argument('--wine', action='store_true', help='also drive a fresh pinned Windows reference')
+    parser.add_argument('--english', action='store_true', help='run English New Game formation cases instead')
     args = parser.parse_args()
     spec = catalog()
+    formations = spec.pop('formations')
+    if args.english:
+        spec.update(cases=formations, formationSHA256=ref.digest(Path(formation.__file__)))
+    spec['edition'] = 'en' if args.english else 'cz'
     out = Path(tempfile.mkdtemp(dir=ref.ROOT / 'local', prefix='parity-'))
     print(out, flush=True)
     mac = args.app / 'Contents/MacOS'
@@ -408,15 +493,26 @@ def main():
         case.update(status='UNVERIFIED', mac=[], windows=[])
     try:
         spec.update(launcher=ref.digest(mac / 'Spellcross'), engine=ref.digest(mac / 'SpellEngine'))
-        fixture = args.app / 'Contents/Resources/opening.scsave'
-        require(ref.digest(fixture) == '23b1a12518a533b26f4c411ee41b417a3a9660ae5a16a121dc58d80f4924f291',
-                'wrong Mac opening fixture')
-        if args.wine:
-            windows_run(out / 'windows', spec['cases'])
+        resources = args.app / 'Contents/Resources'
+        if args.english:
+            retail = json.loads((ref.ROOT / 'native/mac/retail.json').read_text())['en']
+            spec['retail'] = {file: ref.digest(resources / 'en' / file) for file in ref.EN_RETAIL}
+            require(spec['retail'] == {file: entry['sha256'] for file, entry in retail.items()}, 'wrong English data')
+            if args.wine:
+                (out / 'windows').mkdir()
+        else:
+            require(ref.digest(resources / 'opening.scsave') == '23b1a12518a533b26f4c411ee41b417a3a9660ae5a16a121dc58d80f4924f291',
+                    'wrong Mac opening fixture')
+            if args.wine:
+                windows_run(out / 'windows', spec['cases'])
         (out / 'mac').mkdir()
         for case in spec['cases']:
-            mac_run(args.app, out / 'mac', case)
-            case['status'] = compare(case, args.wine)
+            if args.english:
+                case['status'] = formation_run(args.app, out, case, args.wine)
+                print('Dossier experience:', case['experience'], flush=True)
+            else:
+                mac_run(args.app, out / 'mac', case)
+                case['status'] = compare(case, args.wine)
             print(case['status'], case['id'], flush=True)
         spec['status'] = 'FAIL' if any(c['status'] == 'DIFFERENT' for c in spec['cases']) else 'PASS'
     except (ref.Blocked, OSError, subprocess.SubprocessError, ImportError, ValueError) as err:

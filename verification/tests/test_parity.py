@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from verification.parity import audit, discover
+from verification.parity import audit, discover, formation
 
 
 class ParityTests(unittest.TestCase):
@@ -111,6 +111,73 @@ class ParityTests(unittest.TestCase):
         self.assertEqual(audit.compare(case, True), 'MATCH')
         mac[1]['orders'] = ['held 000']
         self.assertEqual(audit.compare(case, True), 'DIFFERENT')
+
+    def test_formation_catalog_and_current_pointer(self):
+        march, reserve = audit.catalog()['formations']
+        self.assertEqual(march['steps'][4], ('l-', 'march'))
+        self.assertEqual(reserve['steps'][4], ('release-alt', 'reserve'))
+        self.assertEqual(audit.EVENTS['r+'][1], ['rdown'])
+        self.assertEqual(audit.EVENTS['r-'][1], ['rup'])
+        reserve['cards'][0] = 'infantry25'
+        with self.assertRaises(ValueError):
+            formation.expand([march, reserve])
+
+    def test_group_transition_preserves_state_and_legality(self):
+        units = [dict(name=name, x=x, y=y, ap=ap, shots=shots, side='friendly', layer='land',
+                      selected=name == 'kpt.Alexander', men=1) for name, (x,y,ap,shots) in formation.START.items()]
+        units.append(dict(name='Orcs', side='enemy', x=4, y=33))
+        before = dict(units=units, tiles=[[10,47,2],[9,46,1]], actions=['end_turn'], objectives={'done':0},
+                      phase='player', mission='M01_01A', turn=1)
+        grouped = deepcopy(before)
+        grouped['group'] = 1
+        grouped['actions'] += [f'{verb} {x} {y} land' for x,y,*_ in formation.START.values()
+                               for verb in ('member', 'focus')]
+        self.assertTrue(formation.transition(before, grouped, 'slot1', 'march'))
+        all_members = deepcopy(grouped)
+        for u in all_members['units'][:3]:
+            u['member'] = True
+        all_members['actions'] += ['group_move 10 47', 'reserve_move 10 47']
+        self.assertTrue(formation.transition(grouped, all_members, 'all', 'march'))
+        for old, new, action in [(before, grouped, 'slot1'), (grouped, all_members, 'all')]:
+            for change in (dict(tiles=[]), dict(objectives={'done':1}), dict(units=new['units'][:-1]),
+                           dict(actions=new['actions']+['group_move 9 46']), dict(actions=['end_turn'])):
+                self.assertFalse(formation.transition(old, dict(new, **change), action, 'march'))
+        for key in ('ap', 'shots', 'x', 'selected', 'member'):
+            broken = deepcopy(all_members)
+            broken['units'][0][key] = 0
+            self.assertFalse(formation.state_matches(broken, 'aim', 'march'))
+
+    def test_reserve_release_and_dossier_evidence(self):
+        orders = ['group_reserve 545 270', 'hover 545 270']
+        mac = dict(field=formation.FIELDS['reserve'], selection=formation.hud('reserve', mac=True),
+                   orders=orders, accepted=True, valid=True, cursor='move', action='group_move 10 47')
+        win = dict(field=mac['field'], selection=formation.hud('reserve', mac=False))
+        case = dict(steps=[('release-alt','reserve')], mac=[mac], windows=[win])
+        self.assertEqual(formation.compare(case, True), 'MATCH')
+        for change in (dict(selection='stale'), dict(field='wrong'), dict(orders=['click 545 270', orders[1]]),
+                       dict(valid=False), dict(orders=orders[:1]), dict(accepted=False), dict(cursor='pointer')):
+            self.assertEqual(formation.compare(dict(case, mac=[dict(mac, **change)]), True), 'DIFFERENT')
+        card = dict(field=formation.FIELDS['infantry32'], selection=formation.hud('infantry32', mac=True),
+                    accepted=True, valid=True, orders=['inspect 500 212', 'hover 500 212'],
+                    unit='9 46 land', overlay='inspect', experience='one')
+        case = dict(steps=[('rshift-', 'infantry32')], mac=[card], windows=[dict(card, experience='two')])
+        self.assertEqual(formation.compare(case, True), 'MATCH')
+        self.assertEqual(case['experience'], 'DIFFERENT')
+        for change in (dict(unit='10 47 land'), dict(overlay=''), dict(field=formation.FIELDS['infantry25'])):
+            self.assertEqual(formation.compare(dict(case, mac=[dict(card, **change)]), True), 'DIFFERENT')
+
+    def test_timeout_cleanup_bound_to_started_session(self):
+        error = audit.subprocess.TimeoutExpired('reference-en', 210)
+        with tempfile.TemporaryDirectory() as root, patch.object(audit.subprocess, 'run', side_effect=[error, None]) as run:
+            try:
+                with self.assertRaises(audit.subprocess.TimeoutExpired):
+                    with audit.windows_session(Path(root) / 'windows', english=True):
+                        self.fail('unexpected session')
+            except ImportError:
+                self.skipTest('Pillow unavailable')
+            self.assertEqual([call.args[0][-1] for call in run.call_args_list], ['reference-en', 'stop'])
+            ids = [call.kwargs['env']['SC_AGENT_SESSION'] for call in run.call_args_list]
+            self.assertTrue(ids[0] and ids[0] == ids[1])
 
     def test_failed_start_does_not_stop_another_session(self):
         with tempfile.TemporaryDirectory() as root, patch.object(audit.subprocess, 'run', side_effect=OSError) as run:

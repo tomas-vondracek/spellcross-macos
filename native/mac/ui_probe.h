@@ -130,7 +130,7 @@
         return YES;
     }
     if (![@[@"move", @"click", @"right", @"shift", @"ctrl", @"alt", @"double", @"shiftright", @"rdown", @"rup",
-            @"ldown", @"lup", @"ldrag", @"shift_ldown", @"ctrl_ldown", @"shift_lup", @"ctrl_lup",
+            @"ldown", @"lup", @"ldrag", @"shift_ldown", @"ctrl_ldown", @"shift_lup", @"ctrl_lup", @"alt_lup",
             @"rdrag", @"shift_rdown", @"shift_rup", @"shift_rdrag"] containsObject:kind]) return NO;
     // Test coordinates are top-left points. AppKit events use a bottom-left
     // origin; convert through the actual flipped view hierarchy in mouseDown:.
@@ -143,7 +143,7 @@
     for (;;) {
         NSEvent *e = [NSEvent mouseEventWithType:type location:self.pointer
             modifierFlags:[kind hasPrefix:@"shift"] ? NSEventModifierFlagShift :
-                [kind hasPrefix:@"ctrl"] ? NSEventModifierFlagControl : [kind isEqual:@"alt"] ? NSEventModifierFlagOption : 0
+                [kind hasPrefix:@"ctrl"] ? NSEventModifierFlagControl : [kind hasPrefix:@"alt"] ? NSEventModifierFlagOption : 0
             timestamp:0 windowNumber:0
             context:nil eventNumber:1 clickCount:[kind isEqual:@"double"] ? 2 : 1 pressure:1];
         if (type == NSEventTypeLeftMouseDown) self.simulatedButtons |= 1;

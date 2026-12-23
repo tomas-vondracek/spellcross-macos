@@ -19,6 +19,7 @@ ENGINE = ROOT / 'local/spellcross-reloaded/spellcross-remaster-main'
 IMAGE = 'spellcross-agent:local'
 SEED, MODE, TICKS, TIMEOUT = 197, 'original', 100000, 100
 RETAIL = ('COMMON.FS', 'T11.FS', 'PUST.FS', 'DEVAST.FS', 'UNITS.FSU', 'TEXTS.FS', 'INFO.FS')
+EN_RETAIL = RETAIL + ('MOVIE.FS', 'SPEAKER.FS', 'SAMPLES.FS')
 COMMAND = ['wine', 'Spellcross.exe', '--tactical-replay', 'czturn001.scsave', 'game_data/cz',
            'game_data/cz', 'data', 'scratch', str(SEED), str(TICKS), MODE]
 
@@ -44,7 +45,8 @@ def sums(path):
     return entries
 
 
-def stage(base, bundle, *, campaign_build=None, interactive=False):
+def stage(base, bundle, *, campaign_build=None, interactive=False, edition='cz'):
+    require(edition == 'cz' or (edition == 'en' and interactive and not campaign_build), 'unsupported edition')
     spec = json.loads((base / 'czturn001.json').read_text())
     require(isinstance(spec, dict), 'invalid fixture metadata')
     win = campaign_build or base / 'windows'
@@ -80,7 +82,6 @@ def stage(base, bundle, *, campaign_build=None, interactive=False):
             if name == 'Spellcross.exe' or name.lower().endswith('.dll'):
                 require(Path(name).name == name, 'invalid binary name')
                 add(win / name, name, sha)
-        retail = sums(base / 'retail.sha256')
         extra = ('RESEARCH.FS',) if campaign_build else ()
         if interactive:
             extra = ('RESEARCH.FS', 'MOVIE.FS', 'SPEAKER.FS', 'MUSIC.FS', 'SAMPLES.FS')
@@ -88,9 +89,15 @@ def stage(base, bundle, *, campaign_build=None, interactive=False):
                 name = 'locales/' + lang
                 source = ROOT / 'local/reloaded' / name
                 add(source, name, digest(source))
-        for file in RETAIL + extra:
-            name = 'game_data/cz/' + file
-            add(ROOT / 'local/reloaded' / name, name, retail[name])
+        if edition == 'en':
+            catalog = json.loads((ROOT / 'native/mac/retail.json').read_text())['en']
+            for file in EN_RETAIL:
+                add(ROOT / 'local/retail-en' / file, 'game_data/en/' + file, catalog[file]['sha256'])
+        else:
+            retail = sums(base / 'retail.sha256')
+            for file in RETAIL + extra:
+                name = 'game_data/cz/' + file
+                add(ROOT / 'local/reloaded' / name, name, retail[name])
         aux = sums(base / 'aux.sha256')
         require(bool(aux), 'empty auxiliary manifest')
         for name, sha in aux.items():
@@ -99,6 +106,9 @@ def stage(base, bundle, *, campaign_build=None, interactive=False):
             add(ENGINE / name, name, sha)
     inputs = dict(scenario=spec['scenario'], mission=spec['mission'], edition=spec['edition'],
                   build=build, files=hashes, command=COMMAND, timeoutSeconds=TIMEOUT)
+    if interactive:
+        inputs.update(scenario=edition + '-interactive', edition=edition,
+                      command=['wine', 'Spellcross.exe', '--no-update-check'])
     if campaign_build:
         inputs.update(scenario='cz-campaign', command=[*COMMAND[:2], '--campaign', *COMMAND[3:]], timeoutSeconds=360)
     return inputs

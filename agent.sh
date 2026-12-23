@@ -7,7 +7,7 @@ name=spellcross-agent
 out="$PWD/local/agent"
 
 usage() {
-    echo 'Usage: ./agent.sh build | smoke | start | reference | watch | shot | move X Y | click X Y | right X Y | ldown [shift|ctrl] | lup [shift|ctrl] | rdown [shift] | rup [shift|late-shift] | minimize | restore | wheel up|down|left|right | key KEYSYM | tap KEYSYM | keydown KEYSYM | keyup KEYSYM | logs | stop' >&2
+    echo 'Usage: ./agent.sh build | smoke | start | reference | reference-en | watch | shot | move X Y | click X Y | right X Y | ldown [shift|ctrl] | lup [shift|ctrl|late-alt] | rdown [shift] | rup [shift|late-shift] | minimize | restore | wheel up|down|left|right | key KEYSYM | tap KEYSYM | keydown KEYSYM | keyup KEYSYM | logs | stop' >&2
     exit 2
 }
 
@@ -37,33 +37,39 @@ watch_game() {
 }
 
 start() {
-    if [[ ! -f local/reloaded/game_data/cz/COMMON.FS || ( ${1:-} != reference && ! -f local/reloaded/Spellcross.exe ) ]]; then
+    local edition=cz
+    if [[ ${1:-} == reference-en ]]; then edition=en; fi
+    if [[ $edition == cz && ( ! -f local/reloaded/game_data/cz/COMMON.FS || ( ${1:-} != reference && ! -f local/reloaded/Spellcross.exe ) ) ]]; then
         echo 'Missing Reloaded or Czech archives. See README.md.' >&2
         exit 1
     fi
-    # Refuse to stream the user's game files to a remote Docker context.
-    endpoint=${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}')}
-    [[ "$endpoint" == unix://* ]] || { echo 'A local Docker socket is required.' >&2; exit 1; }
     id=$(docker run --detach --rm --init --platform linux/amd64 --network none --pull never \
-        --name "$name" --label spellcross.workspace="$PWD" "$image")
+        --name "$name" --label spellcross.workspace="$PWD" --label spellcross.session="${SC_AGENT_SESSION:-manual}" "$image")
     trap 'docker stop -t 2 "$id" >/dev/null || true' EXIT
     # Copy only the program and retail assets, never a host drive or user profile.
-    if [[ ${1:-} == reference ]]; then
-        python3 -B -m verification.parity.windows | docker exec -i "$id" tar -xf -
+    if [[ ${1:-} == reference || $edition == en ]]; then
+        python3 -B -m verification.parity.windows "$edition" | docker exec -i "$id" tar -xf -
     else
         (cd local/reloaded && COPYFILE_DISABLE=1 bsdtar --format=ustar -cf - Spellcross.exe ./*.dll data locales game_data/cz) |
             docker exec -i "$id" tar -xf -
     fi
-    docker exec -i "$id" tee config.ini < agent/config.ini >/dev/null
+    if [[ $edition == en ]]; then
+        # English retail has no MUSIC.FS. Do not mix the two editions.
+        { awk '{sub(/cz$/, "en"); print}' agent/config.ini; printf '\n[FILES]\nmusic_fs_skip = true\n'; } |
+            docker exec -i "$id" tee config.ini >/dev/null
+    else
+        docker exec -i "$id" tee config.ini < agent/config.ini >/dev/null
+    fi
     run timeout 15 sh -c 'until xdpyinfo >/dev/null 2>&1; do sleep 0.2; done'
     docker exec -d "$id" openbox
     run timeout 15 sh -c 'until xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id"; do sleep 0.2; done'
     docker exec -d "$id" sh -c 'wine Spellcross.exe --no-update-check >/tmp/wine.log 2>&1 || echo "Wine failed: $?" >>/tmp/wine.log'
     if ! run timeout 90 sh -c 'until grep -q "COMPLETE: Data loading finished" debug/Spellcross-startup.log 2>/dev/null &&
-        grep -q "MUSIC: menu:" debug/debug.log && xdotool getactivewindow getwindowname | grep -qx Spellcross; do
+        { test "$1" = en || grep -q "MUSIC: menu:" debug/debug.log; } &&
+        xdotool getactivewindow getwindowname | grep -qx Spellcross; do
         grep -q "Wine failed:" /tmp/wine.log 2>/dev/null && exit 1
         sleep 1
-    done'; then
+    done' sh "$edition"; then
         echo 'Loading failed or timed out. Inspect the frame and logs below.' >&2
         logs
         shot
@@ -90,10 +96,17 @@ smoke() {
     echo 'PASS: New Game opened the M01_01A window.'
 }
 
+# Bind every operation to the checked socket, even if DOCKER_CONTEXT would
+# otherwise take precedence over DOCKER_HOST when streaming private inputs.
+endpoint=${DOCKER_HOST:-$(docker context inspect --format '{{.Endpoints.docker.Host}}')}
+[[ "$endpoint" == unix:///* ]] || { echo 'A local Docker socket is required.' >&2; exit 1; }
+unset DOCKER_CONTEXT
+export DOCKER_HOST="$endpoint"
+
 case "${1:-}" in
     build) exec docker build --platform linux/amd64 -t "$image" agent ;;
     smoke) smoke; exit ;;
-    start|reference) start "$1"; trap - EXIT; exit ;;
+    start|reference|reference-en) start "$1"; trap - EXIT; exit ;;
     watch)
         command -v ffplay >/dev/null || { echo 'Missing ffplay. Install FFmpeg first.' >&2; exit 1; }
         echo 'Waiting for the agent game. Ctrl+C cancels.'
@@ -109,6 +122,10 @@ esac
 identity=$(docker inspect --type container -f '{{.Id}} {{index .Config.Labels "spellcross.workspace"}}' "$name")
 id=${identity%% *}
 [[ "${identity#* }" == "$PWD" ]] || { echo 'Container belongs to another workspace.' >&2; exit 1; }
+if [[ -n ${SC_AGENT_SESSION:-} ]]; then
+    session=$(docker inspect --type container -f '{{index .Config.Labels "spellcross.session"}}' "$id")
+    [[ $session == "$SC_AGENT_SESSION" ]] || { echo 'Different agent session.' >&2; exit 1; }
+fi
 case "$1" in
     stop)
         docker stop -t 2 "$id"
@@ -135,6 +152,7 @@ case "$1" in
         case "$1:${2:-}" in
             *:shift|rup:late-shift) mod=Shift_L ;;
             l*:ctrl) mod=Control_L ;;
+            lup:late-alt) mod=Alt_L ;;
             *:) mod='' ;;
             *) usage ;;
         esac
@@ -144,7 +162,8 @@ case "$1" in
             [[ -z $mod ]] || run xdotool keydown "$mod"
             run xdotool mousedown "$button"
         else
-            if [[ ${2:-} == late-shift ]]; then run xdotool keydown "$mod"; fi
+            # Openbox owns Alt+mouse-down. Reloaded samples Alt on release.
+            if [[ ${2:-} == late-* ]]; then run xdotool keydown "$mod"; fi
             run xdotool mouseup "$button"
             [[ -z $mod ]] || run xdotool keyup "$mod"
         fi ;;

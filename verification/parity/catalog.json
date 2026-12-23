@@ -64,8 +64,14 @@
       ["captain","captain"], ["r+","captain-move"], ["six","captain-move"], ["back","captain-move"],
       ["release-shift","dossier"], ["close-card","captain"], ["away","normal"]]}
   ],
+  "formations": [
+    {"id":"march", "lines":"523-558,639-646,1187-1195", "cards":["rangers29","infantry25","orcs","captain4"]},
+    {"id":"reserve", "lines":"523-558,639-646,1187-1195", "cards":["infantry32","orcs","captain23","rangers32"]}
+  ],
   "backlog": [
     {"id":"pointer-capture-loss", "lines":"291-330,761", "note":"Real macOS focus and mouse capture loss; the windowless probe simulates responder loss."},
-    {"id":"group-movement", "lines":"639-646", "note":"Pair multi-unit group movement, Alt reserve and opposing air/ground picks in a later mission."}
+    {"id":"stacked-selection", "lines":"639-646", "note":"Opposing air/ground picks require a stacked fixture."},
+    {"id":"group-interruption", "lines":"639-646,1155-1195", "note":"Compare mid-march cancellation, blocked members and command points beyond current sight."},
+    {"id":"opening-experience", "lines":"spell_units.cpp:1523", "note":"English New Game dossier XP differs. Trace initialization and random draw order before combat comparisons."}
   ]
 }
