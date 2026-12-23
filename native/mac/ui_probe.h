@@ -19,9 +19,11 @@
 @property(nonatomic, copy) NSString *cursorName, *failure;
 @property(nonatomic, strong) NSMutableArray *responses;
 @property BOOL showedWait;
+@property NSUInteger simulatedButtons;
 @end
 
 @implementation ProbeBattlefield
+- (NSUInteger)pressedButtons { return self.simulatedButtons; }
 - (NSPoint)wheelLocation:(NSEvent *)event {
     // Synthetic CG events have no associated window.
     return self.pointer;
@@ -75,6 +77,10 @@
     if (![event isKindOfClass:NSArray.class]) return NO;
     NSString *kind = event.firstObject;
     if ([kind isEqual:@"blur"] && event.count == 1) return [self resignFirstResponder];
+    if ([kind isEqual:@"missing_up"] && event.count == 1) {
+        self.simulatedButtons = 0;
+        return YES;
+    }
     if ([kind isEqual:@"hold"] && event.count == 1) {
         [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.5]];
         return YES;
@@ -140,6 +146,10 @@
                 [kind hasPrefix:@"ctrl"] ? NSEventModifierFlagControl : [kind isEqual:@"alt"] ? NSEventModifierFlagOption : 0
             timestamp:0 windowNumber:0
             context:nil eventNumber:1 clickCount:[kind isEqual:@"double"] ? 2 : 1 pressure:1];
+        if (type == NSEventTypeLeftMouseDown) self.simulatedButtons |= 1;
+        if (type == NSEventTypeRightMouseDown) self.simulatedButtons |= 2;
+        if (type == NSEventTypeLeftMouseUp) self.simulatedButtons &= ~1u;
+        if (type == NSEventTypeRightMouseUp) self.simulatedButtons &= ~2u;
         if (type == NSEventTypeMouseMoved) [self mouseMoved:e];
         else if (type == NSEventTypeLeftMouseUp) [self mouseUp:e];
         else if (type == NSEventTypeLeftMouseDragged) [self mouseDragged:e];

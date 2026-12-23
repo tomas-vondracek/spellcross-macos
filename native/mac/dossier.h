@@ -9,8 +9,12 @@ inline std::string unitAddress(const MapUnit& u) {
 }
 
 class Dossier final : private TacticalUnitInfoContent {
-    static constexpr int width = kW * CanvasHeight / kH;
-    static constexpr int left = (CanvasWidth - width) / 2;
+    // The pinned 1090-wide Windows canvas has 649 client rows above its
+    // status strip. Scale the complete INFO scene once, as in GetView().
+    static constexpr int height = 649;
+    static constexpr int width = (kW * height + kH / 2) / kH;
+    static constexpr int left = ((CanvasWidth + 1) * kH - kW * height) / (2 * kH);
+    static_assert(height <= CanvasHeight && width <= CanvasWidth);
 
     static void paste(wxImage& dest, const wxImage& src, int x, int y) {
         if (!src.IsOk()) return;
@@ -70,11 +74,16 @@ public:
     bool hover(int x, int y) {
         const int old = m_hoverButton;
         m_hoverButton = -1;
-        x = (x-left)*kW/width;
-        y = y*kH/CanvasHeight;
+        x = ((2*x - CanvasWidth)*kH + kW*height)/(2*height);
+        y = y*kH/height;
         for (int i = 0; i < int(std::size(kButtons)); ++i) {
             const auto& b = kButtons[i];
-            if (enabled(i) && x >= b.x-3 && x < b.x+b.width+3 && y >= b.y-3 && y < b.y+29) m_hoverButton = i;
+            if (x >= b.x-3 && x < b.x+b.width+3 && y >= b.y-3 && y < b.y+29) {
+                // Adjacent hit margins overlap. A disabled button must not
+                // activate its neighbour (in particular, Rename and Go To).
+                if (enabled(i)) m_hoverButton = i;
+                break;
+            }
         }
         return old != m_hoverButton;
     }
@@ -126,12 +135,13 @@ public:
                  kDescriptionW, {174,197,164});
         for (int i = 0; i < int(std::size(kButtons)); ++i) {
             const auto& b = kButtons[i];
-            glyph(scene, i == m_hoverButton ? (i == 8 ? "IEXIT__P" : "IINFO__A") : b.face, b.x, b.y, false);
-            if (i != 8 && enabled(i)) glyph(scene, i == 7 && m_showDescription ? "INFOPICT" : b.glyph, b.x, b.y, true);
+            glyph(scene, i == m_hoverButton && i != 8 ? "IINFO__A" : b.face, b.x, b.y, false);
+            // Retail draws every legend, even when the action is unavailable.
+            if (i != 8) glyph(scene, i == 7 && m_showDescription ? "INFOPICT" : b.glyph, b.x, b.y, true);
         }
-        auto image = scene.Scale(width, CanvasHeight, spellcross_display::ResizeQuality());
+        auto image = scene.Scale(width, height, spellcross_display::ResizeQuality());
         bgr.assign(FrameBytes, 0);
-        for (int y = 0; y < CanvasHeight; ++y) for (int x = 0; x < width; ++x) {
+        for (int y = 0; y < height; ++y) for (int x = 0; x < width; ++x) {
             const auto* src = image.GetData() + 3*(y*width+x);
             auto* dst = bgr.data() + 3*(y*CanvasWidth+left+x);
             dst[0] = src[2]; dst[1] = src[1]; dst[2] = src[0];

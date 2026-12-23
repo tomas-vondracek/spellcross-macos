@@ -388,15 +388,18 @@ struct Viewport {
             if (result == WheelResult::Invalid) return {};
             return result == WheelResult::Idle ? "observe" : refresh();
         }
-        if (verb == "held" || input == "cancel_ranges") {
-            // Physical inputs, not an overlay selected by the host. Share the
-            // Windows precedence rule and SpellMap's persistent SPACE state.
-            const bool cancel = input == "cancel_ranges";
-            if (!cancel && (input.size() != 8 || !input.starts_with("held ") ||
-                            input.find_first_not_of("01", 5) != std::string::npos)) return {};
-            const bool right = !cancel && input[5] == '1';
-            const bool move = !cancel && input[6] == '1';
-            const bool attack = !cancel && input[7] == '1';
+        if (verb == "held" || verb == "cancel_right" || input == "cancel_ranges") {
+            // Recovery is not a tutorial release. Losing just the pointer
+            // preserves the physical M/A keys, unlike losing window focus.
+            const bool cancel = verb != "held";
+            if (verb == "cancel_right" && input.starts_with("cancel_right "))
+                input = "held 0" + input.substr(13);
+            else if (input == "cancel_ranges") input = "held 000";
+            if (input.size() != 8 || !input.starts_with("held ") ||
+                input.find_first_not_of("01", 5) != std::string::npos) return {};
+            const bool right = input[5] == '1';
+            const bool move = input[6] == '1';
+            const bool attack = input[7] == '1';
             const bool pressedM = move && !moveHeld, releasedRight = rightHeld && !right;
             moveHeld = move;
             rightHeld = right;

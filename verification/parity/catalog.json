@@ -48,11 +48,24 @@
     {"id":"shift-left", "lines":"523-558,613-646", "steps":[
       ["tile","tile100"], ["lshift+","tile100"], ["lshift-","moved"]]},
     {"id":"control-left", "lines":"523-558,613-646", "steps":[
-      ["tile","tile100"], ["lctrl+","tile100"], ["lctrl-","moved"]]}
+      ["tile","tile100"], ["lctrl+","tile100"], ["lctrl-","moved"]]},
+    {"id":"focus-recovery", "lines":"291-330, main.cpp:1157-1181", "steps":[
+      ["a+","attack"], ["blur-a","normal"], ["r+","move"], ["r-","normal"], ["m+","move"], ["m-","normal"]]},
+    {"id":"shift-inspection", "lines":"394-414,950-955, forms/tactical_unit_info.h:813-826", "steps":[
+      ["captain","captain"], ["rshift+","captain"], ["shift-five","captain"], ["rshift-","dossier"],
+      ["next-card","orc-card"], ["previous-card","dossier"], ["close-card","captain"], ["away","normal"]]},
+    {"id":"cancel-inspection", "lines":"394-414,950-955", "steps":[
+      ["captain","captain"], ["rshift+","captain"], ["shift-six","captain"], ["shift-back","captain"],
+      ["rshift-","captain"], ["away","normal"]]},
+    {"id":"release-target", "lines":"394-414,950-955", "steps":[
+      ["r+","move"], ["back","captain-move"], ["release-shift","dossier"],
+      ["close-card","captain"], ["away","normal"]]},
+    {"id":"late-shift", "lines":"379-414,950-955", "steps":[
+      ["captain","captain"], ["r+","captain-move"], ["six","captain-move"], ["back","captain-move"],
+      ["release-shift","dossier"], ["close-card","captain"], ["away","normal"]]}
   ],
   "backlog": [
-    {"id":"shift-inspection", "lines":"394-414,950-955", "note":"Check dossier opening on release and drag cancellation against Windows; Mac probe only so far."},
-    {"id":"focus-loss", "lines":"305-330", "note":"Check capture loss and transient input reset on real windows."},
+    {"id":"pointer-capture-loss", "lines":"291-330,761", "note":"Real macOS focus and mouse capture loss; the windowless probe simulates responder loss."},
     {"id":"group-movement", "lines":"639-646", "note":"Pair multi-unit group movement, Alt reserve and opposing air/ground picks in a later mission."}
   ]
 }

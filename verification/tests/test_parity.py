@@ -18,7 +18,9 @@ class ParityTests(unittest.TestCase):
             path = Path(root) / 'cases.json'
             for steps in ([], [['r-', 'normal']], [['a+', 'attack']], [['r+', 'move'], ['r+', 'move']],
                           [['drag', 'normal']], [['shell', 'normal']], [['space', 'unknown']],
-                          [['lshift+', 'normal'], ['lctrl-', 'moved']], [['box', 'normal']], [['space','moved']]):
+                          [['lshift+', 'normal'], ['lctrl-', 'moved']], [['box', 'normal']], [['space','moved']],
+                          [['blur-a', 'normal']], [['release-shift', 'normal']], [['shift-five', 'normal']],
+                          [['r+', 'move'], ['shift-six', 'move'], ['r-', 'normal']]):
                 spec['cases'][0]['steps'] = steps
                 path.write_text(json.dumps(spec))
                 with self.subTest(steps=steps), self.assertRaises(ValueError):
@@ -86,6 +88,29 @@ class ParityTests(unittest.TestCase):
             altered = deepcopy(case)
             altered['mac'][index].update(change)
             self.assertEqual(audit.compare(altered, True), 'DIFFERENT')
+
+    def test_release_target_and_dossier_metadata(self):
+        def seen(mode, *orders):
+            return dict(mode=mode, field=audit.MODES[mode], orders=list(orders), unchanged=True, accepted=True,
+                        overlay='inspect', unit='5 39 land')
+        mac = [seen('move', 'held 100'), seen('captain-move', 'hover 49 25'),
+               seen('dossier', 'held 000', 'inspect 49 25')]
+        case = dict(steps=[('r+', 'move'), ('back', 'captain-move'), ('release-shift', 'dossier')],
+                    mac=mac, windows=deepcopy(mac))
+        self.assertEqual(audit.compare(case, True), 'MATCH')
+        for change in (dict(overlay=''), dict(unit='4 33 land'), dict(orders=['held 000', 'inspect 545 315']),
+                       dict(orders=['inspect 49 25', 'held 000']), dict(unchanged=False)):
+            altered = deepcopy(case)
+            altered['mac'][-1].update(change)
+            self.assertEqual(audit.compare(altered, True), 'DIFFERENT')
+
+    def test_blur_must_cancel_instead_of_release(self):
+        mac = [dict(mode=mode, field=audit.MODES[mode], orders=[order], unchanged=True, accepted=True)
+               for mode, order in [('attack', 'held 001'), ('normal', 'cancel_ranges')]]
+        case = dict(steps=[('a+', 'attack'), ('blur-a', 'normal')], mac=mac, windows=deepcopy(mac))
+        self.assertEqual(audit.compare(case, True), 'MATCH')
+        mac[1]['orders'] = ['held 000']
+        self.assertEqual(audit.compare(case, True), 'DIFFERENT')
 
     def test_failed_start_does_not_stop_another_session(self):
         with tempfile.TemporaryDirectory() as root, patch.object(audit.subprocess, 'run', side_effect=OSError) as run:

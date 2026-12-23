@@ -29,7 +29,7 @@ Open **`local/mac-build/Spellcross.app`** in Finder and select your original Cze
 | Milestone | What we'll demonstrate |
 | --- | --- |
 | **Tactical interface** | The preview draws unit information, company cards, settings, objectives and messages with the original game resources. |
-| **Windows interaction parity** | [Ranges, zoom, hover, modified clicks, box selection and group shortcuts](VERIFICATION.md#tactical-interaction-parity) match Reloaded under Wine at 105 checkpoints. Continue the [source and input audit](WORKSPACE.md#tactical-parity-audit) with inspection, focus recovery and multi-unit orders. |
+| **Windows interaction parity** | [Ranges, zoom, hover, selection, group shortcuts, dossiers and focus recovery](VERIFICATION.md#tactical-interaction-parity) match Reloaded under Wine at 137 checkpoints. Continue the [source and input audit](WORKSPACE.md#tactical-parity-audit) with multi-unit orders and combat. |
 | **Native campaign** | The original menu starts either edition with effects and skippable cinematics. General MIDI uses the Czech music archive when supplied. Victory leads to chapter 2 with all nine strategic pages, army management, deployment and retreat. Later chapters still need full playthroughs. |
 | **Mac packaging** | The portable preview imports verified player-owned retail discs or folders. The private development bundle embeds local data. Both are ad-hoc signed for local testing. |
 | **Release validation** | Finish both campaigns, verify device audio, fullscreen and Retina on hardware, and complete licensing and distribution review. |

@@ -7,7 +7,7 @@ name=spellcross-agent
 out="$PWD/local/agent"
 
 usage() {
-    echo 'Usage: ./agent.sh build | smoke | start | reference | watch | shot | move X Y | click X Y | right X Y | ldown [shift|ctrl] | lup [shift|ctrl] | rdown | rup | wheel up|down|left|right | key KEYSYM | tap KEYSYM | keydown KEYSYM | keyup KEYSYM | logs | stop' >&2
+    echo 'Usage: ./agent.sh build | smoke | start | reference | watch | shot | move X Y | click X Y | right X Y | ldown [shift|ctrl] | lup [shift|ctrl] | rdown [shift] | rup [shift|late-shift] | minimize | restore | wheel up|down|left|right | key KEYSYM | tap KEYSYM | keydown KEYSYM | keyup KEYSYM | logs | stop' >&2
     exit 2
 }
 
@@ -102,7 +102,7 @@ case "${1:-}" in
             [[ -z "$current" ]] || break
             sleep 1
         done ;;
-    shot|move|click|right|ldown|lup|rdown|rup|wheel|key|tap|keydown|keyup|logs|stop) ;;
+    shot|move|click|right|ldown|lup|rdown|rup|minimize|restore|wheel|key|tap|keydown|keyup|logs|stop) ;;
     *) usage ;;
 esac
 
@@ -130,22 +130,37 @@ case "$1" in
             click) run xdotool click 1 ;;
             right) run xdotool click 3 ;;
         esac ;;
-    ldown|lup)
-        case "${2:-}" in
-            shift) mod=Shift_L ;;
-            ctrl) mod=Control_L ;;
-            '') mod='' ;;
+    ldown|lup|rdown|rup)
+        (( $# <= 2 )) || usage
+        case "$1:${2:-}" in
+            *:shift|rup:late-shift) mod=Shift_L ;;
+            l*:ctrl) mod=Control_L ;;
+            *:) mod='' ;;
             *) usage ;;
         esac
-        if [[ $1 == ldown ]]; then
+        button=1
+        if [[ $1 == r* ]]; then button=3; fi
+        if [[ $1 == *down ]]; then
             [[ -z $mod ]] || run xdotool keydown "$mod"
-            run xdotool mousedown 1
+            run xdotool mousedown "$button"
         else
-            run xdotool mouseup 1
+            if [[ ${2:-} == late-shift ]]; then run xdotool keydown "$mod"; fi
+            run xdotool mouseup "$button"
             [[ -z $mod ]] || run xdotool keyup "$mod"
         fi ;;
-    rdown) run xdotool mousedown 3 ;;
-    rup) run xdotool mouseup 3 ;;
+    minimize|restore)
+        # Only the tactical reference window inside this disposable X server.
+        win=$(run xdotool search --name '^Spellcross .*M01_01A$')
+        [[ $win =~ ^[0-9]+$ ]] || exit 1
+        if [[ $1 == minimize ]]; then
+            [[ $(run xdotool getactivewindow) == "$win" ]]
+            run timeout 5 xdotool windowminimize --sync "$win"
+            run xprop -id "$win" WM_STATE | grep -q 'window state: Iconic'
+        else
+            run xprop -id "$win" WM_STATE | grep -q 'window state: Iconic'
+            run timeout 5 xdotool windowactivate --sync "$win"
+            [[ $(run xdotool getactivewindow) == "$win" ]]
+        fi ;;
     wheel)
         case "${2:-}" in
             up) run xdotool click 4 ;;

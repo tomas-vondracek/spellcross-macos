@@ -48,8 +48,44 @@ MODES = {
     'tile250': '5272dff8a5efafcfbc9610352fd3d20d7c54f1978e151dbf5f64953e76d4bf43',
     'tile300': 'c4a0c2b22399afa02696e223c3949f59a9e0019733ecdaad8e38add069348cce',
 }
+MODES.update({
+    'captain': 'b3e97856c30a48e74449292d52ac5a592363400b0dfbb1ebcdb82b180c1ba17d',
+    'captain-move': '4ede422ca0dac90602402e43cada828f7565d9b181bf02fd6b5ed81881094110',
+    'dossier': '00d45790dd98b2292cb392cb471e81cb7a6c86d918aa76824182a89eb860012f',
+    'orc-card': 'd3e6b90aab5a8a4d26183bb714c76658be2299b46fefc1155ef9ee2158cc6630',
+})
+CARDS = {'dossier': '5 39 land', 'orc-card': '4 33 land'}
+# Hovering a unit highlights comparison stats in the selected company's HUD.
+CAPTAIN_HUD = ('44e1c2621c906495ef72503eb5cce7bec565f865e13c283f527116c378bde2b6',
+               'bd4e741ff03417abf63c76f77047c3fe20e9aec5febde692432f99a8cc0a8cf6')
+CARD_HUD = 'b0157665419c4ecd7451054af8a5de82c1451de53094c86ef0049243e70990a3'
+
+
+def expected_hud(mode, original, *, mac):
+    if mode in CARDS:
+        return CARD_HUD
+    if mode in ('captain', 'captain-move'):
+        return CAPTAIN_HUD[int(mac)]
+    if mode == 'moved' and not mac:
+        return '81f31b42279da1e29ab5c9f2f2571f1edc4b5e5574e4b7076cce38b1da8eb8a4'
+    return original
+
+
 # Commands are allowlisted here, never interpreted as shell input from an audit.
 EVENTS = {
+    'blur-a': (['restore'], ['blur']),
+    'captain': (['move', 144, 120], ['move', 49, 25]),
+    'rshift+': (['rdown', 'shift'], ['shift_rdown']),
+    'rshift-': (['rup', 'shift'], ['shift_rup']),
+    'release-shift': (['rup', 'late-shift'], ['shift_rup']),
+    'shift-five': (['move', 149, 120], ['shift_rdrag', 54, 25]),
+    'shift-six': (['move', 150, 120], ['shift_rdrag', 55, 25]),
+    'shift-back': (['move', 144, 120], ['shift_rdrag', 49, 25]),
+    'six': (['move', 150, 120], ['rdrag', 55, 25]),
+    'back': (['move', 144, 120], ['rdrag', 49, 25]),
+    'next-card': (['tap', 'Right'], ['key', '\uf703']),
+    'previous-card': (['tap', 'Left'], ['key', '\uf702']),
+    'close-card': (['tap', 'Escape'], ['key', '\x1b']),
     'slot1': (['tap', '1'], ['key', '1']),
     'slot2': (['tap', '2'], ['key', '2']),
     'pad1': (['tap', 'KP_1'], ['keypad', '1']),
@@ -102,8 +138,13 @@ def catalog(path=CATALOG):
                 held[action[0]] = action[:-1]
             elif action.endswith('-'):
                 require(held.pop(action[0], None) == action[:-1], 'orphan or mismatched release')
-            elif action in ('hold', 'drag'):
-                require('r' in held, 'button not held')
+            elif action == 'blur-a':
+                require(held == {'a': 'a'}, 'expected only A held before losing focus')
+                held.clear()
+            elif action == 'release-shift':
+                require(held.pop('r', None) == 'r', 'expected plain RMB press')
+            elif action in ('hold', 'drag', 'six', 'back', 'shift-five', 'shift-six', 'shift-back'):
+                require(held.get('r') == ('rshift' if action.startswith('shift-') else 'r'), 'wrong button gesture')
             elif action in ('box', 'short-box'):
                 require('l' in held, 'left button not held')
         require(not held and case['steps'] and case['steps'][-1][1] in ('normal', 'moved'), 'invalid case end')
@@ -178,7 +219,10 @@ def windows_session(out):
 
 def windows_run(out, cases):
     # A real move consumes AP. Give each such case its own fresh battle.
-    windows_batch(out, [c for c in cases if c['steps'][-1][1] == 'normal'])
+    # Wine may change the client height on restore. Exercise focus last so
+    # that subsequent dossiers cannot inherit a different aspect ratio.
+    idle = [c for c in cases if c['steps'][-1][1] == 'normal']
+    windows_batch(out, sorted(idle, key=lambda c: c['id'] == 'focus-recovery'))
     for case in cases:
         if case['steps'][-1][1] == 'moved':
             windows_batch(out / case['id'], [case])
@@ -187,16 +231,30 @@ def windows_run(out, cases):
 def windows_batch(out, cases):
     with windows_session(out) as (send, hud):
         for case in cases:
+            hud_offset = 0
             frame = send('move', 640, 410)
             require(measure(frame.crop(CANVAS))['mode'] == 'normal', 'wrong case entry')
             for i, (action, expected) in enumerate(case['steps']):
                 if action == 'hold':
                     time.sleep(.5)
+                if action == 'blur-a':
+                    # Observe the empty Wine desktop both before and after the
+                    # missing key-up. Compare the field only once restored.
+                    for args in [('minimize',), ('keyup', 'a')]:
+                        hidden = send(*args)
+                        hidden.save(out / f'{case["id"]}-{args[0]}.png')
+                        require(hidden.getbbox() is None, 'Wine window still visible during focus loss')
                 frame = send(*EVENTS[action][0])
                 frame.save(out / f'{case["id"]}-{i}.png')
                 observed = measure(frame.crop(CANVAS), expected == 'moved')
+                if action == 'blur-a' and observed['selection'] != hud:
+                    # Wine can reclaim the 20-row status bar after restoring.
+                    # Require the exact same 203x88 HUD, not a second baseline.
+                    hud_offset = 20
+                if hud_offset:
+                    observed.update(hudOffset=hud_offset, selection=rgb(frame, (330, 670, 533, 758)))
                 case['windows'].append(observed)
-                selection = '81f31b42279da1e29ab5c9f2f2571f1edc4b5e5574e4b7076cce38b1da8eb8a4' if expected == 'moved' else hud
+                selection = expected_hud(expected, hud, mac=False)
                 require(observed['mode'] == expected and observed['selection'] == selection,
                         f'{case["id"]} step {i} {action}: reference {observed}, expected {expected}')
 
@@ -211,9 +269,9 @@ def mac_run(app, out, case):
     pointer = [545, 315]
     for action, _ in case['steps']:
         event = EVENTS[action][1]
-        if event[0] in ('move', 'rdrag', 'ldrag'):
+        if event[0] in ('move', 'rdrag', 'shift_rdrag', 'ldrag'):
             pointer = event[1:]
-        if action in ('r+', 'r-') or event[0].endswith(('ldown', 'lup')):
+        if event[0].endswith(('rdown', 'rup', 'ldown', 'lup')):
             event = [event[0], *pointer]
         events.append([event])
     data = ''.join(json.dumps(dict(events=row, capture=1)) + '\n' for row in events)
@@ -256,7 +314,8 @@ def mac_run(app, out, case):
         current.update(orders=orders, cursor=row['cursor'], action=ui.get('action'), zoom=ui.get('zoom'),
                        group=group, members=members, selected=selected, accepted=all(r['ok'] for r in row['responses']),
                        sameTurn=all(now.get(k) == state[k] for k in ('phase', 'mission', 'turn')),
-                       unchanged=public == state and current['selection'] == hud)
+                       overlay=ui.get('overlay'), unit=ui.get('unit'),
+                       unchanged=public == state and current['selection'] == expected_hud(current['mode'], hud, mac=True))
         if i < 0:
             require(matches(current, 'normal') and orders and orders[0] == ('pan 396 197' if i == -2 else 'hover 545 315'),
                     f'wrong Mac entry: {current}')
@@ -269,6 +328,8 @@ def matches(observed, expected):
         return (observed['mode'] == expected and observed['accepted'] and observed['sameTurn'] and
                 observed['selected'] == [[6, 43, 47]] and observed['cursor'] == 'select' and
                 observed['action'] == 'select 6 43 land' and observed['orders'][-1:] == ['hover 150 100'])
+    if expected in CARDS and (observed['overlay'] != 'inspect' or observed['unit'] != CARDS[expected]):
+        return False
     if expected.startswith('tile') and not (
             observed['cursor'] == 'move' and observed['action'] == 'move 6 43' and
             observed['zoom'] == int(expected[4:]) and observed['orders'][-1:] == ['hover 150 100']):
@@ -287,8 +348,19 @@ def compare(case, paired):
         mac = case['mac'][i]
         required = []
         event = EVENTS[action][1]
-        if event[0] in ('move', 'rdrag', 'ldrag'):
+        if event[0] in ('move', 'rdrag', 'shift_rdrag', 'ldrag'):
             pointer = event[1:]
+        elif action == 'blur-a':
+            held.clear()
+            required = ['cancel_ranges']
+        elif action in ('rshift+', 'rshift-', 'release-shift'):
+            if action == 'release-shift':
+                held.remove('r')
+                required.append('held 000')
+            if expected in CARDS:
+                required.append(f'inspect {pointer[0]} {pointer[1]}')
+        elif action in ('next-card', 'previous-card', 'close-card'):
+            required = [{'next-card': 'next', 'previous-card': 'previous', 'close-card': 'dismiss'}[action]]
         elif action in ('slot1', 'pad1', 'slot2', 'leave', 'all'):
             required = ['group_all' if action == 'all' else 'group ' + ('0' if action == 'leave' else action[-1])]
         elif event[0].endswith(('ldown', 'lup')):

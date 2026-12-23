@@ -24,6 +24,7 @@ STEPS = {
     'inspect': step(['shiftright', 445, 96], capture=1),
     'enemy_text': step(['key', 'i'], capture=1),
     'turn_page': step(['key', '\uf703'], capture=1),
+    'rename_edge': step(['click', 536, 484]),
     'close_card': step(['click', 633, 484]),
     'card_double': step(['double', 633, 484]),
     'friendly': step(['move', 545, 275]),
@@ -198,6 +199,14 @@ def check_gestures(app):
         'burst': step(space, *([['key', 'm']] * 8), space, capture=1),
         'restored': step(space, capture=1),
         'saturated': step(*([['key', 'a']] * 16), capture=1),
+        'held-still': step(['keydown','a'], ['rdown',445,96], ['hold'], capture=1),
+        'lost-up': step(['missing_up'], ['hold'], capture=1),
+        'late-up': step(['shift_rup',445,96], ['keyup','a'], capture=1),
+        'lost-shift': step(['shift_rdown',445,96], ['missing_up'], ['hold'], ['shift_rup',445,96]),
+        'lost-left': step(['ldown',445,96], ['missing_up'], ['hold'], ['lup',445,96]),
+        'early-motion': step(['keydown','a'], ['rdown',445,96], ['move',445,96], capture=1),
+        'repress': step(['rdown',445,96], ['rdown',445,96], ['rup',445,96], capture=1),
+        'key-release': step(['keyup','a'], capture=1),
     })
     def orders(name):
         return [r['order'] for r in rows[name]['responses'] if not r['order'].startswith('hover ')]
@@ -214,9 +223,16 @@ def check_gestures(app):
         'press': ['held 001'], 'camera': ['pan 96 0', 'held 000'], 'zoom': ['held 100', 'zoom_in'],
         'release': ['held 000'], 'orphan': ['held 100', 'cancel_ranges'],
         'blur': ['held 010', 'cancel_ranges'], 'clear': [],
+        'held-still': ['held 001','held 101'], 'lost-up': ['cancel_right 01'],
+        'late-up': ['held 000'], 'lost-shift': [], 'lost-left': [],
+        'early-motion': ['held 001', 'held 101', 'cancel_right 01'],
+        'repress': ['held 101', 'cancel_right 01', 'held 101', 'held 001'], 'key-release': ['held 000'],
     }.items():
         require(orders(name) == expected, f'{name}: {orders(name)}')
     require(field('normal-down') != field('idle') == field('normal-up') == field('drag-up'), 'RMB on enemy')
+    require(field('held-still') == field('normal-down') and field('lost-up') == field('attack') and
+            field('early-motion') == field('repress') == field('attack') and
+            field('late-up') == field('key-release') == field('idle'), 'lost-up recovery did not preserve the held key')
     require(field('attack') == field('burst') != field('restored'), 'Space lost a queued release')
     require(field('restored') == field('saturated') and orders('saturated')[-1] == 'held 000',
             'queue saturation lost the last release')
@@ -378,6 +394,9 @@ def check(app, evidence=False):
         require(ui['overlay'] == 'inspect' and ui['unit'] == '4 33 land' and 'Orkové' in results[name]['status'],
                 f'{name}: incorrect enemy information: {ui}')
     require(results['turn_page']['responses'][-1]['ui']['unit'] == '5 39 land', 'next dossier')
+    require(results['rename_edge']['responses'][-1]['ui']['overlay'] == 'inspect', 'Rename activated Go To')
+    require(all('ap' not in u and 'shots' not in u for u in results['inspect']['state']['units']
+                if u['side'] == 'enemy'), 'dossier stats leaked into player state')
     for name, panel in [('roster', 'roster'), ('leave', 'leave'), ('options', 'settings')]:
         require(results[name]['responses'][-1]['ui']['overlay'] == panel, f'{name}: wrong overlay')
     for name in ('double', 'card_double', 'blocked', 'report_blocked', 'margin', 'full_margin'):

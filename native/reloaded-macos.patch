@@ -1,10 +1,12 @@
 diff --git a/docs/legal/CHANGES.md b/docs/legal/CHANGES.md
-index 8df9e48c906868ab4a02cf1e735c29a0e90c603e..14501daa5b59ac4d7a4a5b1e027dcb39276e2e75 100644
+index 8df9e48c906868ab4a02cf1e735c29a0e90c603e..68cd063402c4cd03ddd5c11f155afa00bdb6db46 100644
 --- a/docs/legal/CHANGES.md
 +++ b/docs/legal/CHANGES.md
-@@ -1,5 +1,43 @@
+@@ -1,5 +1,45 @@
  # Changes to Covered Code
  
++- 2026-12-23: Independent macOS dossier parity derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Restore the original statistics panel for visible enemy units in the native dossier. Retain the research gate for descriptions and the separate player protocol's visibility restrictions.
++
 +- 2026-12-23: Independent macOS training controls derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Share the original English Basic tutorial guide with the native session; deliver text and camera callbacks without a wx window.
 +
 +- 2026-12-23: Independent macOS media integration derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Route optional retail sample events and strategic movies to a native presentation adapter without opening replay audio devices or consuming gameplay randomness.
@@ -2076,7 +2078,7 @@ index faa90dc100087884264b86de290b3c42f59bdf02..fa4119de3cc82b360cb28df0da7d69cd
  
  void StrategicLevelFrame::CompletePendingUnitOperation(size_t unitIndex)
 diff --git a/spellcross-remaster-main/source/forms/tactical_unit_info.h b/spellcross-remaster-main/source/forms/tactical_unit_info.h
-index 78cc1cce02954c210e19b137ae1064b355ab5e08..6a99da72a9a934f047958f5f293827db50be2848 100644
+index 78cc1cce02954c210e19b137ae1064b355ab5e08..7944c8e00335d39c2f0b1cf2e374377bcef2c0b3 100644
 --- a/spellcross-remaster-main/source/forms/tactical_unit_info.h
 +++ b/spellcross-remaster-main/source/forms/tactical_unit_info.h
 @@ -40,6 +40,14 @@
@@ -2183,18 +2185,7 @@ index 78cc1cce02954c210e19b137ae1064b355ab5e08..6a99da72a9a934f047958f5f293827db
          }
          catch (...) { /* Corrupt/missing optional picture does not crash the battle. */ }
      }
-@@ -372,6 +384,10 @@ private:
-         add(wxString::Format(czech ? L"   Mrtví: %d" : L"   Dead: %d",
-             std::max(0, unit->unit->cnt - unit->man - unit->wounded)));
- 
-+#ifdef SPELLCROSS_SILENT_REPLAY
-+        // Windowless inspection is restricted to public enemy information.
-+        if (unit->is_enemy) return;
-+#endif
-         add(czech ? L"Akční body:" : L"Action points:");
-         add(wxString::Format(czech ? L"   Aktuální: %d" : L"   Current: %d", unit->action_points));
-         add(wxString::Format(czech ? L"   Maximální: %d" : L"   Maximum: %d", unit->GetMaxAP()));
-@@ -444,6 +460,7 @@ private:
+@@ -444,6 +456,7 @@ private:
                  AppendWrapped(m_statsLines, wxString(L"   ") + DecodeText(label), kTextW);
      }
  
@@ -2202,7 +2193,7 @@ index 78cc1cce02954c210e19b137ae1064b355ab5e08..6a99da72a9a934f047958f5f293827db
      // COMMON.FS .ICO/.BTN graphics are used by several UIs with different
      // palettes. The tactical INFO palette is PALETA.NRM from INFO.FS; using
      // map_pal here turns original grey buttons neon green/magenta.
-@@ -808,4 +825,5 @@ private:
+@@ -808,4 +821,5 @@ private:
          default: ev.Skip(); break;
          }
      }

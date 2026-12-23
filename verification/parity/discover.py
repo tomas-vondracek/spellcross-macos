@@ -17,6 +17,8 @@ FAMILIES = {
     'range': ['tactical_range_input.h'],
     'wheel': ['tactical_zoom.h'],
     'selection': ['tactical_box_selection.h', 'tactical/map_selection.cpp'],
+    'inspection': ['tactical_box_selection.h', 'main.cpp', 'application/main_mission_flow.cpp',
+                   'forms/tactical_unit_info.h'],
 }
 FIELDS = {'id', 'windows_handler', 'windows_line', 'mac_handler', 'expected', 'suspected_difference'}
 
@@ -28,7 +30,8 @@ def prepare(family):
         data = subprocess.check_output(['git', '-C', ref.ENGINE, 'show',
                                         f'{SOURCE}:spellcross-remaster-main/source/{name}'])
         files['windows-' + Path(name).name] = data
-    for name in ('Spellcross.m', 'desktop.cpp', 'ui_probe.h'):
+    extra = ('dossier.h', 'overlays.h') if family == 'inspection' else ()
+    for name in ('Spellcross.m', 'desktop.cpp', 'ui_probe.h', *extra):
         files['mac-' + name] = (ref.ROOT / 'native/mac' / name).read_bytes()
     for name, data in files.items():
         (folder / name).write_bytes(data)

@@ -345,7 +345,8 @@ static BOOL cameraOrder(NSString *order) {
     BOOL _preciseWheel;
     NSString *_wheelAnchor;
     BOOL _rightPressed, _rightDragged, _rangeInput, _cameraInput;
-    unsigned _held;
+    unsigned _held, _missingButtonSamples;
+    BOOL _checkingButtons;
     NSMutableArray<NSString *> *_pendingInputs; // range, camera and group transitions in delivery order
     NSString *_queuedOrder, *_lastHover, *_normalStatus;
     NSDictionary<NSString *, NSCursor *> *_cursors;
@@ -381,6 +382,29 @@ static BOOL cameraOrder(NSString *order) {
     if (_selecting) self.needsDisplay = YES;
     _leftPending = _selecting = NO;
 }
+- (NSUInteger)pressedButtons { return NSEvent.pressedMouseButtons; }
+- (void)watchButtons {
+    // Like Reloaded's missing-up watchdog, poll only during a gesture. A
+    // single physical sample can precede AppKit delivery of a normal up.
+    if (_checkingButtons || (!_leftPending && !_rightPressed) || _finished) return;
+    _checkingButtons = YES;
+    __weak Battlefield *view = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 100 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{
+        [view checkButtons];
+    });
+}
+- (void)checkButtons {
+    _checkingButtons = NO;
+    if ((!_leftPending && !_rightPressed) || _finished) return;
+    NSUInteger buttons = [self pressedButtons];
+    BOOL missing = (_leftPending && !(buttons & 1)) || (_rightPressed && !(buttons & 2));
+    _missingButtonSamples = missing ? _missingButtonSamples + 1 : 0;
+    if (_missingButtonSamples >= 4) { // missing continuously for at least 300 ms
+        [self cancelLeft];
+        [self cancelRight];
+        [self trackPointer];
+    } else [self watchButtons];
+}
 - (void)discardCameraInput {
     [self cancelLeft];
     _wheelAnchor = nil;
@@ -403,7 +427,7 @@ static BOOL cameraOrder(NSString *order) {
     if (changed) {
         _queuedOrder = nil;
         [self discardCameraInput];
-        if (_rightPressed) [self cancelRanges];
+        [self cancelRight];
     }
     [super setFrameSize:size];
     if (changed && _phase) [self trackPointer];
@@ -501,7 +525,7 @@ static BOOL cameraOrder(NSString *order) {
     [self cancelLeft];
     // A non-drag motion after an interrupted gesture is not a right-up: it
     // must not inspect the new tile or satisfy a tutorial release gate.
-    if (_rightPressed) [self cancelRanges];
+    [self cancelRight];
     [self trackPointer];
 }
 - (void)mouseEntered:(NSEvent *)event { [self trackPointer]; }
@@ -666,7 +690,8 @@ static BOOL cameraOrder(NSString *order) {
         if (![order isEqual:@"dismiss"] && ![order isEqual:@"accept"] && ![order hasPrefix:@"click "]) return;
         if (_busy) { _skipMovie = _movieScene; return; }
     }
-    BOOL range = [order hasPrefix:@"held "] || [order isEqual:@"cancel_ranges"] || [order isEqual:@"range"];
+    BOOL range = [order hasPrefix:@"held "] || [order hasPrefix:@"cancel_right "] ||
+                 [order isEqual:@"cancel_ranges"] || [order isEqual:@"range"];
     BOOL hover = [order hasPrefix:@"hover "];
     BOOL camera = cameraOrder(order);
     BOOL group = [order hasPrefix:@"group "] || [order isEqual:@"group_all"] || [order hasPrefix:@"box "];
@@ -726,6 +751,8 @@ static BOOL cameraOrder(NSString *order) {
         if (_queuedOrder || [self groupPending] || (_busy && !_hovering && !_rangeInput && !_cameraInput)) return;
         _leftStart = _leftCurrent = p;
         _leftPending = YES;
+        _missingButtonSamples = 0;
+        [self watchButtons];
         return;
     }
     if (!_overview && !_overlay.length && (_inspecting || ([_phase isEqual:@"strategy"] &&
@@ -765,6 +792,13 @@ static BOOL cameraOrder(NSString *order) {
     return [_phase isEqual:@"player"] && !_overview && !_overlay.length && !_queuedOrder && ![self groupPending] &&
         _pendingInputs.count < 24 && (!_busy || _hovering || _rangeInput || _cameraInput);
 }
+- (void)cancelRight {
+    _rightPressed = NO;
+    if (!(_held & RangeRight)) return;
+    _held &= ~RangeRight;
+    [self send:_held ? [NSString stringWithFormat:@"cancel_right %d%d", !!(_held & RangeMove), !!(_held & RangeAttack)]
+                     : @"cancel_ranges"];
+}
 - (void)cancelRanges {
     _rightPressed = NO;
     if (!_held) return;
@@ -787,17 +821,22 @@ static BOOL cameraOrder(NSString *order) {
     if (!hit) return;
     if ([_phase isEqual:@"strategy"]) { [self send:[@"secondary" stringByAppendingString:[hit substringFromIndex:5]]]; return; }
     if (![self canPreview]) return;
-    if (_rightPressed) [self cancelRanges];
+    [self cancelRight];
     _rightStart = p;
     _rightPressed = YES;
     _rightDragged = NO;
+    _missingButtonSamples = 0;
+    [self watchButtons];
     [self setRangeInput:RangeRight down:!_group && !_inspecting && !(event.modifierFlags & NSEventModifierFlagShift)];
 }
 - (void)rightMouseDragged:(NSEvent *)event {
     if (!_rightPressed) return;
     _cancelledBox = NO;
     NSPoint p = [self convertPoint:event.locationInWindow fromView:nil];
-    if (fabs(p.x - _rightStart.x) >= 6 || fabs(p.y - _rightStart.y) >= 6) _rightDragged = YES;
+    // Reloaded latches a drag only for a press that did not start a range
+    // preview. Shift added during a preview still inspects the release tile.
+    if (!(_held & RangeRight) && (fabs(p.x - _rightStart.x) >= 6 || fabs(p.y - _rightStart.y) >= 6))
+        _rightDragged = YES;
     [self trackPointer];
 }
 - (void)rightMouseUp:(NSEvent *)event {
