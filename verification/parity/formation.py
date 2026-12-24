@@ -140,6 +140,10 @@ def matches(mac, action, mode):
         return mac['overlay'] == 'inspect' and mac['unit'] == CARDS[mode]
     if action in ('l+', 'rshift+'):
         return mac['cursor'] == ('move' if action == 'l+' else 'select')
+    if mode == 'squad':
+        # (545,315) is in fog. A populated formation can aim there, but
+        # hover must not publish the hidden command point or an occupant.
+        return mac['cursor'] == 'move' and mac['action'] == mac['unit'] == ''
     if mode in ('aim', 'reserve'):
         return mac['cursor'] == 'move' and mac['action'] == 'group_move 10 47'
     if mode == 'march' or mode.endswith('-hover'):

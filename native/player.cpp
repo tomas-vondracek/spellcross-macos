@@ -75,7 +75,23 @@ struct Order {
 struct Observation {
     std::string json;
     std::vector<Order> actions;
+    bool canMarch = false;
 };
+
+// Reloaded accepts a formation command point before looking for a path.
+// Resolve just this one private order; never enumerate unseen tiles or
+// consult their terrain, reachability or occupants to decide eligibility.
+bool fogMarch(SpellMap& map, const std::string& line, Order& order) {
+    std::istringstream input(line);
+    std::string verb;
+    int x, y;
+    if (!(input >> verb >> x >> y) || (verb != "group_move" && verb != "reserve_move") ||
+        x < 0 || x >= map.x_size || y < 0 || y >= map.y_size ||
+        line != verb + ' ' + std::to_string(x) + ' ' + std::to_string(y) ||
+        map.unit_view->view.at(map.ConvXY(x,y)) >= 2) return false;
+    order = {line, verb == "group_move" ? Kind::GroupMove : Kind::ReserveMove, MapXY(x,y)};
+    return true;
+}
 
 // Report the same counts and next label as the tactical report, never event
 // positions, trigger IDs, scripted actions or the rest of the mission script.
@@ -216,6 +232,7 @@ Observation observe(SpellMap& map, bool allowRetreat, bool desktop, bool afterAt
         }
         out << '}';
     }
+    result.canMarch = group && hasMembers && !blockedMember;
     out << "],\"tiles\":[";
     first = true;
     for (int y = 0; y < map.y_size; ++y) for (int x = 0; x < map.x_size; ++x) {
@@ -230,7 +247,7 @@ Observation observe(SpellMap& map, bool allowRetreat, bool desktop, bool afterAt
         if (group) {
             // Advertise command points, not individual destinations. The
             // engine sorts and replans the formation as each member moves.
-            if (hasMembers && !blockedMember && sight[index] >= 2) {
+            if (result.canMarch && sight[index] >= 2) {
                 const auto point = std::to_string(x) + ' ' + std::to_string(y);
                 result.actions.push_back({"group_move " + point, Kind::GroupMove, pos});
                 result.actions.push_back({"reserve_move " + point, Kind::ReserveMove, pos});
@@ -355,7 +372,9 @@ bool PlayBattle(SpellMap& map, const ReplayAdvance& advance, bool campaign,
         };
         if (translate) {
             auto* before = map.GetSelectedUnit();
-            line = translate(line, [&](const auto& text) { return findOrder(text) != state.actions.end(); });
+            line = translate(line, [&](const auto& text) {
+                return text == "march_point" ? state.canMarch : findOrder(text) != state.actions.end();
+            });
             // Switching air/ground preference can select the other friendly layer.
             if (before != map.GetSelectedUnit() || (desktopChannel && desktopChannel->selectionChanged))
                 state = observe(map, bool(retreat), true);
@@ -364,8 +383,12 @@ bool PlayBattle(SpellMap& map, const ReplayAdvance& advance, bool campaign,
         if (!ok) {
             // Exact membership prevents malformed coordinates, hidden target
             // probes and arbitrary commands from reaching the engine.
-            const auto it = findOrder(line);
-            ok = it != state.actions.end() && dispatch(map, *it, advance, retreat);
+            const auto found = findOrder(line);
+            const Order* it = found == state.actions.end() ? nullptr : &*found;
+            Order march{};
+            if (!it && desktopChannel && desktopChannel->resolvedMarch && state.canMarch && fogMarch(map, line, march))
+                it = &march;
+            ok = it && dispatch(map, *it, advance, retreat);
             const bool selection = ok && (it->kind == Kind::Select || it->kind == Kind::Member || it->kind == Kind::Focus);
             if (ok && translate && !selection && it->kind != Kind::Retreat)
                 map.FinishDesktopNotifications();

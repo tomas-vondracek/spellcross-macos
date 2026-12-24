@@ -255,16 +255,23 @@ struct Viewport {
         if (!tile.IsSelected()) return {};
         // RenderHUD also reads live destructible health at the cursor. Never
         // feed it a tile that is only remembered under fog.
-        if (highlight && map.unit_view->view.at(map.ConvXY(tile.x, tile.y)) >= 2) *highlight = tile;
+        const bool visible = map.unit_view->view.at(map.ConvXY(tile.x, tile.y)) >= 2;
+        if (highlight && visible) *highlight = tile;
         const auto pos = std::to_string(tile.x) + ' ' + std::to_string(tile.y);
         if (map.IsGroupMode() && gesture != "inspect") {
             const bool airOnly = gesture == "group_air";
+            const auto move = (gesture == "group_reserve" ? "reserve_move " : "group_move ") + pos;
+            if (!visible) {
+                // Never query occupants or disclose a command point on blind hover.
+                if (airOnly || !allowed("march_point")) return {};
+                const bool commit = gesture == "click" || gesture == "group_reserve";
+                return {commit ? move : "","move",{}};
+            }
             if (auto* own = map.GetGroupCursorUnit(airOnly)) {
                 const auto target = pos + (own->unit->isAir() ? " air" : " land");
                 const auto toggle = "member " + target;
                 return allowed(toggle) && !own->hide ? Hit{toggle,"select",target} : Hit{};
             }
-            const auto move = (gesture == "group_reserve" ? "reserve_move " : "group_move ") + pos;
             return !airOnly && allowed(move) ? Hit{move,"move",{}} : Hit{};
         }
         auto* unit = map.GetCursorUnit();
@@ -1017,6 +1024,7 @@ int RunDesktop(const std::vector<std::wstring>& args) {
         driver.tactical = [&](const std::string& line, const CanOrder& allowed) {
             view.selectionJournal.clear();
             auto order = view.translate(map,advance,line,allowed);
+            driver.resolvedMarch = slots.replaying || line.starts_with("click ") || line.starts_with("group_reserve ");
             driver.selectionChanged = !view.selectionJournal.empty();
             slots.pending = driver.selectionChanged ? view.selectionJournal : order;
             return order;

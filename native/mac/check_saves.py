@@ -73,6 +73,16 @@ def check(app):
                 ui[11]['responses'][0]['ui']['panel']=='saved', 'missing overwrite confirmation')
         require(run(['observe','restore 2'])[1]['state']==a[1], 'wrong overwritten slot')
         check_groups(go)
+        # A translated click must not authorize the next raw pipe command.
+        hidden = ['group_move 13 54', 'reserve_move 13 54', 'march_point']
+        rows = run(['observe', 'group 1', 'click 545 275', *hidden, 'store 3'])
+        squad = rows[2]['state']
+        require(rows[2]['ok'] and any(u.get('member') for u in squad['units']) and
+                not any((x,y) == (13,54) for x,y,*_ in squad['tiles']) and
+                all(not r['ok'] and r['state'] == squad for r in rows[3:-1]) and rows[-1]['ok'],
+                'raw order bypassed visible formation actions')
+        journal = (folder/'slot-3.scmac').read_text().splitlines()
+        require(not set(hidden).intersection(journal), 'rejected command entered journal')
         slot = folder / 'slot-1.scmac'
         data = slot.read_bytes()
         require(data.startswith(b'SC-MAC-1 CZ 197 original\n'), 'wrong slot format')

@@ -318,16 +318,32 @@ def windows_batch(out, cases):
                         f'{case["id"]} step {i} {action}: reference {observed}, expected {expected}')
 
 
-def mac_frames(app, out, name, inputs, *, english=False, menu_moves=(), samples=True, retail=False):
-    from PIL import Image
-
+def mac_probe(app, cwd, steps, *, edition=None, samples=True):
     exe = app.resolve() / 'Contents/MacOS/Spellcross'
     launcher = exe.read_bytes()
     require(b'--ui-probe\0' in launcher, 'launcher lacks offscreen probe')
+    env = {}
+    if edition:
+        require(b'SC_TEST_EDITION' in launcher and (Path(cwd) / '.disposable').is_file(),
+                'edition probe requires isolated slots')
+        env.update(SC_TEST_SLOT_ROOT=str(Path(cwd).resolve()), SC_RETAIL='1', SC_TEST_EDITION=edition)
+        if not samples:
+            require(b'SC_TEST_NO_SAMPLES' in launcher, 'launcher lacks no-sample control')
+            env['SC_TEST_NO_SAMPLES'] = '1'
+    data = ''.join(json.dumps(step) + '\n' for step in steps)
+    run = subprocess.run([exe, '--ui-probe'], input=data.encode(), stdout=subprocess.PIPE,
+                         env=env, cwd=cwd, timeout=90, check=True)
+    lines = run.stdout.splitlines()
+    require(len(lines) == len(steps), 'incomplete probe')
+    return [json.loads(line) for line in lines]
+
+
+def mac_frames(app, out, name, inputs, *, english=False, menu_moves=(), samples=True, retail=False):
+    from PIL import Image
+
     # Align the centered fixture with the New Game camera (400,1100).
     events = [['pan', 396, 197], ['move', 545, 315]]
     if english or retail:
-        require(b'SC_TEST_EDITION' in launcher, 'launcher lacks edition probe')
         events[:0] = [['move', x-95, y-95] for x, y in menu_moves] + [
             ['click', 525, 265 if english else 312], ['key', '\r']]
     start = len(events)
@@ -338,21 +354,11 @@ def mac_frames(app, out, name, inputs, *, english=False, menu_moves=(), samples=
         if len(event) == 1 and event[0].endswith(('rdown', 'rup', 'ldown', 'lup')):
             event = [event[0], *pointer]
         events.append(event)
-    data = ''.join(json.dumps(dict(events=[event], capture=1)) + '\n' for event in events)
+    steps = [dict(events=[event], capture=1) for event in events]
     with tempfile.TemporaryDirectory(dir=out) as cwd:
-        env = {}
-        if english or retail:
-            (Path(cwd) / '.disposable').touch()
-            env.update(SC_TEST_SLOT_ROOT=cwd, SC_RETAIL='1', SC_TEST_EDITION='en' if english else 'cz')
-            if not samples:
-                require(b'SC_TEST_NO_SAMPLES' in launcher, 'launcher lacks no-sample control')
-                env['SC_TEST_NO_SAMPLES'] = '1'
-        run = subprocess.run([exe, '--ui-probe'], input=data.encode(), stdout=subprocess.PIPE,
-                             env=env, cwd=cwd, timeout=90, check=True)
-    lines = run.stdout.splitlines()
-    require(len(lines) == len(events), 'incomplete probe')
-    for i, line in enumerate(lines, -start):
-        row = json.loads(line)
+        (Path(cwd) / '.disposable').touch()
+        rows = mac_probe(app, cwd, steps, edition='en' if english else 'cz' if retail else None, samples=samples)
+    for i, row in enumerate(rows, -start):
         png = base64.b64decode(row.pop('png'), validate=True)
         (out / f'{name}-{i}.png').write_bytes(png)
         with Image.open(io.BytesIO(png)) as image:

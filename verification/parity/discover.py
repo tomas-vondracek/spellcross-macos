@@ -18,6 +18,8 @@ FAMILIES = {
     'wheel': ['tactical_zoom.h'],
     'selection': ['tactical_box_selection.h', 'tactical/map_selection.cpp'],
     'formation': ['tactical/map_selection.cpp', 'map.cpp'],
+    'contact': ['tactical/map_selection.cpp', 'tactical/map_tick.cpp', 'tactical/map_reaction_fire.cpp',
+                'tactical_reaction_fire_rules.h', 'map.cpp'],
     'inspection': ['tactical_box_selection.h', 'main.cpp', 'application/main_mission_flow.cpp',
                    'forms/tactical_unit_info.h'],
 }
@@ -34,8 +36,11 @@ def prepare(family):
     extra = ('dossier.h', 'overlays.h') if family == 'inspection' else ()
     for name in ('Spellcross.m', 'desktop.cpp', 'ui_probe.h', *extra):
         files['mac-' + name] = (ref.ROOT / 'native/mac' / name).read_bytes()
-    if family == 'formation':
+    if family in ('formation', 'contact'):
         files['mac-player.cpp'] = (ref.ROOT / 'native/player.cpp').read_bytes()
+    if family == 'contact':
+        files['mac-slots.h'] = (ref.ROOT / 'native/mac/slots.h').read_bytes()
+        files['mac-tactical_replay.cpp'] = (ref.ENGINE / 'source/tactical_replay.cpp').read_bytes()
     for name, data in files.items():
         (folder / name).write_bytes(data)
     record = dict(family=family, windows=SOURCE, files={name: ref.digest(folder/name) for name in files})

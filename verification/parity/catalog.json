@@ -71,7 +71,7 @@
   "backlog": [
     {"id":"pointer-capture-loss", "lines":"291-330,761", "note":"Real macOS focus and mouse capture loss; the windowless probe simulates responder loss."},
     {"id":"stacked-selection", "lines":"639-646", "note":"Opposing air/ground picks require a stacked fixture."},
-    {"id":"group-interruption", "lines":"639-646,1155-1195", "note":"Escape stops a live formation and survives reload. Check reaction fire during interruption, blocked members and destinations beyond current sight."},
-    {"id":"opening-experience", "lines":"spell_units.cpp:1523", "note":"Retail starts use the Windows stream. Extend first-shot controls to longer live fights, delayed ambient events, busy audio channels and reaction fire."}
+    {"id":"group-interruption", "lines":"639-646,1155-1195", "note":"Blind formation orders and first contact have paired field/HUD checks in parity.contact. Check blocked members, solo movement in remembered terrain and Escape during a defensive volley."},
+    {"id":"opening-experience", "lines":"spell_units.cpp:1523", "note":"Second enemy turn after HUD end-turn and reserve_move 14 53: Orc casualties differ across live clients. Isolate elapsed ambient draws, busy channels and reaction timing. The parity.contact turn-2 reaction at 14 55 checks Mac restoration only."}
   ]
 }

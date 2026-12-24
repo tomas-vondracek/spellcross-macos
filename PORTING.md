@@ -21,6 +21,14 @@ Keep live and diagnostic randomness separate. A new retail child starts from the
 
 Use separate `CZ` and `EN` save roots and edition-specific headers. Prepare a second engine before changing edition or restoring a slot. Candidate loads validate the saved observation and random streams before replacing the running game. Never write into a signed bundle. A portable build omits the diagnostic Windows save and the retail archives; it still needs upstream auxiliary files, attribution and a distribution review.
 
+## Formation destinations and fog
+
+A group click gives Reloaded a command point, not a promise that a member can reach it. The Mac desktop previously looked up every click in the player’s visible action list. That rejected blind marches before `SpellMap::MoveUnit` could plan them.
+
+Keep `Observation::actions` limited to visible formation destinations. `Viewport::pick` checks group eligibility without consulting occupants on unseen tiles. Blind hover returns a move cursor with no action, unit or live HUD highlight. For a committed desktop click or slot replay only, `PlayBattle` can resolve one canonical, in-bounds `group_move` or `reserve_move` outside current sight. Raw pipe orders still require exact advertised membership. Save the resolved map point so camera changes cannot affect restoration.
+
+`StartNextGroupMove` owns ordering, terrain costs, blockers and replanning. `InterruptPlayerMovementOnContact` can stop a march without any shot. Verify defensive fire separately from the contact stop using the private queue and reaction counter.
+
 ## Interrupting an active order
 
 `Battlefield` normally waits for `SpellEngine` to finish one order before sending another. That made Escape ineffective during a formation march: dropping it lost the input, while queueing it would let every company finish first.

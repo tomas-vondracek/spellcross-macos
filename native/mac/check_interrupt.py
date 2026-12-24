@@ -15,15 +15,16 @@ def positions(state):
     return {u['name']: (u['x'], u['y'], u['ap']) for u in state['units'] if u['side'] == 'friendly'}
 
 
-def check(app, reserve, immediate):
+def check(app, reserve, immediate, blind=False):
     with tempfile.TemporaryDirectory(prefix='Spellcross march ') as tmp:
         root = Path(tmp)
         (root / '.disposable').touch()
-        release = ['alt_lup' if reserve else 'lup', 545, 270]
+        point, destination = ((940,460), ['13','54']) if blind else ((545,270), ['10','47'])
+        release = ['alt_lup' if reserve else 'lup', *point]
         escape = ['key', '\x1b']
         events = dict(new=step(['click', 525, 265]), brief=step(['key', '\r']),
                       align=step(['pan', 396, 197]), group=step(['key', '1']), all=step(['altkey', 'a']),
-                      target=step(['move', 545, 270]), down=step(['ldown', 545, 270]),
+                      target=step(['move', *point]), down=step(['ldown', *point]),
                       stop=step(release, *([] if immediate else [['hold60']]), escape),
                       away=step(['move', 545, 315]), slots=step(['key', 'k']), save=step(['click', 540, 277]))
         # The saved camera is deliberately not replayed. Center both views on
@@ -42,7 +43,7 @@ def check(app, reserve, immediate):
         require(all(r['ok'] for row in rows.values() for r in row['responses']), 'rejected input')
         records = [line.split() for line in (root / 'slot-1.scmac').read_text().splitlines()
                    if line.startswith('interrupted ')]
-        require(len(records) == 1 and records[0][2:] == ['reserve_move' if reserve else 'group_move', '10', '47']
+        require(len(records) == 1 and records[0][2:] == ['reserve_move' if reserve else 'group_move', *destination]
                 and (int(records[0][1]) == 0) == immediate, 'interruption missing from slot')
         restored = run(app, root, dict(load=step(['click', 525, 313]), **follow), edition='en')
         require(restored['load']['responses'][0]['ui']['panel'] == 'loaded' and
@@ -57,7 +58,13 @@ def check(app, reserve, immediate):
             # stop itself, and the original child must still accept input.
             slot = root / 'slot-1.scmac'
             header, _, body = slot.read_bytes().split(b'\n', 2)
-            body = body.replace(b'interrupted 0 ', b'interrupted 999999 ', 1)
+            # The same tile with a noncanonical spelling would otherwise
+            # reproduce the exact tick-zero state and pass the final check.
+            if blind:
+                require(b'reserve_move 13 54\n' in body, 'missing blind destination')
+                body = body.replace(b'reserve_move 13 54\n', b'reserve_move 013 54\n', 1)
+            else:
+                body = body.replace(b'interrupted 0 ', b'interrupted 999999 ', 1)
             checksum = 14695981039346656037
             for byte in body:
                 checksum = ((checksum ^ byte) * 1099511628211) & ((1 << 64)-1)
@@ -67,7 +74,7 @@ def check(app, reserve, immediate):
                 hud=step(['move',685,580]),
                 idle=step(['wheel',0,1], ['click',545,270], escape),
                 recall=step(['key','1']), hover=step(['move',545,271], ['alt',545,270], escape)), edition='en')
-            require(queued['bad']['responses'][0]['ui']['panel'] == 'load_failed', 'unreachable stop loaded')
+            require(queued['bad']['responses'][0]['ui']['panel'] == 'load_failed', 'invalid interruption loaded')
             for k in ('idle','hover'):
                 orders = [r['order'] for r in queued[k]['responses']]
                 require('group 0' in orders and not any(o.startswith(('click ', 'group_reserve ')) for o in orders)
@@ -79,3 +86,4 @@ def check(app, reserve, immediate):
 if __name__ == '__main__':
     for reserve, immediate in ((False, True), (False, False), (True, False)):
         check(Path(sys.argv[1]), reserve, immediate)
+    check(Path(sys.argv[1]), reserve=True, immediate=True, blind=True)

@@ -124,6 +124,7 @@ def build(app, *, portable=False):
     if (resources / 'en').exists():
         run(sys.executable, '-B', HERE / 'check_editions.py', app)
         run(sys.executable, '-B', HERE / 'check_interrupt.py', app)
+        subprocess.run([sys.executable, '-B', '-m', 'verification.parity.contact', app], cwd=ROOT, check=True)
         subprocess.run([sys.executable, '-B', '-m', 'verification.parity.audit', app, '--english'], cwd=ROOT, check=True)
         subprocess.run([sys.executable, '-B', '-m', 'verification.parity.experience', app, '--mac-only'],
                        cwd=ROOT, check=True)
