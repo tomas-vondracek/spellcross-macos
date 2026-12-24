@@ -52,6 +52,27 @@ def check(app, reserve, immediate):
                 not rows['leave']['state'].get('group') and
                 positions(rows['march']['state']) == positions(rows['leave']['state']) != after,
                 f'late Escape or stale stop changed the next march: {rows["march"]["state"].get("phase")}')
+        if immediate:
+            # Keep the checksum valid so replay must reject the unreachable
+            # stop itself, and the original child must still accept input.
+            slot = root / 'slot-1.scmac'
+            header, _, body = slot.read_bytes().split(b'\n', 2)
+            body = body.replace(b'interrupted 0 ', b'interrupted 999999 ', 1)
+            checksum = 14695981039346656037
+            for byte in body:
+                checksum = ((checksum ^ byte) * 1099511628211) & ((1 << 64)-1)
+            slot.write_bytes(b'\n'.join((header, str(checksum).encode(), body)))
+            queued = run(app, root, dict(bad=step(['click',525,313]),
+                **{k:events[k] for k in ('new','brief','align','group','all')},
+                hud=step(['move',685,580]),
+                idle=step(['wheel',0,1], ['click',545,270], escape),
+                recall=step(['key','1']), hover=step(['move',545,271], ['alt',545,270], escape)), edition='en')
+            require(queued['bad']['responses'][0]['ui']['panel'] == 'load_failed', 'unreachable stop loaded')
+            for k in ('idle','hover'):
+                orders = [r['order'] for r in queued[k]['responses']]
+                require('group 0' in orders and not any(o.startswith(('click ', 'group_reserve ')) for o in orders)
+                        and not queued[k]['state'].get('group') and positions(queued[k]['state']) == START,
+                        f'{k}: queued march survived Escape: {orders}')
         print('PASS:', *records[0], after, 'restore and continuation')
 
 
