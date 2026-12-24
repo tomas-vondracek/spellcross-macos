@@ -176,14 +176,31 @@ def measure(canvas, moved=False):
 
 
 def opening_overlay(frame, box, expected):
-    # Wine has two observed client heights. Only the centered overlay moves
-    # down by two pixels; the tactical canvas origin and all hashes stay fixed.
+    # Wine client heights place centered overlays 0–2 pixels lower.
+    # Never shift the tactical field.
     left, top, right, bottom = box
-    return any(rgb(frame, (left, top+dy, right, bottom+dy)) == expected for dy in (0, 2))
+    offsets = (0, 1, 2) if box == (500, 390, 780, 430) else (0, 2)
+    return any(rgb(frame, (left, top+dy, right, bottom+dy)) == expected for dy in offsets)
 
 
 @contextmanager
 def windows_session(out, *, english=False, samples=True, menu_control=None):
+    # Wine occasionally makes the client three rows taller. That rescales
+    # every dossier. Check only the status-bar border before any test input;
+    # retain the rejected start and never retry a comparison or an action.
+    border = 'a00b7daa15a46362033033153accdf74f45bd8beeedd75dd7e10a35b741497ee'
+    for attempt in range(2):
+        with _windows_opening(out, english, samples, menu_control) as (send, frame):
+            if rgb(frame, (94, 745, 1186, 751)) == border:
+                yield send, measure(frame.crop(CANVAS))['selection']
+                return
+            if attempt or rgb(frame, (94, 748, 1186, 754)) != border:
+                raise ref.Blocked('unexpected Wine client height; inspect opening.png')
+        out.rename(out.with_name(out.name + '-tall'))
+
+
+@contextmanager
+def _windows_opening(out, english, samples, menu_control):
     from PIL import Image
 
     require(english or (samples and menu_control is None), 'menu controls require English')
@@ -253,9 +270,8 @@ def windows_session(out, *, english=False, samples=True, menu_control=None):
         raise
     try:
         frame = opening(send())
-        hud = measure(frame.crop(CANVAS))['selection']
         frame.save(out / 'opening.png')
-        yield send, hud
+        yield send, frame
     finally:
         command('stop', timeout=15)
 
@@ -302,7 +318,7 @@ def windows_batch(out, cases):
                         f'{case["id"]} step {i} {action}: reference {observed}, expected {expected}')
 
 
-def mac_frames(app, out, name, inputs, *, english=False):
+def mac_frames(app, out, name, inputs, *, english=False, menu_moves=(), samples=True, retail=False):
     from PIL import Image
 
     exe = app.resolve() / 'Contents/MacOS/Spellcross'
@@ -310,9 +326,10 @@ def mac_frames(app, out, name, inputs, *, english=False):
     require(b'--ui-probe\0' in launcher, 'launcher lacks offscreen probe')
     # Align the centered fixture with the New Game camera (400,1100).
     events = [['pan', 396, 197], ['move', 545, 315]]
-    if english:
-        require(b'SC_TEST_EDITION' in launcher, 'launcher lacks English probe')
-        events[:0] = [['click', 525, 265], ['key', '\r']]
+    if english or retail:
+        require(b'SC_TEST_EDITION' in launcher, 'launcher lacks edition probe')
+        events[:0] = [['move', x-95, y-95] for x, y in menu_moves] + [
+            ['click', 525, 265 if english else 312], ['key', '\r']]
     start = len(events)
     pointer = [545, 315]
     for event in inputs:
@@ -324,9 +341,12 @@ def mac_frames(app, out, name, inputs, *, english=False):
     data = ''.join(json.dumps(dict(events=[event], capture=1)) + '\n' for event in events)
     with tempfile.TemporaryDirectory(dir=out) as cwd:
         env = {}
-        if english:
+        if english or retail:
             (Path(cwd) / '.disposable').touch()
-            env.update(SC_TEST_SLOT_ROOT=cwd, SC_RETAIL='1', SC_TEST_EDITION='en')
+            env.update(SC_TEST_SLOT_ROOT=cwd, SC_RETAIL='1', SC_TEST_EDITION='en' if english else 'cz')
+            if not samples:
+                require(b'SC_TEST_NO_SAMPLES' in launcher, 'launcher lacks no-sample control')
+                env['SC_TEST_NO_SAMPLES'] = '1'
         run = subprocess.run([exe, '--ui-probe'], input=data.encode(), stdout=subprocess.PIPE,
                              env=env, cwd=cwd, timeout=90, check=True)
     lines = run.stdout.splitlines()

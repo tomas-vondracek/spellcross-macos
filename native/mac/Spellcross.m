@@ -11,6 +11,7 @@ static BOOL probing;
 
 @interface Child : NSObject
 @property(nonatomic, copy) NSDictionary *retail;
+@property(nonatomic, copy) NSString *startStream;
 @property(atomic) BOOL stopMarch;
 - (BOOL)startAt:(NSString *)root restore:(NSString *)number;
 - (void)cancel;
@@ -64,6 +65,10 @@ static BOOL probing;
     else if (root && [NSProcessInfo.processInfo.environment[@"SC_MEDIA_PROBE"] isEqual:@"1"])
         environment[@"SC_MEDIA"] = @"offline";
     environment[@"SC_MARCH"] = @"1";
+    environment[@"SC_LIVE"] = @"1";
+    if (self.startStream) environment[@"SC_START_STREAM"] = self.startStream;
+    if (probing && root && [NSProcessInfo.processInfo.environment[@"SC_TEST_NO_SAMPLES"] isEqual:@"1"])
+        environment[@"SC_NO_SAMPLES"] = @"1";
     _task.environment = environment;
     _task.standardInput = input;
     _task.standardOutput = output;
@@ -213,6 +218,7 @@ static BOOL probing;
     if (!fresh && ![reply[@"desktop"][@"panel"] isEqual:@"restore"]) return reply;
     Child *child = [Child new];
     child.retail = _retail;
+    if (fresh) child.startStream = reply[@"desktop"][@"stream"];
     @synchronized (self) {
         if (_closed) return nil;
         if ([child startAt:_root restore:reply[@"desktop"][@"action"]]) _candidate = child;

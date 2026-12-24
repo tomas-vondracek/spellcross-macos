@@ -12,6 +12,7 @@
 #include "forms/form_level.h"
 #include "forms/strategic/level_internal.h"
 #include <algorithm>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -574,6 +575,12 @@ public:
         auto& frame = current->frame;
         frame.m_main = &controller;
         controller.m_strategicLevel = &frame;
+#if defined(__APPLE__) && defined(SPELLCROSS_SILENT_REPLAY)
+        // Reloaded seeds the CRT in the first strategic window constructor.
+        // A restored campaign already has its two saved streams.
+        if (!slot.progress.resume && spellcross_tactical::rng::RetailStream())
+            spellcross_tactical::rng::SeedLegacy(static_cast<uint32_t>(std::time(nullptr)));
+#endif
         chapterMedia(!slot.progress.resume);
         if (!slot.progress.resume) {
             const auto losses = map.GetMissionLossStats();

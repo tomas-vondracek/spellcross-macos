@@ -1,4 +1,4 @@
-"""Test the English menu-sound draw hypothesis. Never change the launcher seed."""
+"""Compare retail New Game dossiers and first shots with Windows Reloaded."""
 
 import argparse
 import io
@@ -112,35 +112,98 @@ def capture(out, samples, moves):
     return cards
 
 
-def verify(contents, out, record):
-    record.update(engine=ref.digest(contents / 'MacOS/SpellEngine'), windows=windows.EXE, cases={})
+def retail_cards(app, out, name, samples, moves, *, english=True):
+    units = CARDS[2:] + CARDS[:2] if english else (CARDS[1], CARDS[0])
+    inputs = [audit.EVENTS[k][1] for k in ('tile' if english else 'captain', 'rshift+', 'rshift-')]
+    inputs += [audit.EVENTS['next-card'][1]] * (len(units)-1)
+    cards = {}
+    for i, row, canvas in audit.mac_frames(app, out, name, inputs, english=english, retail=True,
+                                           samples=samples, menu_moves=moves):
+        require(all(r['ok'] for r in row['responses']), f'{name}: rejected input {i}')
+        if i == 0:
+            opening = row['state']
+            require(opening['mission'] == 'M01_01A' and opening['turn'] == 1, 'wrong retail opening')
+        if i >= 2:
+            unit = units[i-2]
+            ui = row['responses'][0]['ui']
+            require(ui.get('panel') == 'inspect' and ui.get('unit') == unit and row['state'] == opening,
+                    f'{name}: unexpected retail dossier {i}')
+            cards[unit] = measure(canvas)
+    return cards
+
+
+def first_shot(app, out, samples, paired):
+    name = 'shot' if samples else 'silent-shot'
+    inputs = [['wheel', 0, -1], ['wheel', 0, -1], ['move', 225, 84], ['click', 225, 84],
+              ['shiftright', 225, 84]]
+    for i, row, canvas in audit.mac_frames(app, out, name, inputs, english=True, samples=samples):
+        require(all(r['ok'] for r in row['responses']), f'{name}: rejected input {i}')
+        if i == 2:
+            require(row['responses'][0]['ui']['action'] == 'attack 4 33 land', 'wrong target')
+        if i in (2, 3):
+            captain = next(u for u in row['state']['units'] if u.get('selected'))
+            require(captain['name'] == 'kpt.Alexander' and captain['ap'] == (71 if i == 2 else 54), 'wrong AP')
+        if i == 3:
+            target = next(u for u in row['state']['units'] if u['name'] == 'Orcs')
+            require((target['men'], target['wounded']) == ((12, 0) if samples else (63, 21)),
+                    f'{name}: unexpected casualties {target}')
+        if i == 4:
+            require(row['responses'][0]['ui'].get('unit') == CARDS[0], 'wrong victim dossier')
+            card = measure(canvas)
+    if paired:
+        folder = out / name
+        with audit.windows_session(folder, english=True, samples=samples) as (send, _):
+            for i, args in enumerate((('wheel','down'), ('wheel','down'), ('move',320,179),
+                                      ('click',320,179), ('shot',), ('rdown','shift'), ('rup','shift'))):
+                frame = send(*args)
+                frame.save(folder / f'{i}.png')
+            require(measure(frame.crop(audit.CANVAS)) == card, f'{name}: different Windows casualty card')
+    return card
+
+
+def verify(contents, out, record, paired=True):
+    record.update(engine=ref.digest(contents / 'MacOS/SpellEngine'), launcher=ref.digest(contents / 'MacOS/Spellcross'),
+                  windows=windows.EXE if paired else None, cases={})
     predictions = {n: native(contents, out, advanced(n)) for n in (0, 3, 4, 5)}
     check_offsets(predictions)
     for name, samples, moves, draws in CASES:
         print(name, flush=True)
-        observed = capture(out / name, samples, moves)
+        retail = retail_cards(contents.parent, out, name, samples, moves)
+        observed = capture(out / name, samples, moves) if paired else None
         record['cases'][name] = dict(samples=samples, moves=moves, draws=draws, seed=advanced(draws),
-                                     predicted=predictions[draws], observed=observed)
-        require(observed == predictions[draws], f'{name}: unexpected dossier pixels')
-    record.update(status='PASS', menuDrawHypothesis='SUPPORTED')
+                                     predicted=predictions[draws], observed=observed, retail=retail)
+        require(retail == predictions[draws] and (not paired or observed == retail), f'{name}: unexpected dossier pixels')
+    if paired:
+        cz = retail_cards(contents.parent, out, 'cz', True, (), english=False)
+        with audit.windows_session(out / 'cz') as (send, _):
+            for i, action in enumerate(('captain', 'rshift+', 'rshift-', 'next-card')):
+                frame = send(*audit.EVENTS[action][0])
+                frame.save(out / 'cz' / f'{i}.png')
+                if i >= 2:
+                    require(measure(frame.crop(audit.CANVAS)) == cz[CARDS[3-i]], 'different Czech XP')
+        record['czech'] = cz
+    record['shots'] = {name:first_shot(contents.parent, out, samples, paired)
+                       for name, samples in [('normal',True), ('silent',False)]}
+    record.update(status='PASS', retailParity='MATCH' if paired else 'MAC PASS')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('app', type=Path)
+    parser.add_argument('--mac-only', action='store_true', help='omit Wine and check retail paths against predictions')
     args = parser.parse_args()
     out = Path(tempfile.mkdtemp(dir=ref.ROOT / 'local', prefix='menu-draws-'))
     print(out, flush=True)
     record = dict(status='FAIL', retailParity='NOT RUN')
     try:
-        verify(args.app.resolve() / 'Contents', out, record)
+        verify(args.app.resolve() / 'Contents', out, record, not args.mac_only)
     except (ref.Blocked, FileNotFoundError) as error:
         record.update(status='BLOCKED', error=str(error))
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
+    except (OSError, ValueError, KeyError, TypeError, IndexError, StopIteration, subprocess.SubprocessError) as error:
         record.update(error=str(error))
     finally:
         (out / 'report.json').write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')
-    print(record['status'], record.get('error', 'menu draw hypothesis only'))
+    print(record['status'], record.get('error', record['retailParity']))
     return {'PASS': 0, 'FAIL': 1, 'BLOCKED': 2}[record['status']]
 
 

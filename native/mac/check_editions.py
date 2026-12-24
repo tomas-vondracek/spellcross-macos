@@ -30,6 +30,31 @@ def verify(rows):
                 f'{key}: wrong continuation')
 
 
+def legacy_continuation(app):
+    # The unmodified diagnostic mode can still create an original DEF slot.
+    # Require the launcher to recognize it even though fresh games use v3.
+    contents = app.resolve()/'Contents'
+    data = contents/'Resources'
+    for edition, wounded in (('en',30), ('cz',26)):
+        with tempfile.TemporaryDirectory(prefix='Spellcross v2 ') as tmp:
+            root = Path(tmp)
+            (root/'.disposable').touch()
+            env = dict(SC_RETAIL='1', SC_SAVE_ROOT=tmp, HOME=tmp, TMPDIR=tmp, LANG='en_US.UTF-8')
+            if edition == 'en':
+                env['SC_ENGLISH'] = '1'
+            subprocess.run([contents/'MacOS/SpellEngine', '--desktop', data/'opening.scsave', data/edition,
+                            data/edition, data/'data', 'battle', '197', '1000000', 'original'],
+                           input=b'begin\naccept\nattack 4 33 land\nstore 1\n', cwd=root, env=env,
+                           stdout=subprocess.DEVNULL, check=True, timeout=60)
+            require((root/'slot-1.scmac').read_bytes().startswith(b'SC-MAC-2 '), 'missing legacy save')
+            rows = run(app, root, dict(load=step(['click',525,313 if edition=='en' else 361]),
+                                       shot=step(['click',445,96])), edition=edition)
+            require(rows['load']['responses'][0]['ui']['panel']=='loaded' and
+                    has_unit(rows['shot']['state'],'friendly',selected=True,ap=37) and
+                    has_unit(rows['shot']['state'],'enemy',men=5,wounded=wounded), 'legacy DEF stream changed')
+    print('PASS: Czech and English v2 tactical continuations')
+
+
 def check(app, portable):
     with tempfile.TemporaryDirectory(prefix='Spellcross edition ') as tmp:
         root = Path(tmp)
@@ -42,13 +67,16 @@ def check(app, portable):
             'menu':step(['move',525,265]), 'intro':step(['click',525,265]),
             'brief':step(['key','\x1b']), 'start':step(['key','\r']),
             'attack':step(['click',445,96]), 'slots':step(['key','k']),
-            'save':step(['click',540,277]),
+            'save':step(['click',540,277]), 'second':step(['click',445,96]),
         }, edition='en', source=english, media=True)
-        rows.update(run(app,root,{'loaded':step(['click',525,313])}, edition='en', source=english))
+        rows.update(run(app,root,{'loaded':step(['click',525,313]), 'again':step(['click',445,96])},
+                        edition='en', source=english))
+        require(rows['second']['state']==rows['again']['state'] and
+                has_unit(rows['again']['state'],'friendly',selected=True,ap=37), 'retail RNG continuation changed')
         verify(rows)
         slot = root/'slot-1.scmac'
         saved = slot.read_bytes()
-        require(saved.startswith(b'SC-MAC-2 EN 197 original DEF\n'), 'wrong slot edition')
+        require(saved.startswith(b'SC-MAC-3 EN original DEF\n'), 'wrong slot edition')
         # Force the foreign save into a disposable Czech directory. The old
         # engine and menu must survive rejection of the candidate process.
         cz = LOCAL/'original/Spellcross.iso' if portable else None
@@ -56,6 +84,7 @@ def check(app, portable):
         require(rejected['foreign']['responses'][0]['ui']['panel']=='load_failed' and
                 rejected['new']['state']['phase']=='message', 'foreign save accepted or game stopped')
         if not portable:
+            legacy_continuation(app)
             enter = step(['key','\r'])
             for i,y in enumerate((295,338,382,424),1):
                 events = {'panel':step(['click',525,409]), 'open':step(['click',525,y])}

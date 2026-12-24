@@ -68,6 +68,9 @@ start() {
     run timeout 15 sh -c 'until xdpyinfo >/dev/null 2>&1; do sleep 0.2; done'
     docker exec -d "$id" openbox
     run timeout 15 sh -c 'until xprop -root _NET_SUPPORTING_WM_CHECK | grep -q "window id"; do sleep 0.2; done'
+    # Xvfb starts over a live menu row. An unsolicited enter event during
+    # startup would consume a random draw before the first scripted input.
+    if [[ ${1:-} == reference* ]]; then run xdotool mousemove 10 10; fi
     docker exec -d "$id" sh -c 'wine Spellcross.exe --no-update-check >/tmp/wine.log 2>&1 || echo "Wine failed: $?" >>/tmp/wine.log'
     if ! run timeout 90 sh -c 'until grep -q "COMPLETE: Data loading finished" debug/Spellcross-startup.log 2>/dev/null &&
         { test "$1" = en || grep -q "MUSIC: menu:" debug/debug.log; } &&

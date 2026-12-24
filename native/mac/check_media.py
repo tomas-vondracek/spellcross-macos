@@ -40,9 +40,9 @@ def check(app):
         require(ui('menu')['effects']>0 and ui('attack')['effects']>ui('new')['effects'], 'no UI/combat effects')
         require(has_unit(rows['new']['state'],'friendly',selected=True,ap=71) and
                 has_unit(rows['attack']['state'],'friendly',selected=True,ap=54), 'cinematic changed battle')
-        # A legal turn-two loss checks the speech archive and DP2 companion sound.
+        # A legal loss checks the speech archive and DP2 companion sound.
         orders = ['observe','click 525 312'] + ['attack 4 33 land']*3 + ['move 7 39','end_turn'] + \
-                 ['attack 6 38 land']*2 + ['attack 6 39 land']*2 + ['end_turn']
+                 ['attack 6 38 land']*2 + ['attack 6 39 land']*2 + ['end_turn']*2
         movies = []
         end = play(app,root,orders,retail=True,movies=movies)[-1]
         require(end['phase']=='defeat' and movies==['L_01.CAN','S_OVER.DP2'], f'wrong defeat sequence: {movies}')

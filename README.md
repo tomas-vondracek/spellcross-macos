@@ -21,7 +21,7 @@ Open **`local/mac-build/Spellcross.app`** in Finder and select your original Cze
 - The [native scout](WORKSPACE.md#native-spectator) won the Czech opening mission on turn 57 using the [player API](WORKSPACE.md#native-player-api). Alexander arrived at full health with two surviving infantry companies. Three seed-197 attempts matched across 353 orders, all player responses and 6,982 simulation ticks.
 - The [native opening frame](WORKSPACE.md#native-map-rendering) matched every pixel of the Windows/Wine game canvas, including the HUD. Panning and zooming still picked Alexander’s tile.
 - [Watch the autonomous campaign pilot](WORKSPACE.md#native-spectator) conquer and defend territory 2. It also rebuilt the army after reload. A separate [Czech campaign check](VERIFICATION.md#chapter-progression) with scripted strategic orders won chapter 2 and defended territory 3 twice in chapter 3. Full campaign completion remains unverified.
-- From the retail New Game menu, independent [windowless app runs](VERIFICATION.md#mac-bundle-checks) won the opening mission in 350 Czech and 529 English orders. The editions share the map, but their scripts and encounters differ.
+- From the retail New Game menu, independent [windowless app runs](VERIFICATION.md#mac-bundle-checks) won the opening mission in 358 Czech and 509 English orders and resumed a chapter-2 battle. The editions share the map, but their scripts and encounters differ.
 - All 7,377 [common and terrain cache files](WORKSPACE.md#czech-archive-comparison) matched. The initial native window was playable on Apple Silicon. Independent gameplay review and full-mission Windows parity remain open.
 
 ## Where we're going
@@ -29,7 +29,7 @@ Open **`local/mac-build/Spellcross.app`** in Finder and select your original Cze
 | Milestone | What we'll demonstrate |
 | --- | --- |
 | **Tactical interface** | The preview draws unit information, company cards, settings, objectives and messages with the original game resources. |
-| **Windows interaction parity** | [137 Czech interaction checks and 24 English formation checks](VERIFICATION.md#tactical-interaction-parity) match Reloaded under Wine, including three-company positions and remaining AP. [Seeded combat matches through turn 14](VERIFICATION.md#randomness-and-combat). Live Windows menu sounds affect starting XP. Escape stops an active formation march, including reserve-shot orders. |
+| **Windows interaction parity** | [137 Czech interaction checks and 24 English formation checks](VERIFICATION.md#tactical-interaction-parity) match Reloaded under Wine, including three-company positions and remaining AP. [Seeded combat matches through turn 14](VERIFICATION.md#randomness-and-combat). Retail games share the Windows random stream across sound choices, XP, combat and reaction initiative. Escape stops an active formation march, including reserve-shot orders. |
 | **Native campaign** | The original menu starts either edition with effects and skippable cinematics. General MIDI uses the Czech music archive when supplied. Victory leads to chapter 2 with all nine strategic pages, army management, deployment and retreat. Later chapters still need full playthroughs. |
 | **Mac packaging** | The portable preview imports verified player-owned retail discs or folders. The private development bundle embeds local data. Both are ad-hoc signed for local testing. |
 | **Release validation** | Finish both campaigns, verify device audio, fullscreen and Retina on hardware, and complete licensing and distribution review. |

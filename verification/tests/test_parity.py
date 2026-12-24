@@ -174,8 +174,12 @@ class ParityTests(unittest.TestCase):
                     accepted=True, valid=True, orders=['inspect 500 212', 'hover 500 212'],
                     unit='9 46 land', overlay='inspect', experience='one')
         case = dict(steps=[('rshift-', 'infantry32')], mac=[card], windows=[dict(card, experience='two')])
-        self.assertEqual(formation.compare(case, True), 'MATCH')
+        self.assertEqual(formation.compare(case, True), 'DIFFERENT')
         self.assertEqual(case['experience'], 'DIFFERENT')
+        self.assertEqual(case['firstDifference']['region'], 'experience')
+        case = dict(steps=case['steps'], mac=[card], windows=[card.copy()])
+        self.assertEqual(formation.compare(case, True), 'MATCH')
+        self.assertEqual(case['experience'], 'MATCH')
         for change in (dict(unit='10 47 land'), dict(overlay=''), dict(field=formation.FIELDS['infantry25'])):
             self.assertEqual(formation.compare(dict(case, mac=[dict(card, **change)]), True), 'DIFFERENT')
 
@@ -186,6 +190,45 @@ class ParityTests(unittest.TestCase):
             with patch.object(audit, 'rgb', side_effect=lambda _, region: 'film' if region == target else 'other'):
                 self.assertEqual(audit.opening_overlay(None, box, 'film'), dy in (0, 2))
                 self.assertFalse(audit.opening_overlay(None, box, 'briefing'))
+            target = (500, 390+dy, 780, 430+dy)
+            with patch.object(audit, 'rgb', side_effect=lambda _, region: 'briefing' if region == target else 'other'):
+                self.assertEqual(audit.opening_overlay(None, (500,390,780,430), 'briefing'), dy in (0, 1, 2))
+
+    def test_wine_client_height_before_inputs(self):
+        border = 'a00b7daa15a46362033033153accdf74f45bd8beeedd75dd7e10a35b741497ee'
+        for heights in ([3, 0], [3, 3], [1], [0]):
+            opened, closed = [], []
+
+            class Frame:
+                def crop(self, box):
+                    return box
+
+            @audit.contextmanager
+            def opening(out, *args):
+                out.mkdir()
+                offset = heights[len(opened)]
+                opened.append(offset)
+                try:
+                    yield None, Frame()
+                finally:
+                    closed.append(offset)
+
+            def stripe(frame, box):
+                offset = opened[-1]
+                return border if box == (94, 745+offset, 1186, 751+offset) else 'other'
+
+            with tempfile.TemporaryDirectory() as root, patch.object(audit, '_windows_opening', opening), \
+                    patch.object(audit, 'rgb', stripe), patch.object(audit, 'measure', return_value={'selection': 'hud'}):
+                out = Path(root) / 'windows'
+                # Never retry a failure after passing the geometry check.
+                expected = ValueError if heights[-1] == 0 else audit.ref.Blocked
+                with self.assertRaises(expected):
+                    with audit.windows_session(out) as (_, hud):
+                        self.assertEqual(hud, 'hud')
+                        raise ValueError('comparison failed')
+                self.assertEqual(opened, heights)
+                self.assertEqual(closed, heights)
+                self.assertEqual((Path(root) / 'windows-tall').is_dir(), len(heights) == 2)
 
     def test_timeout_cleanup_bound_to_started_session(self):
         error = audit.subprocess.TimeoutExpired('reference-en', 210)

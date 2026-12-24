@@ -2,8 +2,8 @@
 
 from ..trace import require
 
-# Reviewed Windows fields. The arrow animation and independently initialized
-# experience digits are measured separately, never used to infer AP or shots.
+# Reviewed Windows fields. Measure experience separately so a draw-order
+# regression is distinguishable from a movement, AP or selection difference.
 FIELDS = {
     'empty': 'c292bd739ad019993160bd2d169234f4d605f3406d443822d53224ba290aa36a',
     'squad': 'a38a2a5aa79bee889e64d14e5db0f0f16c3f0a12409e7a527602f960fc34d6e4',
@@ -164,6 +164,10 @@ def compare(case, paired):
         if cards:
             require(all(case[side][i].get('experience') for side in ('mac', 'windows') for i in cards),
                     'missing experience observation')
-            same = all(case['mac'][i]['experience'] == case['windows'][i]['experience'] for i in cards)
-            case['experience'] = 'MATCH' if same else 'DIFFERENT'
+            for i in cards:
+                if case['mac'][i]['experience'] != case['windows'][i]['experience']:
+                    case['firstDifference'] = dict(index=i, input=case['steps'][i][0], region='experience')
+                    case['experience'] = 'DIFFERENT'
+                    return 'DIFFERENT'
+            case['experience'] = 'MATCH'
     return 'MATCH' if paired else 'MAC PASS'

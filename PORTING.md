@@ -17,6 +17,8 @@ For each update, merge a specific upstream revision on a temporary branch based 
 
 `native/mac/retail.json` pins archive lengths, byte positions and SHA-256 digests for the two verified discs. The launcher reads only those extents or the corresponding named files in a folder. Validate the entire set before publishing a private directory. No installer is executed. This deliberately excludes unknown editions and modified data. The English disc has no `MUSIC.FS`; only a separately supplied, verified Czech archive can provide the matching GM tracks. Do not mix other archives.
 
+Keep live and diagnostic randomness separate. A new retail child starts from the menu's MSVC stream and accounts for the opening movie before loading the mission. `SC-MAC-3` records that initial state, sample availability, remaining ambient delay and HUD hover, plus the strategic snapshot, action journal and final streams. Journal presentation-only draws between orders. Re-execute simulation sounds and reaction rolls during silent reconstruction; do not draw again when reattaching audio. Older slots and command-line fixtures retain the seeded policy.
+
 Use separate `CZ` and `EN` save roots and edition-specific headers. Prepare a second engine before changing edition or restoring a slot. Candidate loads validate the saved observation and random streams before replacing the running game. Never write into a signed bundle. A portable build omits the diagnostic Windows save and the retail archives; it still needs upstream auxiliary files, attribution and a distribution review.
 
 ## In-game interface

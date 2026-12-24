@@ -1,10 +1,12 @@
 diff --git a/docs/legal/CHANGES.md b/docs/legal/CHANGES.md
-index 8df9e48c906868ab4a02cf1e735c29a0e90c603e..cbb2bd9c084d10b84c477ac3c5858046c2d3f147 100644
+index 8df9e48c906868ab4a02cf1e735c29a0e90c603e..6080d794d58a81e7ba33bf61233a0826ac001eac 100644
 --- a/docs/legal/CHANGES.md
 +++ b/docs/legal/CHANGES.md
-@@ -1,5 +1,47 @@
+@@ -1,5 +1,49 @@
  # Changes to Covered Code
  
++- 2026-12-24: Independent macOS retail random stream derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Share the simulated MSVC stream across reaction initiative and tactical sample selection in retail sessions, expose viewport loop audibility and retain separate seeded diagnostic behavior.
++
 +- 2026-12-24: Independent macOS formation interruption derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Allow an optional desktop controller to request the existing Escape action at a replayable movement tick.
 +
 +- 2026-12-23: Independent macOS dossier parity derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Restore the original statistics panel for visible enemy units in the native dossier. Retain the research gate for descriptions and the separate player protocol's visibility restrictions.
@@ -3304,7 +3306,7 @@ index 09bc5c6da04e8b5b68a8c58c8c038b04bcd67b5e..22c6232a38a1e87a287d271710b93094
  	// get mean sound position (w. average by volume)
  	MapXY pos(0, 0);
 diff --git a/spellcross-remaster-main/source/map.h b/spellcross-remaster-main/source/map.h
-index 69760cfd28ec5e7d1486ac0a82d76919d6c34cf4..9b29f9d22fbd9180a4a251845671480b19fd5790 100644
+index 69760cfd28ec5e7d1486ac0a82d76919d6c34cf4..2a70505d93522d4a26bdd607572f55376c7c2305 100644
 --- a/spellcross-remaster-main/source/map.h
 +++ b/spellcross-remaster-main/source/map.h
 @@ -261,9 +261,12 @@ class SpellMap
@@ -3386,6 +3388,19 @@ index 69760cfd28ec5e7d1486ac0a82d76919d6c34cf4..9b29f9d22fbd9180a4a251845671480b
          std::pair<int,int> GetQuickGroupActionCounts(QuickGroupAction action);
          int RunQuickGroupAction(QuickGroupAction action);
          // Shared native special-action starters: explicit owner, no selection changes.
+@@ -1348,6 +1370,12 @@ public:
+ 		};
+ 
+ 		MapSound* GetRandomSound(double* left=NULL,double* right=NULL);
++#if defined(__APPLE__) && defined(SPELLCROSS_SILENT_REPLAY)
++		bool IsAudibleLoop(int index) const {
++			auto [left, right] = sounds->GetViewVolume(index, xs_ofs, ys_ofs, xs_size, ys_size);
++			return left > 0 && right > 0;
++		}
++#endif
+ 
+ 		
+ 		
 diff --git a/spellcross-remaster-main/source/other.cpp b/spellcross-remaster-main/source/other.cpp
 index c09c157c25847128dc75f577945a6fd77a045904..8d4ac2d89696edc37d78172caaf77f5e1f8d4d9e 100644
 --- a/spellcross-remaster-main/source/other.cpp
@@ -3703,10 +3718,18 @@ index ead0eb9974ba291b70a690041082caabba1e9e8f..aba4623538fbbb4d6548a75b44f6768e
          return(1);
      streampos flen = fr.tellg();
 diff --git a/spellcross-remaster-main/source/spell_sound.cpp b/spellcross-remaster-main/source/spell_sound.cpp
-index aa0951f4ce6e75b8925094e1aa81aa10ca96002e..b49784c78cf175113a4a8499e470e69e8d4fbc2c 100644
+index aa0951f4ce6e75b8925094e1aa81aa10ca96002e..2f4f96335c500e06ee9c6fde552055a682fce50b 100644
 --- a/spellcross-remaster-main/source/spell_sound.cpp
 +++ b/spellcross-remaster-main/source/spell_sound.cpp
-@@ -306,7 +306,11 @@ SpellSounds::SpellSounds(FSarchive *common_fs, const std::wstring& samples_fs_pa
+@@ -27,6 +27,7 @@
+ #define _HAS_STD_BYTE 0
+ 
+ #include "spell_sound.h"
++#include "tactical_rng.h"
+ #include "fs_archive.h"
+ #include "LZ_spell.h"
+ #include "map.h"
+@@ -306,7 +307,11 @@ SpellSounds::SpellSounds(FSarchive *common_fs, const std::wstring& samples_fs_pa
      if(status_list)
          status_list(samples_fs_path.empty() ? " - Sound output disabled." : " - Creating sound streaming channels...");
      try{
@@ -3718,7 +3741,7 @@ index aa0951f4ce6e75b8925094e1aa81aa10ca96002e..b49784c78cf175113a4a8499e470e69e
          advance();
      }catch(const runtime_error&) {
          if(status_list) status_list("   - failed!");
-@@ -688,6 +692,9 @@ SpellSound::SpellSound(SoundChannels* channels,SpellSample* sound, bool video_au
+@@ -688,6 +693,9 @@ SpellSound::SpellSound(SoundChannels* channels,SpellSample* sound, bool video_au
  // cleanup sound
  SpellSound::~SpellSound()
  {
@@ -3728,7 +3751,7 @@ index aa0951f4ce6e75b8925094e1aa81aa10ca96002e..b49784c78cf175113a4a8499e470e69e
      // Automatically deleted one-shot sounds are destroyed ON the callback
      // thread; they must not attempt to join that thread. Persistent sounds
      // (unit movement, legacy movie audio) are destroyed on the main thread
-@@ -972,6 +979,9 @@ int SpellSound::SetPanning(double left_vol,double right_vol)
+@@ -972,6 +980,9 @@ int SpellSound::SetPanning(double left_vol,double right_vol)
  {
      this->left_vol = (int)(65534.0*(std::max)((std::min)(left_vol,1.0),0.0));
      this->right_vol = (int)(65534.0*(std::max)((std::min)(right_vol,1.0),0.0));
@@ -3738,21 +3761,25 @@ index aa0951f4ce6e75b8925094e1aa81aa10ca96002e..b49784c78cf175113a4a8499e470e69e
      return(0);
  }
  
-@@ -992,6 +1002,22 @@ int SpellSound::Play(bool auto_delete, bool loop, std::function<void(void)> fram
+@@ -992,6 +1003,26 @@ int SpellSound::Play(bool auto_delete, bool loop, std::function<void(void)> fram
          return(1);
      }
  
 +#if defined(__APPLE__) && defined(SPELLCROSS_SILENT_REPLAY)
-+    if (desktopAudio)
++    // Match MODE_RAND even for single samples and silent reconstruction.
++    // View-dependent ambient loop starts are accounted for by the desktop
++    // separately, never by audio-device or render timing during replay.
++    const bool shared = desktopSamples && mode == MODE_RAND && !loop;
++    if (desktopAudio || shared)
 +    {
-+        // Never draw from either gameplay RNG, or wait for an audio device.
 +        static thread_local unsigned variant = 0;
-+        size_t first = mode == MODE_MOVE ? 1 : variant++ % samples.size();
++        size_t first = shared ? spellcross_tactical::rng::LegacyDraw() % samples.size() :
++                       mode == MODE_MOVE ? 1 : variant++ % samples.size();
 +        SpellSample* sample = nullptr;
-+        for (size_t i = 0; !sample && i < samples.size(); ++i)
++        for (size_t i = 0; !sample && i < (shared ? 1 : samples.size()); ++i)
 +            sample = samples[(first + i) % samples.size()];
-+        desktopLoop = sample && !auto_delete && (loop || mode == MODE_MOVE);
-+        if (sample && !desktopAudio(desktopLoop ? this : nullptr, sample, left_vol / 65535.0, right_vol / 65535.0))
++        desktopLoop = sample && desktopAudio && !auto_delete && (loop || mode == MODE_MOVE);
++        if (sample && desktopAudio && !desktopAudio(desktopLoop ? this : nullptr, sample, left_vol / 65535.0, right_vol / 65535.0))
 +            desktopLoop = false;
 +        if (auto_delete) delete this;
 +        return sample ? 0 : 1;
@@ -3761,7 +3788,7 @@ index aa0951f4ce6e75b8925094e1aa81aa10ca96002e..b49784c78cf175113a4a8499e470e69e
      // A previous playback may still be draining when isDone() becomes
      // true. Retire its RtAudio callback before changing the callable and
      // sample state accessed by the audio thread.
-@@ -1069,6 +1095,9 @@ double SpellSound::GetPlaybackTime()
+@@ -1069,6 +1100,9 @@ double SpellSound::GetPlaybackTime()
  // send move stop command
  int SpellSound::StopMove()
  {
@@ -3771,7 +3798,7 @@ index aa0951f4ce6e75b8925094e1aa81aa10ca96002e..b49784c78cf175113a4a8499e470e69e
      control = CTRL_END_MOVE;
      return(0);
  }
-@@ -1076,6 +1105,10 @@ int SpellSound::StopMove()
+@@ -1076,6 +1110,10 @@ int SpellSound::StopMove()
  // send stop command
  int SpellSound::Stop(double wait)
  {
@@ -3782,7 +3809,7 @@ index aa0951f4ce6e75b8925094e1aa81aa10ca96002e..b49784c78cf175113a4a8499e470e69e
      control = CTRL_STOP;
      if(wait < 1e-9)
          return(0);
-@@ -1103,6 +1136,9 @@ int SpellSound::isDone()
+@@ -1103,6 +1141,9 @@ int SpellSound::isDone()
          return(true);
      if(mode == MODE_MOVE && sub_id >= samples.size())
          return(true);*/
@@ -3793,14 +3820,16 @@ index aa0951f4ce6e75b8925094e1aa81aa10ca96002e..b49784c78cf175113a4a8499e470e69e
  }
  
 diff --git a/spellcross-remaster-main/source/spell_sound.h b/spellcross-remaster-main/source/spell_sound.h
-index a6255c0e133a6817262c84fab442df2d34cf3a6d..6f85959de6b3da477c0a46e99ed81cdee2e106ee 100644
+index a6255c0e133a6817262c84fab442df2d34cf3a6d..506d91562352dd75b6d0ec21347fd30cbe994868 100644
 --- a/spellcross-remaster-main/source/spell_sound.h
 +++ b/spellcross-remaster-main/source/spell_sound.h
-@@ -128,6 +128,12 @@ private:
+@@ -128,6 +128,14 @@ private:
  
  public:
  
 +#if defined(__APPLE__) && defined(SPELLCROSS_SILENT_REPLAY)
++    // Logical sample availability is independent of audio output.
++    inline static thread_local bool desktopSamples = false;
 +    // Presentation only. Null owner means one-shot; null sample ends a loop.
 +    inline static thread_local std::function<bool(SpellSound*, SpellSample*, double, double)> desktopAudio;
 +    inline static thread_local std::function<void(SpellSound*, double, double)> desktopPan;
@@ -5245,7 +5274,7 @@ index 4981cbdce05bc41ea619be8704f8537b7044bc3a..fd9e35b2c22ab158200aa8a305780d5e
 +int RunTacticalReplay(const std::vector<std::wstring>& args, ReplayFrame frame = {},
 +    ReplaySession session = {}, ReplayProgress* campaign = nullptr);
 diff --git a/spellcross-remaster-main/source/tactical_rng.cpp b/spellcross-remaster-main/source/tactical_rng.cpp
-index 08fc74c8c6007a07e69636b4bf3cebf2ae1f22bc..c3206310d9e1e1bcad254586d5410a506eb7e0cc 100644
+index 08fc74c8c6007a07e69636b4bf3cebf2ae1f22bc..fcfedb93b0b7ca8e2902f08183c5a6f487e007f3 100644
 --- a/spellcross-remaster-main/source/tactical_rng.cpp
 +++ b/spellcross-remaster-main/source/tactical_rng.cpp
 @@ -16,6 +16,10 @@
@@ -5259,7 +5288,7 @@ index 08fc74c8c6007a07e69636b4bf3cebf2ae1f22bc..c3206310d9e1e1bcad254586d5410a50
  
  namespace spellcross_tactical::rng
  {
-@@ -24,12 +28,46 @@ namespace spellcross_tactical::rng
+@@ -24,12 +28,53 @@ namespace spellcross_tactical::rng
          thread_local std::mt19937* test_engine = nullptr;
      }
  
@@ -5267,6 +5296,10 @@ index 08fc74c8c6007a07e69636b4bf3cebf2ae1f22bc..c3206310d9e1e1bcad254586d5410a50
 +    // MSVC's CRT rand uses per-thread 32-bit state and a 15-bit result.
 +    // An unsigned multiply wraps in exactly the same way on ARM64.
 +    static thread_local std::uint32_t legacy = 1;
++    static thread_local bool retail = false;
++    void SetRetailStream(bool enabled) { retail = enabled; }
++    bool RetailStream() { return retail; }
++    std::uint32_t LegacyState() { return legacy; }
 +    void SeedLegacy(std::uint32_t seed) { legacy = seed; }
 +    std::string CaptureStreams()
 +    {
@@ -5301,6 +5334,9 @@ index 08fc74c8c6007a07e69636b4bf3cebf2ae1f22bc..c3206310d9e1e1bcad254586d5410a50
      {
          if (exclusive <= 0)
              return 0;
++#ifdef SPELLCROSS_SILENT_REPLAY
++        if (RetailStream()) return LegacyDraw() % exclusive;
++#endif
          if (!test_engine)
 -            return std::rand() % exclusive;
 +            return LegacyDraw() % exclusive;
@@ -5308,7 +5344,7 @@ index 08fc74c8c6007a07e69636b4bf3cebf2ae1f22bc..c3206310d9e1e1bcad254586d5410a50
      }
  
 diff --git a/spellcross-remaster-main/source/tactical_rng.h b/spellcross-remaster-main/source/tactical_rng.h
-index 6699735d35abae92f4b13bbda2954d09a389b6a6..817732c71821e0cd67d4dba0386223d5e4ca4f26 100644
+index 6699735d35abae92f4b13bbda2954d09a389b6a6..6a0ca3de1e7a49f06d558409f25e071652175cd8 100644
 --- a/spellcross-remaster-main/source/tactical_rng.h
 +++ b/spellcross-remaster-main/source/tactical_rng.h
 @@ -16,6 +16,7 @@
@@ -5319,7 +5355,7 @@ index 6699735d35abae92f4b13bbda2954d09a389b6a6..817732c71821e0cd67d4dba0386223d5
  #include <cstdint>
  
  namespace spellcross_tactical::rng
-@@ -24,6 +25,15 @@ namespace spellcross_tactical::rng
+@@ -24,6 +25,20 @@ namespace spellcross_tactical::rng
      // each positive bound, with unchanged modulo semantics.
      int Roll(int exclusive);
  
@@ -5328,6 +5364,11 @@ index 6699735d35abae92f4b13bbda2954d09a389b6a6..817732c71821e0cd67d4dba0386223d5
 +    void SeedLegacy(std::uint32_t seed);
 +    int LegacyDraw();
 +#ifdef SPELLCROSS_SILENT_REPLAY
++    // A native retail game shares the CRT stream with initiative and
++    // sample selection. Diagnostic replays keep the scoped test engine.
++    void SetRetailStream(bool enabled);
++    bool RetailStream();
++    std::uint32_t LegacyState();
 +    std::string CaptureStreams();
 +    void RestoreStreams(const std::string& state);
 +#endif

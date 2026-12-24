@@ -51,6 +51,10 @@ def play(app, folder, orders, *, retail=False, pilot=None, movies=None, english=
                     panel = 'loaded' if order.startswith('restore ') else 'saved'
                     require(response['desktop']['panel'] == panel, f'failed {order}')
                 history.append(state)
+                if pilot and i+1 == len(orders) and state['phase']=='strategy' and order != 'store 1':
+                    # The verifier checkpoints the earned handoff. The pilot
+                    # never sees storage commands or strategic state.
+                    orders.append('store 1')
                 if pilot and i+1 == len(orders) and state['phase']=='player':
                     require(i < 550, 'opening order budget')
                     pilot.stdin.write((json.dumps({'state':state})+'\n').encode())
@@ -97,7 +101,8 @@ def retail_check(app, english=False):
     # The fresh DEF and the captured Windows save have different initial
     # random streams. Hold position after the opening fight, then hand over
     # to the isolated scout. Every action must pass normal game validation.
-    orders = ['observe','click 525 265' if english else 'click 525 312'] + ['attack 4 33 land']*3 + ['end_turn']
+    orders = ['observe','click 525 265' if english else 'click 525 312'] + \
+             ['attack 4 33 land']*(2 if english else 3) + ['end_turn']
     movies = []
     try:
         with start_pilot() as pilot:
@@ -106,6 +111,8 @@ def retail_check(app, english=False):
             finally:
                 pilot.stdin.close()
     finally:
+        if orders[-1] == 'store 1':
+            orders.pop()
         (folder/'orders.txt').write_text('\n'.join(orders)+'\n')
     final = history[-1]
     require(final['phase']=='strategy' and final['chapter']==2 and final['lastBattle']=='victory',
@@ -113,7 +120,14 @@ def retail_check(app, english=False):
     expected = (['L_01.SMK','ALEX.SMK','LEVEL1_1.SMK','L_02.SMK'] if english else
                 ['L_01.CAN','LEVEL1_1.DPK','L_02.CAN','LEVEL2_1.DPK'])
     require(movies == expected, f'wrong movie order: {movies}')
-    print(f'PASS: retail New Game victory in {len(orders)-2} orders, chapter 2 and four campaign movies')
+    require(history[-2] == final, 'saving changed strategic handoff')
+    load = ['observe','click 525 361' if english else 'click 525 408']
+    battle = play(app,folder,load+['click 540 277','company 1','launch 2','store 3','end_turn'],
+                  retail=True,english=english)
+    resumed = play(app,folder,load+['click 540 367','end_turn'],retail=True,english=english)
+    require(battle[2] == final and battle[4] == battle[5] and battle[4]['mission']=='M02_02A' and
+            resumed[2:] == battle[-2:], 'retail campaign or deployed continuation diverged')
+    print(f'PASS: retail New Game victory in {len(orders)-2} orders, chapter 2, four movies and deployed continuation')
 
 
 if __name__ == '__main__':

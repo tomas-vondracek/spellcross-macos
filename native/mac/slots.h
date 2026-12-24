@@ -18,6 +18,7 @@ class GameSlots {
     const bool allowFixture = std::getenv("SC_NO_FIXTURE") == nullptr;
     const bool english = std::getenv("SC_ENGLISH") != nullptr;
     const std::string_view campaignHeader = english ? "SC-MAC-2 EN 197 original DEF" : "SC-MAC-2 CZ 197 original DEF";
+    const std::string_view liveHeader = english ? "SC-MAC-3 EN original DEF" : "SC-MAC-3 CZ original DEF";
     Path directory;
     std::vector<std::string> moves;
     size_t cursor = 0;
@@ -54,10 +55,13 @@ class GameSlots {
         std::istringstream input(bytes);
         std::string header;
         uint64_t check;
-        require(std::getline(input, header) && ((allowFixture && !english && header == fixture) || header == campaignHeader) &&
-                (input >> check) && input.get() == '\n');
-        retail = header == campaignHeader;
+        require(std::getline(input, header) && ((allowFixture && !english && header == fixture) ||
+                header == campaignHeader || header == liveHeader) && (input >> check) && input.get() == '\n');
+        live = header == liveHeader;
+        retail = live || header == campaignHeader;
         require(checksum(std::string_view(bytes).substr(size_t(input.tellg()))) == check);
+        if (live) require((input >> initial >> samples >> ambientMs >> std::quoted(hudButton)) &&
+                          input.get() == '\n' && ambientMs >= 0 && ambientMs <= 19000 && hudButton.size() < 32);
         size_t count, baseSize, publicSize;
         require((input >> count >> baseSize >> publicSize >> std::quoted(streams)) && input.get() == '\n' &&
             count <= 100000 && baseSize <= limit && publicSize && publicSize <= limit);
@@ -71,12 +75,26 @@ class GameSlots {
     }
 public:
     bool replaying = false, writable = true, retail = std::getenv("SC_RETAIL") != nullptr;
+    // Only the launcher starts live games. Direct engine runs remain
+    // seed-controlled. An existing slot always selects its original policy.
+    bool live = retail && std::getenv("SC_LIVE");
+    uint32_t initial = 1;
+    bool samples = !std::getenv("SC_NO_SAMPLES");
+    int ambientMs = 0;
+    std::string hudButton;
     std::string pending, state;
     int restore = -1;
     void start(CampaignSave& campaign) {
         if (const char* root = std::getenv("SC_SAVE_ROOT")) directory = root;
         const char* number = std::getenv("SC_RESTORE");
-        if (!number || !*number) return;
+        if (!number || !*number) {
+            const char* start = std::getenv("SC_START_STREAM");
+            if (live && start) {
+                std::istringstream input(start);
+                require((input >> initial) && std::to_string(initial) == start);
+            }
+            return;
+        }
         require(std::strlen(number) == 1 && *number >= '0' && *number <= '4');
         restore = *number-'0';
         unpack(path(restore));
@@ -129,6 +147,7 @@ public:
         if (directory.empty() || replaying || !writable || state.empty()) return false;
         try {
             std::ostringstream data;
+            if (live) data << initial << ' ' << samples << ' ' << ambientMs << ' ' << std::quoted(hudButton) << '\n';
             data << moves.size() << ' ' << base.size() << ' ' << state.size() << ' '
                  << std::quoted(spellcross_tactical::rng::CaptureStreams()) << '\n';
             for (const auto& order : moves) {
@@ -142,17 +161,30 @@ public:
             const auto tmp = dest.string()+".tmp."+std::to_string(getpid());
             struct Cleanup { Path file; ~Cleanup(){ std::error_code ec; std::filesystem::remove(file, ec); } } cleanup{tmp};
             std::ofstream out(tmp, std::ios::binary | std::ios::noreplace);
-            out << (retail ? campaignHeader : fixture) << '\n' << checksum(body) << '\n' << body;
+            out << (live ? liveHeader : retail ? campaignHeader : fixture) << '\n' << checksum(body) << '\n' << body;
             out.close();
             if (!out) return false;
             std::filesystem::rename(tmp, dest);
             return true;
         } catch (const std::exception&) { return false; }
     }
+    // Draws outside simulation (e.g. visiting a paused menu) depend on
+    // presentation, which isn't replayed. Keep their order relative to orders.
+    void recordSample() {
+        require(live && !replaying);
+        moves.emplace_back("sample");
+    }
+    int presentationDraw() {
+        recordSample();
+        return spellcross_tactical::rng::LegacyDraw();
+    }
     bool input(std::string& line) {
         if (replaying) {
-            if (moves.empty()) line = "observe";
-            else { require(cursor < moves.size()); line = moves[cursor++]; }
+            while (live && cursor < moves.size() && moves[cursor] == "sample") {
+                spellcross_tactical::rng::LegacyDraw();
+                ++cursor;
+            }
+            line = cursor == moves.size() ? "observe" : moves[cursor++];
             if (line.starts_with("interrupted ")) {
                 std::istringstream saved(line.substr(12));
                 require((saved >> stopAfter) && stopAfter >= 0 && saved.get() == ' ' &&
