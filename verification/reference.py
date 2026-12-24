@@ -123,7 +123,7 @@ def docker_client():
     return ['docker', '--host', endpoint]
 
 
-def replay(docker, image, bundle, folder, *, campaign=None):
+def replay(docker, image, bundle, folder, *, campaign=None, collect_strategy=True):
     folder.mkdir()
     log = folder / 'console.txt'
     report = folder / 'replay.txt'
@@ -150,8 +150,10 @@ def replay(docker, image, bundle, folder, *, campaign=None):
                     with (folder / 'responses.jsonl').open('wb') as replies:
                         run('exec', '-i', cid, 'timeout', str(limit), *inputs['command'],
                             input=orders, timeout=limit + 10, stdout=replies)
-                    with (folder / 'strategy.tar').open('wb') as state:
-                        run('exec', cid, 'tar', '-cf', '-', 'scratch/strategy', 'scratch/contacts.jsonl', stdout=state)
+                    # A tactical prefix ends before the first strategic checkpoint.
+                    if collect_strategy:
+                        with (folder / 'strategy.tar').open('wb') as state:
+                            run('exec', cid, 'tar', '-cf', '-', 'scratch/strategy', 'scratch/contacts.jsonl', stdout=state)
             finally:
                 # Preserve even a partial report on timeout or engine error.
                 with report.open('wb') as output:

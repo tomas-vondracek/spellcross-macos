@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from verification.parity import audit, discover, formation
+from verification.parity import audit, discover, experience, formation
 
 
 class ParityTests(unittest.TestCase):
@@ -122,6 +122,19 @@ class ParityTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             formation.expand([march, reserve])
 
+    def test_menu_draw_controls_only_distinguish_experience(self):
+        offsets = (0, 3, 4, 5)
+        self.assertEqual([experience.advanced(n) for n in offsets], [1, 415139642, 3884216597, 3403800452])
+        predictions = {n: {unit: dict(xp=n, rest=unit) for unit in experience.CARDS} for n in offsets}
+        experience.check_offsets(predictions)
+        card = predictions[3][experience.CARDS[0]]
+        card['xp'] = 0
+        with self.assertRaises(ValueError):
+            experience.check_offsets(predictions)
+        card.update(xp=3, rest='changed')
+        with self.assertRaises(ValueError):
+            experience.check_offsets(predictions)
+
     def test_group_transition_preserves_state_and_legality(self):
         units = [dict(name=name, x=x, y=y, ap=ap, shots=shots, side='friendly', layer='land',
                       selected=name == 'kpt.Alexander', men=1) for name, (x,y,ap,shots) in formation.START.items()]
@@ -165,6 +178,14 @@ class ParityTests(unittest.TestCase):
         self.assertEqual(case['experience'], 'DIFFERENT')
         for change in (dict(unit='10 47 land'), dict(overlay=''), dict(field=formation.FIELDS['infantry25'])):
             self.assertEqual(formation.compare(dict(case, mac=[dict(card, **change)]), True), 'DIFFERENT')
+
+    def test_wine_opening_overlay_offsets(self):
+        box = (310, 209, 970, 219)
+        for dy in (-2, 0, 1, 2, 3):
+            target = (310, 209+dy, 970, 219+dy)
+            with patch.object(audit, 'rgb', side_effect=lambda _, region: 'film' if region == target else 'other'):
+                self.assertEqual(audit.opening_overlay(None, box, 'film'), dy in (0, 2))
+                self.assertFalse(audit.opening_overlay(None, box, 'briefing'))
 
     def test_timeout_cleanup_bound_to_started_session(self):
         error = audit.subprocess.TimeoutExpired('reference-en', 210)

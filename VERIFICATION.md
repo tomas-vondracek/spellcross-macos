@@ -38,7 +38,7 @@ The [interaction audit](WORKSPACE.md#tactical-parity-audit) compares the unmodif
 - Five inspection and focus cases add 32 checkpoints. Shift-RMB opens on release after five points of movement and cancels at six, including a return to the press tile. Adding Shift after a range drag inspects the release target. Check the original friendly and visible enemy cards, arrow-key navigation, dismissal, the hovered HUD and unchanged player state. Pre-fix failures included the wrong card scale, missing enemy statistics and lost inspection after range dragging. Enemy statistics are rendered for visible units only; the player protocol still omits enemy AP and shots. The description research gate is separate.
 - To lose focus, minimize the Wine mission with A held, verify an empty virtual desktop before and after releasing A, then restore and check normal view, RMB and M. If Wine reclaims the status bar on restore, the same exact selection/AP crop must match 20 rows lower. On Mac the probe resigns first responder; actual OS focus delivery and capture loss are unverified. Separate synthetic checks simulate missing mouse-up without motion, retaining any held range key and rejecting late releases.
 - The installed build matched **137/137** paired Czech checkpoints across 24 cases. Both post-move raw differences were confined to the animated arrow. Dossier comparisons use the same 1090×526 field, excluding the Windows HUD buttons that sometimes remain below the card.
-- Mac-only group checks cover all eight slots, rapid shortcuts, reversed button cancellation, roster focus, and restoring a box selection after panning and zooming. In `M02_04A`, `check_strategy.py` compares ordinary and Option-click formation moves from the same five-company save, including exact destinations and AP, at least one shot remaining per company for Option-click, recall and reload. Mid-march cancellation, disabled box selection and stacked air/ground picks remain unverified.
+- Mac-only group checks cover all eight slots, rapid shortcuts, reversed button cancellation, roster focus, and restoring a box selection after panning and zooming. In `M02_04A`, `check_strategy.py` compares ordinary and Option-click formation moves from the same five-company save, including exact destinations and AP, at least one shot remaining per company for Option-click, recall and reload. Disabled box selection and stacked air/ground picks remain unverified.
 - Mac-only probes additionally cover the 50% minimum, partial trackpad input (32 points per step), changing input devices, queued clicks, resize, blur and deployment. They use local synthetic scroll events. Physical trackpad feel, OS event delivery, remembered terrain and later mission overlays remain outside the paired evidence.
 - **MAC PASS** means a new Mac run agreed with the pinned image and input expectations. **MATCH** requires fresh paired captures. An unexpected reference blocks comparison. Unverified backlog items do not count as passes. These results cover the specified gestures only, not Windows input on physical hardware, other tactical states, battlefield correctness or DOS fidelity.
 
@@ -54,7 +54,31 @@ The [interaction audit](WORKSPACE.md#tactical-parity-audit) compares the unmodif
 
 The installed run had ten identical raw fields, six differing only in the animated arrow and eight differing only in the XP digits. After the move, compare the arrow separately at `(486,191)–(510,220)` for ordinary movement or `(436,50)–(460,79)` for reserve. On dossier frames only, hash XP at `(735,286)–(782,296)` separately. The rest of the 1090×526 field must match exactly, including all AP values.
 
-**Experience: DIFFERENT.** An independent check before giving orders found the same differences as after both marches: Windows/Mac Alexander 17039/16608, Rangers 42/38, Light Infantry 63/67 and Orcs 25/1. `MapUnit::InitExperience` consumes the legacy random stream. The Mac replay launches with seed 197; the Windows GUI runs outside that seeded replay. The first divergent draw and its impact on combat remain unverified. These checks do not approve experience or RNG equivalence.
+**Experience: DIFFERENT.** An independent check before giving orders found the same differences as after both marches: Windows/Mac Alexander 17039/16608, Rangers 42/38, Light Infantry 63/67 and Orcs 25/1. `MapUnit::InitExperience` consumes the legacy random stream. The Mac replay launches with seed 197; the Windows GUI runs outside that seeded replay. The controlled experiments below explain why a fixed seed cannot match every menu path.
+
+**Mid-march Escape: DIFFERENT.** In an English group-1 march toward `(10,47)`, Escape 60 ms after release stopped the Windows formation with Light Infantry selected at 32 AP. The other companies were still at their starts. Mac completed all three moves, retained group 1 and emitted no `group 0`. After completion, Escape exited group mode on both; the settled fields differed only in the animated arrow. Elapsed time does not fix a precise simulation tick.
+
+Windows `OnCanvasKeyDown` reaches `SetActiveGroup(0)` and `StopGroupMoveCommand(true)` while the march is active. The AppKit `send:` busy guard drops that order while the engine is resolving a click. Merely queuing it would exit group mode after moving. A fix needs to reach a live engine tick and record the interruption point so that loading the journal reproduces it.
+
+### Randomness and combat
+
+[Diagnostic commands](WORKSPACE.md#isolate-startup-randomness-and-combat) answer two different questions:
+
+1. **What changes starting XP?** The Windows menu plays `1-PIP1` on entry to a different button and on activation. `SpellSound::Play` draws from `std::rand()` in `MODE_RAND` even for a single sample, after acquiring a channel. `MapUnit::InitExperience` consumes the same legacy stream. Mac uses an independent sound variant counter and starts its replay streams at 197. A fresh English Mac battle consumed 134 legacy draws before the first order.
+2. **Does combat agree with identical inputs?** A separate Czech **saved battle** comparison used seed 197, original rules and the patched MSVC campaign console (run `51084632901`), not the interactive Windows build. Two runs on each platform produced byte-identical response files and tactical traces through turn 14: 70 replies, 24 attacks, 13 enemy turns, two reaction starts during enemy turn 13 and 3,113 ticks. This verifies that prefix only. The command digest is pinned; the comparison does not promote either output to an independent gameplay reference.
+
+English New Game controls compared four complete 1090×526 dossier fields per start, including the XP digits. Predictions use the MSVC default state 1 advanced by the indicated draws **before** native startup. Each predicted offset must change every unit's XP digits and no other field pixels.
+
+| Windows input before New Game | With samples | Without `SAMPLES.FS` |
+| --- | ---: | ---: |
+| Direct click | 3 | Not run |
+| Two moves outside buttons | 3 | 0 |
+| Two moves within Load | 4 | 0 |
+| Enter Load, then Tutorial | 5 | 0 |
+
+All 28 fields matched their predictions. The sample-removal controls isolate menu effects even without audible output. The offsets are inferred from the outcomes, not a call-by-call trace. Do not hard-code a three-draw adjustment. It matches one startup path and does not align subsequent combat.
+
+In one live English opening shot, Alexander went from 71 to 54 AP on both platforms. Windows showed 12 active Orcs and zero wounded; Mac showed 63 active and 17 wounded. Even the native diagnostic matching all four starting XP values for the direct path gave 63 active and 18 wounded. With Windows samples omitted, another shot yielded 63 active and 21 wounded, matching one additional draw beyond the seed-1 control. Windows `map_tick.cpp` can consume random draws on an elapsed-time ambient schedule. Windows GUI reaction initiative also uses the CRT outside a scoped seed, whereas both replay paths use a separate seeded `mt19937`. Exact live draw order and general combat parity remain unverified.
 
 ## Mac bundle checks
 

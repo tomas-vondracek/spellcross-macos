@@ -7,7 +7,7 @@ name=spellcross-agent
 out="$PWD/local/agent"
 
 usage() {
-    echo 'Usage: ./agent.sh build | smoke | start | reference | reference-en | watch | shot | move X Y | click X Y | right X Y | ldown [shift|ctrl] | lup [shift|ctrl|late-alt] | rdown [shift] | rup [shift|late-shift] | minimize | restore | wheel up|down|left|right | key KEYSYM | tap KEYSYM | keydown KEYSYM | keyup KEYSYM | logs | stop' >&2
+    echo 'Usage: ./agent.sh build | smoke | start | reference | reference-en | reference-en-no-samples | watch | shot | move X Y | click X Y | right X Y | ldown [shift|ctrl] | lup [shift|ctrl|late-alt|escape] | rdown [shift] | rup [shift|late-shift] | minimize | restore | wheel up|down|left|right | key KEYSYM | tap KEYSYM | keydown KEYSYM | keyup KEYSYM | logs | stop' >&2
     exit 2
 }
 
@@ -38,7 +38,7 @@ watch_game() {
 
 start() {
     local edition=cz
-    if [[ ${1:-} == reference-en ]]; then edition=en; fi
+    if [[ ${1:-} == reference-en || ${1:-} == reference-en-no-samples ]]; then edition=en; fi
     if [[ $edition == cz && ( ! -f local/reloaded/game_data/cz/COMMON.FS || ( ${1:-} != reference && ! -f local/reloaded/Spellcross.exe ) ) ]]; then
         echo 'Missing Reloaded or Czech archives. See README.md.' >&2
         exit 1
@@ -57,6 +57,11 @@ start() {
         # English retail has no MUSIC.FS. Do not mix the two editions.
         { awk '{sub(/cz$/, "en"); print}' agent/config.ini; printf '\n[FILES]\nmusic_fs_skip = true\n'; } |
             docker exec -i "$id" tee config.ini >/dev/null
+        # The legacy game_data scan re-enables any optional archives it finds.
+        # Move only the verified container copy for this explicit control.
+        if [[ ${1:-} == reference-en-no-samples ]]; then
+            docker exec "$id" sh -ec 'mv game_data/en/SAMPLES.FS /tmp/SAMPLES.FS; echo "samples_fs_skip = true" >>config.ini'
+        fi
     else
         docker exec -i "$id" tee config.ini < agent/config.ini >/dev/null
     fi
@@ -106,7 +111,7 @@ export DOCKER_HOST="$endpoint"
 case "${1:-}" in
     build) exec docker build --platform linux/amd64 -t "$image" agent ;;
     smoke) smoke; exit ;;
-    start|reference|reference-en) start "$1"; trap - EXIT; exit ;;
+    start|reference|reference-en|reference-en-no-samples) start "$1"; trap - EXIT; exit ;;
     watch)
         command -v ffplay >/dev/null || { echo 'Missing ffplay. Install FFmpeg first.' >&2; exit 1; }
         echo 'Waiting for the agent game. Ctrl+C cancels.'
@@ -149,6 +154,14 @@ case "$1" in
         esac ;;
     ldown|lup|rdown|rup)
         (( $# <= 2 )) || usage
+        # Escape during a march must arrive before the normal 400 ms capture
+        # delay. Send the pair on one X connection in the virtual desktop.
+        if [[ $1 == lup && ${2:-} == escape ]]; then
+            run xdotool mouseup 1 sleep 0.06 key Escape
+            sleep 0.4
+            shot
+            exit
+        fi
         case "$1:${2:-}" in
             *:shift|rup:late-shift) mod=Shift_L ;;
             l*:ctrl) mod=Control_L ;;

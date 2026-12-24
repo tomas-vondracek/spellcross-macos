@@ -71,7 +71,7 @@
   "backlog": [
     {"id":"pointer-capture-loss", "lines":"291-330,761", "note":"Real macOS focus and mouse capture loss; the windowless probe simulates responder loss."},
     {"id":"stacked-selection", "lines":"639-646", "note":"Opposing air/ground picks require a stacked fixture."},
-    {"id":"group-interruption", "lines":"639-646,1155-1195", "note":"Compare mid-march cancellation, blocked members and command points beyond current sight."},
-    {"id":"opening-experience", "lines":"spell_units.cpp:1523", "note":"English New Game dossier XP differs. Trace initialization and random draw order before combat comparisons."}
+    {"id":"group-interruption", "lines":"639-646,1155-1195", "note":"Escape during a march stops Windows but is dropped on Mac. Verify a replayable interruption, blocked members and destinations beyond current sight."},
+    {"id":"opening-experience", "lines":"spell_units.cpp:1523", "note":"English New Game XP depends on menu sound draws on Windows. The Mac app uses seed 197. Live combat draw order remains unverified."}
   ]
 }

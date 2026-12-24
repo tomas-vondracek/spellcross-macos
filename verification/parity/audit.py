@@ -175,10 +175,21 @@ def measure(canvas, moved=False):
     return dict(mode=mode, field=field, selection=rgb(canvas, (235, 555, 438, 643)))
 
 
+def opening_overlay(frame, box, expected):
+    # Wine has two observed client heights. Only the centered overlay moves
+    # down by two pixels; the tactical canvas origin and all hashes stay fixed.
+    left, top, right, bottom = box
+    return any(rgb(frame, (left, top+dy, right, bottom+dy)) == expected for dy in (0, 2))
+
+
 @contextmanager
-def windows_session(out, *, english=False):
+def windows_session(out, *, english=False, samples=True, menu_control=None):
     from PIL import Image
 
+    require(english or (samples and menu_control is None), 'menu controls require English')
+    reference = 'reference-en' if english else 'reference'
+    if not samples:
+        reference = 'reference-en-no-samples'
     env = dict(os.environ, SC_AGENT_SESSION=secrets.token_hex(16))
 
     def command(*args, timeout=130):
@@ -206,16 +217,19 @@ def windows_session(out, *, english=False):
                     rgb(frame, (475, 445, 792, 633)) == 'f9b11afb35bc5a08385697c2bacb27a857074bb227763a73ec8272bf5392ea76',
                     'Czech New Game not visible')
             briefing = '1cc7b13d3a36c600c67ce87c237b97b6f74b0ace06efb79145c3f41da8c31016'
+        if menu_control is not None:
+            menu_control(send)
         frame = send('click', 640, 365 if english else 410)
         deadline, skipped, acknowledged = time.monotonic() + 55, False, False
         while time.monotonic() < deadline:
             if acknowledged and measure(frame.crop(CANVAS))['field'] == (formation.FIELDS['empty'] if english else MODES['normal']):
                 return frame
-            if not acknowledged and rgb(frame, (500, 390, 780, 430)) == briefing:
+            if not acknowledged and opening_overlay(frame, (500, 390, 780, 430), briefing):
                 frame.save(out / 'briefing.png')
                 acknowledged = True
                 frame = send('click', 640, 410)
-            elif not skipped and not acknowledged and rgb(frame, (310, 209, 970, 219)) == '6acb076009c6bff602790866b618f8cbd46e09709b21180b596f8bd6f8445dee':
+            elif not skipped and not acknowledged and opening_overlay(
+                    frame, (310, 209, 970, 219), '6acb076009c6bff602790866b618f8cbd46e09709b21180b596f8bd6f8445dee'):
                 skipped = True
                 frame = send('key', 'Escape')
             else:
@@ -228,7 +242,7 @@ def windows_session(out, *, english=False):
     # A failed start already cleans up its own container. Never stop a session
     # which was running before our start attempt.
     try:
-        command('reference-en' if english else 'reference', timeout=210)
+        command(reference, timeout=210)
     except subprocess.TimeoutExpired:
         # SIGKILL bypasses the shell's EXIT trap. The session label prevents
         # stopping a preexisting or replacement desktop, even in this checkout.

@@ -103,6 +103,20 @@ python3 -B -m verification.parity.audit local/Spellcross.app --english  # Mac on
 
 The paired run uses `./agent.sh reference` to start the checked Windows executable offline. It recognizes the Czech menu, film border, briefing and battlefield from virtual frames before continuing. `ldown` and `lup` accept matching optional `shift` or `ctrl` arguments. `rdown shift` and `rup shift` hold Shift across the gesture; `rup late-shift` adds Shift just before release. `minimize` and `restore` target only the Wine opening mission window. These events, `rdown`, `rup`, `keydown`, `keyup`, `wheel up|down|left|right` and `tap` preserve other held inputs; `key` clears modifiers and can release held buttons. Each step reads a new frame. The runner labels each session and checks that label before sending input or stopping its container, including cleanup after a startup timeout. Exit codes: 0 all catalog cases passed, 1 observed differences, 2 blocked. Inspect `local/parity-*/report.json`, `windows/` and `mac/` at the printed path. Only the paired run can report `MATCH`. See [evidence limits](VERIFICATION.md#tactical-interaction-parity).
 
+### Isolate startup randomness and combat
+
+Run these separately from the interaction catalog. Both use fresh offline Windows processes and private output directories:
+
+```sh
+python3 -B -m verification.parity.experience local/Spellcross.app
+python3 -B -m verification.parity.combat local/Spellcross.app/Contents/MacOS/SpellEngine local/mission-oq2tr2pi
+```
+
+- `experience` requires the English private bundle and interactive reference. It checks seven fresh New Games against four **diagnostic** engine seeds. `./agent.sh reference-en-no-samples` removes the disposable container copy of `SAMPLES.FS` from the game's search path and sets `samples_fs_skip`. Host files are unchanged. Compare menu highlights and four dossiers per start in `local/menu-draws-*/`. A pass supports the [menu draw hypothesis](VERIFICATION.md#randomness-and-combat); it does not change or approve the app's startup seed.
+- `combat` requires the Czech opening save, verified Scout victory folder (substitute yours) and Windows campaign console in `local/reference/51084632901/windows`. It replays the first 70 commands twice per platform, including the initial observation. Review `local/combat-parity-*/report.json`, traces and response files. No live menu, strategic checkpoint or independent DOS approval is involved.
+
+For the mid-march timing probe, start a fresh English formation case. After group 1, add-all, target and left-down, use `./agent.sh lup escape` to send Escape 60 ms after release in Wine. In a rebuilt `--ui-probe`, send `[["lup",545,270],["hold60"],["key","\u001b"]]` **in one step**. Compare with Escape in a separate step after the march has settled. The delay is a real-time input stimulus, not a guaranteed simulation tick. Inspect the final positions, AP, selection and accepted orders.
+
 ### Discover another interaction
 
 1. Run `python3 -B -m verification.parity.discover --prepare wheel` (or `range`, `selection`, `inspection`, `formation`). The printed private directory contains pinned Windows sources, Mac snapshots, input hashes and `task.txt`.

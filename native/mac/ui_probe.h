@@ -81,8 +81,9 @@
         self.simulatedButtons = 0;
         return YES;
     }
-    if ([kind isEqual:@"hold"] && event.count == 1) {
-        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.5]];
+    if (([kind isEqual:@"hold"] || [kind isEqual:@"hold60"]) && event.count == 1) {
+        NSTimeInterval delay = [kind isEqual:@"hold60"] ? 0.06 : 0.5;
+        [NSRunLoop.currentRunLoop runUntilDate:[NSDate dateWithTimeIntervalSinceNow:delay]];
         return YES;
     }
     if ([@[@"key", @"keydown", @"keyup", @"repeat", @"shiftkey", @"altkey", @"keypad", @"physical1"] containsObject:kind] && event.count == 2) {
