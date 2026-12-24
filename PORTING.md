@@ -21,6 +21,14 @@ Keep live and diagnostic randomness separate. A new retail child starts from the
 
 Use separate `CZ` and `EN` save roots and edition-specific headers. Prepare a second engine before changing edition or restoring a slot. Candidate loads validate the saved observation and random streams before replacing the running game. Never write into a signed bundle. A portable build omits the diagnostic Windows save and the retail archives; it still needs upstream auxiliary files, attribution and a distribution review.
 
+## Interrupting an active order
+
+`Battlefield` normally waits for `SpellEngine` to finish one order before sending another. That made Escape ineffective during a formation march: dropping it lost the input, while queueing it would let every company finish first.
+
+Keep one writer on the command pipe. Escape sets a flag. Before each active formation tick the engine sends `MARCH`; the launcher’s existing reply reader answers `go` or `stop`. On `stop`, the engine calls Reloaded’s `SetActiveGroup(0)` so the original movement code decides which steps cost AP and which moves remain pending. A queued march can instead be cancelled before dispatch. After the last poll, Escape exits group mode without undoing completed movement.
+
+Save the elapsed tick count relative to the order. Replaying a wall-clock delay would make the restored position depend on rendering speed. [Interruption checks](VERIFICATION.md#tactical-interaction-parity) cover both timing and restoration.
+
 ## In-game interface
 
 AppKit owns the Mac window, menu bar, fullscreen, input and system services. Spellcross owns the interface within the game canvas, including unit inspection, the company list, mission messages, settings, save/load and strategy. A native Mac application can draw all of these using the original game resources. Keep Mac-only controls such as a retail data folder picker outside the game screens.

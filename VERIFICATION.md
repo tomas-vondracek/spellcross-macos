@@ -80,6 +80,15 @@ All 28 English fields matched both the direct engine predictions and actual laun
 
 New games use the MSVC stream for reaction initiative. `replay_rng` checks the shared draw sequence, round-trip restoration and isolation of the seeded `mt19937`. The first strategic window seeds from wall time, as in Reloaded. The desktop services elapsed ambient sound at input boundaries; offline probes do not advance that wall clock. Longer live combat, audio channel exhaustion, exact event timing and live reaction sequences remain unverified.
 
+### Diagnosing live-only failures
+
+| Symptom observed | Check before changing gameplay |
+| --- | --- |
+| Seeded combat matched, but a fresh game gave different casualties. | Compare XP **before** moving. Vary menu hover history and sample availability separately, then repeat the same attack with the same camera. A one-sample sound can consume a draw even without audible output. Matching XP alone still left the first shot wrong. |
+| A restored battle looked identical, but the next attack differed. | Compare the next legal attack in the original and a fresh process. Restoring the viewport had counted already-audible loops as new starts **after** the saved streams passed validation. Test through activation, not just load acceptance. |
+| The battlefield matched but every dossier differed, including artwork. | Check the Wine status-bar border. Three extra client rows changed the scale of the whole panel. If only XP differs, check the initial pointer and menu history instead. Never mask the XP region or retry a failed comparison. |
+| A runner reported success while its command failed. | Check the inner command’s exit code and the report for the intended build. A wrapper exited 0 after a comparison exited 1. A completed pilot run can also end in defeat; require the expected mission outcome. |
+
 ## Mac bundle checks
 
 The [native preview](WORKSPACE.md#native-mac-preview) checks the ad-hoc signature, thin arm64 executables and bundled library paths. `check_input.py` runs the packaged launcher in `--probe` mode from an unrelated directory. It uses the real engine pipe and AppKit bitmap representation, checks letterbox coordinates, rejects an off-canvas click, verifies that camera and range controls change pixels without changing public state, then attacks, moves and ends the turn through canvas coordinates. Expect Alexander’s AP to go 71 → 54 → 44 → 71 and the targeted orcs to drop from 100 to 74 active soldiers after the attack.
