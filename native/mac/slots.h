@@ -21,6 +21,7 @@ class GameSlots {
     Path directory;
     std::vector<std::string> moves;
     size_t cursor = 0;
+    int stopAfter = -1;
     std::string base, expected, streams;
     static void require(bool ok) {
         if (!ok) throw std::runtime_error("invalid or incompatible Mac checkpoint");
@@ -152,9 +153,32 @@ public:
         if (replaying) {
             if (moves.empty()) line = "observe";
             else { require(cursor < moves.size()); line = moves[cursor++]; }
+            if (line.starts_with("interrupted ")) {
+                std::istringstream saved(line.substr(12));
+                require((saved >> stopAfter) && stopAfter >= 0 && saved.get() == ' ' &&
+                        std::getline(saved,line) && (line.starts_with("group_move ") || line.starts_with("reserve_move ")));
+            }
         } else if (!std::getline(std::cin,line)) return false;
         if (line.ends_with('\r')) line.pop_back();
         pending = line;
+        return true;
+    }
+    bool stopMarch(unsigned elapsed) {
+        if (replaying) {
+            if (stopAfter < 0 || elapsed != static_cast<unsigned>(stopAfter)) return false;
+            stopAfter = -1;
+            return true;
+        }
+        if (!std::getenv("SC_MARCH")) return false;
+        // Exactly one answer from the launcher per poll. Never consume a
+        // subsequent gameplay command or allow a late stop into another move.
+        std::cout << "MARCH\n" << std::flush;
+        std::string answer;
+        if (!std::getline(std::cin,answer) || (answer != "go" && answer != "stop"))
+            throw std::runtime_error("formation input closed");
+        if (answer == "go") return false;
+        require(pending.starts_with("group_move ") || pending.starts_with("reserve_move "));
+        pending = "interrupted " + std::to_string(elapsed) + ' ' + pending;
         return true;
     }
     void strategy(bool success) {
@@ -174,7 +198,7 @@ public:
         const bool tactic = response.starts_with(R"({"phase":"player")");
         const bool strategic = response.starts_with(R"({"phase":"strategy")");
         if (replaying) {
-            require(ok);
+            require(ok && stopAfter < 0);
             if (cursor < moves.size()) return false;
             require((tactic || strategic) && response == expected && streams == spellcross_tactical::rng::CaptureStreams());
             replaying = false;

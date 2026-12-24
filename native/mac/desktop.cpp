@@ -785,6 +785,15 @@ int RunDesktop(const std::vector<std::wstring>& args) {
     campaign.mode = args[7];
     auto& slots = view.slots;
     slots.start(campaign);
+    campaign.progress.stopMarch = [&](unsigned elapsed) {
+        // Reloaded dispatches movement on a 10 ms timer. Do not execute a
+        // burst of four tile steps before accepting the next keyboard event.
+        if (!slots.replaying && !view.fastCheck) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(10));
+            view.next = Clock::now(); // this tick was already paced
+        }
+        return slots.stopMarch(elapsed);
+    };
     view.startup = slots.retail && !slots.replaying;
     const char* training = std::getenv("SC_LESSON");
     const std::string mission = training ? training : "M01_01A";

@@ -11,6 +11,7 @@ static BOOL probing;
 
 @interface Child : NSObject
 @property(nonatomic, copy) NSDictionary *retail;
+@property(atomic) BOOL stopMarch;
 - (BOOL)startAt:(NSString *)root restore:(NSString *)number;
 - (void)cancel;
 - (NSDictionary *)cursorBitmaps;
@@ -62,6 +63,7 @@ static BOOL probing;
     if (!probing) environment[@"SC_MEDIA"] = @"play";
     else if (root && [NSProcessInfo.processInfo.environment[@"SC_MEDIA_PROBE"] isEqual:@"1"])
         environment[@"SC_MEDIA"] = @"offline";
+    environment[@"SC_MARCH"] = @"1";
     _task.environment = environment;
     _task.standardInput = input;
     _task.standardOutput = output;
@@ -112,6 +114,13 @@ static BOOL probing;
     NSDictionary *desktop = nil;
     ssize_t count;
     while ((count = getline(&line, &capacity, _output)) > 0) {
+        if (strcmp(line, "MARCH\n") == 0) {
+            // Only the command reader writes replies. Escape cannot race a
+            // normal order or leave a stray line in the next command.
+            NSString *answer = self.stopMarch ? @"stop\n" : @"go\n";
+            if (![_input writeData:[answer dataUsingEncoding:NSUTF8StringEncoding] error:NULL]) break;
+            continue;
+        }
         if (strcmp(line, "RGB\n") != 0) {
             NSData *data = [NSData dataWithBytes:line length:count];
             id value = [NSJSONSerialization JSONObjectWithData:data options:0 error:NULL];
@@ -153,6 +162,7 @@ static BOOL probing;
 // Load in a second process. Publish neither its frames nor its state until the
 // checkpoint has been validated; a bad slot leaves the old battle playable.
 @interface Engine : NSObject
+@property(atomic) BOOL stopMarch;
 - (BOOL)start;
 - (BOOL)startWithRetail:(NSDictionary *)retail;
 - (NSDictionary *)cursorBitmaps;
@@ -182,6 +192,8 @@ static BOOL probing;
     _game.retail = _retail;
     return [_game startAt:_root restore:nil];
 }
+- (BOOL)stopMarch { @synchronized (self) { return _game.stopMarch; } }
+- (void)setStopMarch:(BOOL)stop { @synchronized (self) { _game.stopMarch = stop; } }
 - (NSDictionary *)cursorBitmaps { return [_game cursorBitmaps]; }
 - (NSDictionary *)send:(NSString *)order frame:(void (^)(NSData *))present {
     if ([order isEqual:@"return_menu"]) {
@@ -341,6 +353,7 @@ static BOOL cameraOrder(NSString *order) {
     NSPoint _rightStart, _leftStart, _leftCurrent;
     BOOL _leftPending, _selecting, _cancelledBox, _groupInput;
     NSInteger _group;
+    BOOL _marchInput;
     CGFloat _wheelRemainder;
     BOOL _preciseWheel;
     NSString *_wheelAnchor;
@@ -552,6 +565,12 @@ static BOOL cameraOrder(NSString *order) {
 }
 - (void)settled:(NSDictionary *)reply {
     BOOL hover = _hovering, transient = _rangeInput || _cameraInput || _groupInput;
+    // A synchronous notification may suspend the order inside map.Tick().
+    // Keep its cancellation context until the command really settles.
+    BOOL suspended = _marchInput && [reply[@"state"][@"phase"] isEqual:@"message"];
+    BOOL lateStop = _marchInput && !suspended && self.engine.stopMarch;
+    if (_marchInput && !suspended) self.engine.stopMarch = NO;
+    _marchInput = suspended;
     // Only the engine knows the exact HUD silhouette and zoom limits. A
     // pending hit survives only if every camera request was a confirmed no-op.
     if (_cameraInput && !([reply[@"ok"] boolValue] && [reply[@"desktop"][@"panel"] isEqual:@"wheel_idle"])) {
@@ -561,7 +580,7 @@ static BOOL cameraOrder(NSString *order) {
     _busy = _hovering = _rangeInput = _cameraInput = _groupInput = NO;
     NSDictionary *state = reply[@"state"];
     if (![state[@"phase"] isEqual:@"player"] || [reply[@"desktop"][@"overlay"] length]) [self cancelLeft];
-    _group = [state[@"group"] integerValue];
+    if (!suspended) _group = [state[@"group"] integerValue];
     NSUInteger revision = ++_movieRevision;
     if (transient && ![state[@"phase"] isEqual:@"player"] && ![state[@"phase"] isEqual:@"deployment"]) {
         _rightPressed = NO;
@@ -616,6 +635,11 @@ static BOOL cameraOrder(NSString *order) {
     if (ui[@"smooth"] && _smooth != [ui[@"smooth"] boolValue]) {
         _smooth = [ui[@"smooth"] boolValue];
         self.needsDisplay = YES;
+    }
+    // Escape after the last poll still exits the group on the settled map.
+    if (lateStop && _group && [_phase isEqual:@"player"] && ![ui[@"overlay"] length] && ![ui[@"panel"] length]) {
+        [self send:@"group 0"];
+        return;
     }
     if (hover || transient) {
         while (_pendingInputs.count) {
@@ -695,6 +719,11 @@ static BOOL cameraOrder(NSString *order) {
     BOOL hover = [order hasPrefix:@"hover "];
     BOOL camera = cameraOrder(order);
     BOOL group = [order hasPrefix:@"group "] || [order isEqual:@"group_all"] || [order hasPrefix:@"box "];
+    if (_group && [order isEqual:@"group 0"] &&
+        ([_queuedOrder hasPrefix:@"click "] || [_queuedOrder hasPrefix:@"group_reserve "])) {
+        _queuedOrder = order; // Cancel even if a pending wheel is a no-op.
+        return;
+    }
     // Never replay a hit against a camera different from the one clicked,
     // including a wheel notch still queued behind a hover or range change.
     if (!range && !camera && !hover) {
@@ -709,7 +738,9 @@ static BOOL cameraOrder(NSString *order) {
     // hover. Keep the existing single-click limit; never replay gameplay orders.
     if (!range && !hover && !camera && (_held || _rightPressed)) [self cancelRanges];
     if (_busy) {
-        if (group && (_groupInput || _hovering || _rangeInput) && !_queuedOrder && _pendingInputs.count < 24) {
+        if (_marchInput && [order isEqual:@"group 0"]) {
+            self.engine.stopMarch = YES;
+        } else if (group && (_groupInput || _hovering || _rangeInput) && !_queuedOrder && _pendingInputs.count < 24) {
             [_pendingInputs addObject:order];
         } else if (_hovering || _rangeInput || _cameraInput) {
             if (range) [_pendingInputs addObject:order];
@@ -720,6 +751,10 @@ static BOOL cameraOrder(NSString *order) {
         return;
     }
     _busy = YES;
+    if (![_overlay isEqual:@"message"]) {
+        _marchInput = _group && [_phase isEqual:@"player"] && !_overlay.length && !_overview &&
+            ([order hasPrefix:@"click "] || [order hasPrefix:@"group_reserve "]);
+    }
     _cameraInput = camera;
     _groupInput = group;
     _rangeInput = range;
@@ -892,6 +927,12 @@ static BOOL cameraOrder(NSString *order) {
     unichar key = [event.charactersIgnoringModifiers.lowercaseString characterAtIndex:0];
     if (_overlay.length) {
         if (event.isARepeat && key < NSUpArrowFunctionKey) return;
+        if (_marchInput && _busy && [_overlay isEqual:@"message"] && key == 27) {
+            // The previous acknowledgement is already on the pipe. A stop
+            // is only consumed if the engine resumes the march and polls.
+            self.engine.stopMarch = YES;
+            return;
+        }
         if ([_overlay isEqual:@"movie"]) {
             if (probing && key == ' ') [self send:@"video"];
             else if (key == 27 || key == '\r' || key == ' ') [self send:@"dismiss"];

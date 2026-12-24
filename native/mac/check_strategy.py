@@ -54,12 +54,16 @@ def check(app, fixture):
             'automatic':enter, 'begin':enter,
             'group':step(['key','1']), 'join':step(['altkey','a']),
             'before_save':step(['key','k']), 'before':step(['click',540,407]),
+            'interrupt':step(['alt',545,216], ['hold60'], ['key','\x1b']),
+            'interrupt_save':step(['key','k']), 'replace':step(['click',540,277]), 'written':step(['click',540,277]),
+            'reopen':step(['key','l']), 'original':step(['click',540,407]),
             'reserve':step(['alt',545,216]), 'rewind':step(['key','l']), 'ready':step(['click',540,407]),
             'march':step(['click',545,216]), 'stand':escape, 'recall':step(['keypad','1']),
             'group_save':step(['key','k']), 'overwrite':step(['click',540,407]), 'stored':step(['click',540,407]),
             'group_load':step(['key','l']), 'resumed':step(['click',540,407]),
         })
-    for group in (rows,army):
+        recovered = run(app,folder, start)
+    for group in (rows,army,recovered):
         for name,row in group.items():
             require(all(r['ok'] for r in row['responses']),f'{name}: rejected {row["responses"]}')
     def image(name):
@@ -108,13 +112,16 @@ def check(app, fixture):
     require(formation('reserve')==[(*unit,True) for unit in reserved] and
             all(u['shots'] >= 1 for u in army['reserve']['state']['units'] if u['side']=='friendly') and
             army['reserve']['responses'][0]['order']=='group_reserve 545 216', 'reserve-shot formation')
-    require(army['ready']['state']==army['join']['state'], 'pre-move group restore')
+    require(army['ready']['state']==army['join']['state']==army['original']['state'], 'pre-move group restore')
+    require(army['interrupt']['state']==recovered['map']['state'] and not army['interrupt']['state'].get('group') and
+            formation('interrupt') != [(*unit,False) for unit in reserved] and
+            recovered['map']['responses'][0]['ui']['panel']=='loaded', 'deployed interruption or replay')
     expected = [(12,55,27), (12,56,88), (12,57,54), (13,55,3), (13,57,60)]
     require(formation('march')==[(*unit,True) for unit in expected] and
             formation('stand')==[(*unit,False) for unit in expected], 'five-company movement or exit')
     require(army['recall']['state']==army['march']['state']==army['resumed']['state'] and
             army['resumed']['responses'][0]['ui']['panel']=='loaded', 'group recall or replay')
-    print(f'PASS: {len(rows)+len(army)} strategic AppKit steps, all nine pages, research, army, deployment, group move, save and retreat')
+    print(f'PASS: {len(rows)+len(army)+len(recovered)} strategic AppKit steps, all nine pages, research, army, deployment, group move, save and retreat')
 
 
 if __name__ == '__main__':

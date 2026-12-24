@@ -1,10 +1,12 @@
 diff --git a/docs/legal/CHANGES.md b/docs/legal/CHANGES.md
-index 8df9e48c906868ab4a02cf1e735c29a0e90c603e..68cd063402c4cd03ddd5c11f155afa00bdb6db46 100644
+index 8df9e48c906868ab4a02cf1e735c29a0e90c603e..cbb2bd9c084d10b84c477ac3c5858046c2d3f147 100644
 --- a/docs/legal/CHANGES.md
 +++ b/docs/legal/CHANGES.md
-@@ -1,5 +1,45 @@
+@@ -1,5 +1,47 @@
  # Changes to Covered Code
  
++- 2026-12-24: Independent macOS formation interruption derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Allow an optional desktop controller to request the existing Escape action at a replayable movement tick.
++
 +- 2026-12-23: Independent macOS dossier parity derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Restore the original statistics panel for visible enemy units in the native dossier. Retain the research gate for descriptions and the separate player protocol's visibility restrictions.
 +
 +- 2026-12-23: Independent macOS training controls derived from Spellcross Reloaded by Initial Developer Luboš Horák (e97755288d40e976cbfd3beb3eef41ae4a576e25). Share the original English Basic tutorial guide with the native session; deliver text and camera callbacks without a wx window.
@@ -4936,7 +4938,7 @@ index 2ba0fb36d3515d036ef1d56784878a03d4498d1e..dc85f88f4ed41f4ae84e57a123007acf
  		// === Special action ===
  
 diff --git a/spellcross-remaster-main/source/tactical_replay.cpp b/spellcross-remaster-main/source/tactical_replay.cpp
-index 20329add80abd64a98eb57e50b225f38b3e78f81..4c0a27333a1b213ab360de3289c8aac3624b0942 100644
+index 20329add80abd64a98eb57e50b225f38b3e78f81..3fdfffd70a752c5c7de7e05bc62cea6e3ecb7b46 100644
 --- a/spellcross-remaster-main/source/tactical_replay.cpp
 +++ b/spellcross-remaster-main/source/tactical_replay.cpp
 @@ -34,10 +34,18 @@
@@ -5050,7 +5052,7 @@ index 20329add80abd64a98eb57e50b225f38b3e78f81..4c0a27333a1b213ab360de3289c8aac3
          bool unexpectedInteraction = false;
          map.SetMessageInterface(
              [&](SpellTextRec*, bool yesNo, std::function<void(bool)> callback)
-@@ -198,52 +214,120 @@ int RunTacticalReplay(const std::vector<std::wstring>& args)
+@@ -198,52 +214,124 @@ int RunTacticalReplay(const std::vector<std::wstring>& args)
              },
              [] { return false; });
  
@@ -5151,8 +5153,12 @@ index 20329add80abd64a98eb57e50b225f38b3e78f81..4c0a27333a1b213ab360de3289c8aac3
 +                if (!map.IsEnemyTurnRunning())
 +                    throw std::runtime_error("end-turn command was not accepted");
 +            }
++            const unsigned started = tick;
 +            while (tick < maxTicks)
 +            {
++                if (!endTurn && progress.stopMarch && map.IsActiveGroupMoving() &&
++                    progress.stopMarch(tick - started))
++                    map.SetActiveGroup(0); // Same Escape path as OnCanvasKeyDown.
 +                ++tick;
 +                map.Tick();
 +                if (unexpectedInteraction)
@@ -5205,10 +5211,10 @@ index 20329add80abd64a98eb57e50b225f38b3e78f81..4c0a27333a1b213ab360de3289c8aac3
      }
  }
 diff --git a/spellcross-remaster-main/source/tactical_replay.h b/spellcross-remaster-main/source/tactical_replay.h
-index 4981cbdce05bc41ea619be8704f8537b7044bc3a..d448adb91f06e274468ff9a1289d7911e49e0e81 100644
+index 4981cbdce05bc41ea619be8704f8537b7044bc3a..fd9e35b2c22ab158200aa8a305780d5ed1318946 100644
 --- a/spellcross-remaster-main/source/tactical_replay.h
 +++ b/spellcross-remaster-main/source/tactical_replay.h
-@@ -15,8 +15,25 @@
+@@ -15,8 +15,28 @@
   */
  
  #pragma once
@@ -5232,6 +5238,9 @@ index 4981cbdce05bc41ea619be8704f8537b7044bc3a..d448adb91f06e274468ff9a1289d7911
 +    // Native New Game uses the same driver, starting from the retail DEF.
 +    std::function<void(SpellMap&)> newGame;
 +    bool desktopSamples = false;
++    // Only while a player formation is moving. Elapsed ticks are relative
++    // to the current order, so a saved interruption needs no wall clock.
++    std::function<bool(unsigned)> stopMarch;
 +};
 +int RunTacticalReplay(const std::vector<std::wstring>& args, ReplayFrame frame = {},
 +    ReplaySession session = {}, ReplayProgress* campaign = nullptr);

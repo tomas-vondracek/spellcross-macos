@@ -56,9 +56,9 @@ The installed run had ten identical raw fields, six differing only in the animat
 
 **Experience: DIFFERENT.** An independent check before giving orders found the same differences as after both marches: Windows/Mac Alexander 17039/16608, Rangers 42/38, Light Infantry 63/67 and Orcs 25/1. `MapUnit::InitExperience` consumes the legacy random stream. The Mac replay launches with seed 197; the Windows GUI runs outside that seeded replay. The controlled experiments below explain why a fixed seed cannot match every menu path.
 
-**Mid-march Escape: DIFFERENT.** In an English group-1 march toward `(10,47)`, Escape 60 ms after release stopped the Windows formation with Light Infantry selected at 32 AP. The other companies were still at their starts. Mac completed all three moves, retained group 1 and emitted no `group 0`. After completion, Escape exited group mode on both; the settled fields differed only in the animated arrow. Elapsed time does not fix a precise simulation tick.
+**Mid-march Escape.** Before the fix Mac completed the march and retained group 1. Both platforms now stop the active mover and discard pending moves via `SetActiveGroup(0)`. In an English march toward `(10,47)`, Escape 60 ms after release stopped Windows with Light Infantry at 32 AP and a Mac run at 42 AP, both with the other companies still at their starts. This checks cancellation semantics, not an identical wall-clock stopping tile.
 
-Windows `OnCanvasKeyDown` reaches `SetActiveGroup(0)` and `StopGroupMoveCommand(true)` while the march is active. The AppKit `send:` busy guard drops that order while the engine is resolving a click. Merely queuing it would exit group mode after moving. A fix needs to reach a live engine tick and record the interruption point so that loading the journal reproduces it.
+`check_interrupt.py` exercises immediate and in-motion Escape, including reserve movement, then requires fresh-process restoration and an identical subsequent march. `check_strategy.py` checks a deployed chapter-2 interruption across restore. The launcher answers `MARCH` polls during an active formation, without accepting other gameplay input. An `interrupted N` prefix records completed simulation ticks relative to the order. Replaying uses that count without polling or pacing, and rejects an unreached stop.
 
 ### Randomness and combat
 
