@@ -72,6 +72,6 @@
     {"id":"pointer-capture-loss", "lines":"291-330,761", "note":"Real macOS focus and mouse capture loss; the windowless probe simulates responder loss."},
     {"id":"stacked-selection", "lines":"639-646", "note":"Opposing air/ground picks require a stacked fixture."},
     {"id":"group-interruption", "lines":"639-646,1155-1195", "note":"Blind formation orders and first contact have paired field/HUD checks in parity.contact. Check blocked members, solo movement in remembered terrain and Escape during a defensive volley."},
-    {"id":"opening-experience", "lines":"spell_units.cpp:1523", "note":"Second enemy turn after HUD end-turn and reserve_move 14 53: Orc casualties differ across live clients. Isolate elapsed ambient draws, busy channels and reaction timing. The parity.contact turn-2 reaction at 14 55 checks Mac restoration only."}
+    {"id":"opening-experience", "lines":"spell_units.cpp:1523", "note":"parity.volley matches four controlled reserve_move 14 53 cases with aligned HUD hovers and reaction modes. Windows defaults to Enhanced; Mac launches Original. Direct-click reinforcement XP and longer elapsed ambient scheduling remain open. The parity.contact turn-2 reaction at 14 55 checks Mac restoration only."}
   ]
 }

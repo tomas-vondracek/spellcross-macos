@@ -184,13 +184,13 @@ def opening_overlay(frame, box, expected):
 
 
 @contextmanager
-def windows_session(out, *, english=False, samples=True, menu_control=None):
+def windows_session(out, *, english=False, samples=True, menu_control=None, original=False):
     # Wine occasionally makes the client three rows taller. That rescales
     # every dossier. Check only the status-bar border before any test input;
     # retain the rejected start and never retry a comparison or an action.
     border = 'a00b7daa15a46362033033153accdf74f45bd8beeedd75dd7e10a35b741497ee'
     for attempt in range(2):
-        with _windows_opening(out, english, samples, menu_control) as (send, frame):
+        with _windows_opening(out, english, samples, menu_control, original) as (send, frame):
             if rgb(frame, (94, 745, 1186, 751)) == border:
                 yield send, measure(frame.crop(CANVAS))['selection']
                 return
@@ -200,12 +200,15 @@ def windows_session(out, *, english=False, samples=True, menu_control=None):
 
 
 @contextmanager
-def _windows_opening(out, english, samples, menu_control):
+def _windows_opening(out, english, samples, menu_control, original=False):
     from PIL import Image
 
     require(english or (samples and menu_control is None), 'menu controls require English')
     reference = 'reference-en' if english else 'reference'
-    if not samples:
+    if original:
+        require(english and samples, 'original-mode control requires English with samples')
+        reference = 'reference-en-original'
+    elif not samples:
         reference = 'reference-en-no-samples'
     env = dict(os.environ, SC_AGENT_SESSION=secrets.token_hex(16))
 
@@ -214,6 +217,8 @@ def _windows_opening(out, english, samples, menu_control):
                        stdout=subprocess.DEVNULL, timeout=timeout)
 
     def send(*args):
+        if args == ('volley-save',):
+            return subprocess.check_output([ref.ROOT/'agent.sh', 'volley-save'], env=env, timeout=15)
         if args:
             command(*args)
         with Image.open(ref.ROOT / 'local/agent/frame.png') as frame:

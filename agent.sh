@@ -7,7 +7,7 @@ name=spellcross-agent
 out="$PWD/local/agent"
 
 usage() {
-    echo 'Usage: ./agent.sh build | smoke | start | reference | reference-en | reference-en-no-samples | watch | shot | move X Y | click X Y | right X Y | ldown [shift|ctrl] | lup [shift|ctrl|late-alt|escape] | rdown [shift] | rup [shift|late-shift] | minimize | restore | wheel up|down|left|right | key KEYSYM | tap KEYSYM | keydown KEYSYM | keyup KEYSYM | logs | stop' >&2
+    echo 'Usage: ./agent.sh build | smoke | start | reference | reference-en | reference-en-original | reference-en-no-samples | watch | shot | move X Y | click X Y | right X Y | ldown [shift|ctrl] | lup [shift|ctrl|late-alt|escape] | rdown [shift] | rup [shift|late-shift] | minimize | restore | wheel up|down|left|right | key KEYSYM | tap KEYSYM | keydown KEYSYM | keyup KEYSYM | logs | stop' >&2
     exit 2
 }
 
@@ -38,7 +38,7 @@ watch_game() {
 
 start() {
     local edition=cz
-    if [[ ${1:-} == reference-en || ${1:-} == reference-en-no-samples ]]; then edition=en; fi
+    if [[ ${1:-} == reference-en* ]]; then edition=en; fi
     if [[ $edition == cz && ( ! -f local/reloaded/game_data/cz/COMMON.FS || ( ${1:-} != reference && ! -f local/reloaded/Spellcross.exe ) ) ]]; then
         echo 'Missing Reloaded or Czech archives. See README.md.' >&2
         exit 1
@@ -55,7 +55,11 @@ start() {
     fi
     if [[ $edition == en ]]; then
         # English retail has no MUSIC.FS. Do not mix the two editions.
-        { awk '{sub(/cz$/, "en"); print}' agent/config.ini; printf '\n[FILES]\nmusic_fs_skip = true\n'; } |
+        # The GUI defaults to Enhanced. Only the explicit Original control
+        # overrides it, in the disposable reference configuration.
+        { awk -v mode="$1" '{sub(/cz$/, "en"); print}
+            $0 == "[STATE]" && mode == "reference-en-original" {print "reaction_fire_mode = 0"}' agent/config.ini
+          printf '\n[FILES]\nmusic_fs_skip = true\n'; } |
             docker exec -i "$id" tee config.ini >/dev/null
         # The legacy game_data scan re-enables any optional archives it finds.
         # Move only the verified container copy for this explicit control.
@@ -114,7 +118,7 @@ export DOCKER_HOST="$endpoint"
 case "${1:-}" in
     build) exec docker build --platform linux/amd64 -t "$image" agent ;;
     smoke) smoke; exit ;;
-    start|reference|reference-en|reference-en-no-samples) start "$1"; trap - EXIT; exit ;;
+    start|reference|reference-en|reference-en-original|reference-en-no-samples) start "$1"; trap - EXIT; exit ;;
     watch)
         command -v ffplay >/dev/null || { echo 'Missing ffplay. Install FFmpeg first.' >&2; exit 1; }
         echo 'Waiting for the agent game. Ctrl+C cancels.'
@@ -123,7 +127,7 @@ case "${1:-}" in
             [[ -z "$current" ]] || break
             sleep 1
         done ;;
-    shot|move|click|right|ldown|lup|rdown|rup|minimize|restore|wheel|key|tap|keydown|keyup|logs|stop) ;;
+    shot|move|click|right|ldown|lup|rdown|rup|minimize|restore|wheel|key|tap|keydown|keyup|logs|stop|volley-save) ;;
     *) usage ;;
 esac
 
@@ -144,6 +148,12 @@ case "$1" in
             sleep 0.1
         done
         echo 'Stopped container was not removed in time.' >&2; exit 1 ;;
+    # Private verifier only. Never read a user's interactive session or
+    # accept caller-supplied paths. The container starts without any saves.
+    volley-save)
+        [[ $# == 1 && ${SC_AGENT_SESSION:-} =~ ^[0-9a-f]{32}$ ]] || usage
+        docker exec "$id" sh -ec 'test -f temp/z.scsave && test ! -L temp/z.scsave && head -c 16777217 temp/z.scsave'
+        exit ;;
     watch) watch_game; exit ;;
     logs) logs; exit ;;
     shot) shot; exit ;;
