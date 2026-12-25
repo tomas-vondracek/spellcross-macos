@@ -9,6 +9,25 @@
 static BOOL probing;
 #import "retail.h"
 
+// A running child owns its rules; a restored child selects them from the
+// slot before replaying any orders. Probes never touch user preferences.
+static BOOL retailLaunch(BOOL english) {
+    return !probing || english || [NSProcessInfo.processInfo.environment[@"SC_RETAIL"] isEqual:@"1"];
+}
+static NSString *const FirePreference = @"NewGameDefensiveFire";
+static _Atomic(BOOL) probeOriginalFire;
+static NSString *newGameFire(void) {
+    BOOL original = probing ? probeOriginalFire :
+        [[NSUserDefaults.standardUserDefaults stringForKey:FirePreference] isEqual:@"original"];
+    return original ? @"original" : @"enhanced";
+}
+static BOOL selectNewGameFire(NSString *mode) {
+    if (![@[@"enhanced", @"original"] containsObject:mode]) return NO;
+    if (probing) probeOriginalFire = [mode isEqual:@"original"];
+    else [NSUserDefaults.standardUserDefaults setObject:mode forKey:FirePreference];
+    return YES;
+}
+
 @interface Child : NSObject
 @property(nonatomic, copy) NSDictionary *retail;
 @property(nonatomic, copy) NSString *startStream;
@@ -48,17 +67,17 @@ static BOOL probing;
     _task = [NSTask new];
     _task.executableURL = [bundle.executableURL.URLByDeletingLastPathComponent URLByAppendingPathComponent:@"SpellEngine"];
     _task.currentDirectoryURL = [NSURL fileURLWithPath:path isDirectory:YES];
+    BOOL retail = retailLaunch(english);
     _task.arguments = @[@"--desktop", [resources stringByAppendingPathComponent:@"opening.scsave"],
                         folder, folder, [resources stringByAppendingPathComponent:@"data"],
-                        @"battle", @"197", @"1000000", @"original"];
+                        @"battle", @"197", @"1000000", retail ? newGameFire() : @"original"];
     NSMutableDictionary *environment = [@{@"SC_SAVE_ROOT":root ?: @"", @"SC_RESTORE":number ?: @"",
                           @"HOME":path, @"TMPDIR":path, @"LANG":@"en_US.UTF-8"} mutableCopy];
     if (![bundle pathForResource:@"opening" ofType:@"scsave"]) environment[@"SC_NO_FIXTURE"] = @"1";
     if (english) environment[@"SC_ENGLISH"] = @"1";
     if (lesson) environment[@"SC_LESSON"] = lesson;
     environment[@"SC_MUSIC"] = self.retail[@"music"] ?: @"";
-    if (!probing || english || [NSProcessInfo.processInfo.environment[@"SC_RETAIL"] isEqual:@"1"])
-        environment[@"SC_RETAIL"] = @"1";
+    if (retail) environment[@"SC_RETAIL"] = @"1";
     if (probing && root && [NSProcessInfo.processInfo.environment[@"SC_FAST_PROBE"] isEqual:@"1"])
         environment[@"SC_FAST_PROBE"] = @"1";
     if (!probing) environment[@"SC_MEDIA"] = @"play";
@@ -1098,12 +1117,26 @@ static BOOL cameraOrder(NSString *order) {
         });
     });
 }
+- (void)selectFire:(NSMenuItem *)item {
+    if (!selectNewGameFire(item.representedObject)) return;
+    for (NSMenuItem *choice in item.menu.itemArray)
+        choice.state = choice == item ? NSControlStateValueOn : NSControlStateValueOff;
+}
 - (void)applicationDidFinishLaunching:(NSNotification *)notification {
     _closing = dispatch_group_create();
     NSMenu *bar = [NSMenu new];
     NSMenu *menu = [[NSMenu alloc] initWithTitle:@"Spellcross"];
     [bar addItemWithTitle:@"" action:nil keyEquivalent:@""].submenu = menu;
     [menu addItemWithTitle:@"Return to Main Menu…" action:@selector(restart:) keyEquivalent:@"r"].target = self;
+    NSMenu *fire = [[NSMenu alloc] initWithTitle:@"Defensive Fire for New Games"];
+    [menu addItemWithTitle:fire.title action:nil keyEquivalent:@""].submenu = fire;
+    for (NSString *mode in @[@"enhanced", @"original"]) {
+        NSString *title = [mode isEqual:@"enhanced"] ? @"Enhanced — First Legal Shot per Unit" : @"Original — First Contact Only";
+        NSMenuItem *item = [fire addItemWithTitle:title action:@selector(selectFire:) keyEquivalent:@""];
+        item.target = self;
+        item.representedObject = mode;
+        item.state = [mode isEqual:newGameFire()] ? NSControlStateValueOn : NSControlStateValueOff;
+    }
     [menu addItemWithTitle:@"Import Retail Data…" action:@selector(selectData:) keyEquivalent:@"o"].target = self;
     for (NSString *edition in @[@"cz", @"en"]) {
         NSMenuItem *item = [menu addItemWithTitle:[edition isEqual:@"cz"] ? @"Use Czech Data" : @"Use English Data"

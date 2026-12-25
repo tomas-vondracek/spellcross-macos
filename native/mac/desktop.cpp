@@ -321,6 +321,7 @@ struct Viewport {
                   << ",\"overlay\":" << jsonString(slotPanel ? "slots" : menu ? "menu" : overlays.panel)
                   << ",\"unit\":" << jsonString(overlays.panel == "inspect" ? overlays.inspected() : hit.unit)
                   << ",\"action\":" << jsonString(hit.action)
+                  << ",\"reaction\":" << jsonString(slots.enhanced ? "enhanced" : "original")
                   << ",\"screen\":" << (strategy.active() ? strategy.page() : -1)
                   << ",\"zoom\":" << zoom.Percent()
                   << ",\"gamma\":" << int(settings.gamma * 10 + 0.5) << ",\"shadows\":" << int(settings.original_shadows)
@@ -855,6 +856,8 @@ int RunDesktop(const std::vector<std::wstring>& args) {
     campaign.mode = args[7];
     auto& slots = view.slots;
     slots.start(campaign);
+    auto replayArgs = args;
+    replayArgs[7] = campaign.mode; // restored slots override the new-game preference
     campaign.progress.stopMarch = [&](unsigned elapsed) {
         // Reloaded dispatches movement on a 10 ms timer. Do not execute a
         // burst of four tile steps before accepting the next keyboard event.
@@ -901,7 +904,7 @@ int RunDesktop(const std::vector<std::wstring>& args) {
         throw std::runtime_error("retail sample archive missing");
     campaign.progress.desktopSamples = slots.samples && fs::is_regular_file(retail/"SAMPLES.FS");
     SpellSound::desktopSamples = slots.live && campaign.progress.desktopSamples;
-    return RunTacticalReplay(args, [&](SpellMap& map, unsigned) {
+    return RunTacticalReplay(replayArgs, [&](SpellMap& map, unsigned) {
         view.render(map);
     }, [&](SpellMap& map, const ReplayAdvance& advance) {
         if (std::getenv("SC_ENGLISH") && map.spelldata->GetTextLanguage() != SpellLang::ENG)

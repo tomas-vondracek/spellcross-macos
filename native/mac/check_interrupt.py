@@ -66,7 +66,8 @@ def check(app, reserve, immediate, blind=False):
             else:
                 body = body.replace(b'interrupted 0 ', b'interrupted 999999 ', 1)
             checksum = 14695981039346656037
-            for byte in body:
+            require(header == b'SC-MAC-4 EN enhanced DEF', 'wrong live reaction rules')
+            for byte in header + body:
                 checksum = ((checksum ^ byte) * 1099511628211) & ((1 << 64)-1)
             slot.write_bytes(b'\n'.join((header, str(checksum).encode(), body)))
             queued = run(app, root, dict(bad=step(['click',525,313]),

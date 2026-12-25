@@ -19,6 +19,8 @@ For each update, merge a specific upstream revision on a temporary branch based 
 
 Keep live and diagnostic randomness separate. A new retail child starts from the menu's MSVC stream and accounts for the opening movie before loading the mission. `SC-MAC-3` records that initial state, sample availability, remaining ambient delay and HUD hover, plus the strategic snapshot, action journal and final streams. Journal presentation-only draws between orders. Re-execute simulation sounds and reaction rolls during silent reconstruction; do not draw again when reattaching audio. Older slots and command-line fixtures retain the seeded policy.
 
+Treat defensive fire as campaign state. `NewGameDefensiveFire` in macOS preferences defaults to Enhanced, like Windows Reloaded. It only supplies the initial choice. Restore v1–v3 as Original and v4 as Enhanced **before** loading the strategic base and passing the mode to `RunTacticalReplay`. v4 uses the same live body as v3 but includes the header bytes (without the newline) in the checksum before the body. This catches accidental mode changes even before the first reaction. Keep v1–v3 byte-compatible. Non-live diagnostic slots cannot represent Enhanced.
+
 Use separate `CZ` and `EN` save roots and edition-specific headers. Prepare a second engine before changing edition or restoring a slot. Candidate loads validate the saved observation and random streams before replacing the running game. Never write into a signed bundle. A portable build omits the diagnostic Windows save and the retail archives; it still needs upstream auxiliary files, attribution and a distribution review.
 
 ## Formation destinations and fog

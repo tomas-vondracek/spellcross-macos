@@ -127,7 +127,17 @@ def retail_check(app, english=False):
     resumed = play(app,folder,load+['click 540 367','end_turn'],retail=True,english=english)
     require(battle[2] == final and battle[4] == battle[5] and battle[4]['mission']=='M02_02A' and
             resumed[2:] == battle[-2:], 'retail campaign or deployed continuation diverged')
-    print(f'PASS: retail New Game victory in {len(orders)-2} orders, chapter 2, four movies and deployed continuation')
+    # Loading a strategic snapshot and a deployed battle must each override
+    # the current new-game preference before validating the embedded mode.
+    from check_menu import run, step
+    for number, y, state in ((1,277,final), (3,367,battle[5])):
+        rows = run(app,folder,dict(rule=step(['new_fire','original']),
+            load=step(['click',525,361 if english else 408]), saved=step(['click',540,y])),
+            edition='en' if english else 'cz')
+        ui = rows['saved']['responses'][0]['ui']
+        require(ui['panel']=='loaded' and ui['reaction']=='enhanced' and rows['saved']['state']==state,
+                f'wrong reaction rules restoring slot {number}')
+    print(f'PASS: Enhanced retail victory in {len(orders)-2} orders, chapter 2, four movies and deployed continuation')
 
 
 if __name__ == '__main__':

@@ -83,21 +83,35 @@ def check_trace(lines, case):
     return result
 
 
-def appkit(app, out, count):
+def appkit(app, out, case):
+    count, mode = case
     (out/'.disposable').touch()
-    events = [['move',x-95,y-95] for x,y in experience.TWO[:count]] + [
+    # Exercise the default, both menu choices, and changing the preference
+    # during play. Only the next New Game may use that new preference.
+    choice = [['new_fire','original']]
+    if mode == 'enhanced':
+        choice = [] if count == 1 else choice + [['new_fire','enhanced']]
+    opposite = 'original' if mode == 'enhanced' else 'enhanced'
+    events = choice + [['move',x-95,y-95] for x,y in experience.TWO[:count]] + [
         ['click',525,265], ['key','\r'], ['pan',396,197], ['move',545,315], ['key','1'], ['altkey','a'],
         ['move',545,270], ['click',545,270], ['move',837,580], ['click',837,580], ['move',950,455],
-        ['ldown',950,455], ['alt_lup',950,455], ['move',837,580], ['click',837,580]]
+        ['ldown',950,455], ['alt_lup',950,455], ['new_fire',opposite], ['move',837,580], ['click',837,580]]
     rows = audit.mac_probe(app, out, [dict(events=[e]) for e in events], edition='en')
     require(all(r['ok'] for row in rows for r in row['responses']) and rows[-1]['state']['turn'] == 3,
             'AppKit did not complete both turns')
     slot = (out/'slot-0.scmac').read_bytes()
     lines = slot.decode().splitlines()
-    require(lines[0] == 'SC-MAC-3 EN original DEF' and
+    header = 'SC-MAC-3 EN original DEF' if mode == 'original' else 'SC-MAC-4 EN enhanced DEF'
+    require(lines[0] == header and
             lines[2] == f'{experience.advanced(2+count)} 1 17000 "end_turn"' and
             lines[4:-1] == ['sample']*3 + ['group 1','group_all','group_move 10 47','sample','sample',
                            'end_turn','reserve_move 14 53','sample','sample','end_turn'], 'wrong live journal')
+    restore = [['new_fire',opposite], ['click',525,313], ['key','k'], ['click',540,277]]
+    _, loaded, _, saved = audit.mac_probe(app,out,[dict(events=[e]) for e in restore],edition='en')
+    ui = loaded['responses'][0]['ui']
+    require(ui['panel'] == 'loaded' and ui['reaction'] == mode and loaded['state'] == rows[-1]['state'] and
+            saved['responses'][0]['ui']['panel'] == 'saved' and
+            (out/'slot-1.scmac').read_bytes().startswith((header+'\n').encode()), 'saved rules did not survive Continue')
     return slot
 
 
@@ -105,8 +119,8 @@ def native(app, out, case, slot):
     count, mode = case
     contents = app.resolve()/'Contents'
     data = contents/'Resources'
-    # Same input history and pre-film stream. Enhanced is engine-only; never
-    # install its temporary slot or pass it to the Original-only launcher.
+    # Same input history and pre-film stream. Bind both private traces to
+    # the corresponding AppKit run via a byte-identical autosave.
     orders = (b'begin\naccept\nhover 525 265\npan 396 197\nhover 525 265\nhover 545 315\n'
               b'group 1\nhover 545 315\ngroup_all\nhover 545 315\nhover 545 270\nclick 545 270\nhover 545 270\n'
               b'hover 837 580\nclick 837 580\nhover 837 580\nhover 950 455\ngroup_reserve 950 455\n'
@@ -118,10 +132,7 @@ def native(app, out, case, slot):
                         data/'data','battle','197','10000',mode], env=env, cwd=tmp, input=orders,
                        stdout=subprocess.DEVNULL, timeout=60, check=True)
         auto = (Path(tmp)/'slot-0.scmac').read_bytes()
-        require(auto.splitlines()[2] == slot.splitlines()[2] and auto.splitlines()[4:-1] == slot.splitlines()[4:-1],
-                'engine input history differs from AppKit')
-        if mode == 'original':
-            require(auto == slot, 'engine differs from AppKit')
+        require(auto == slot, 'engine differs from AppKit')
         trace = (Path(tmp)/'battle/replay.txt').read_bytes()
     (out/'reaction.txt').write_bytes(trace)
     lines = trace.decode().splitlines()
@@ -193,19 +204,19 @@ def main():
                       verifierSHA256=ref.digest(Path(__file__)), auditSHA256=ref.digest(Path(audit.__file__)))
         report.update(agentSHA256=ref.digest(ref.ROOT/'agent.sh'), configSHA256=ref.digest(ref.ROOT/'agent/config.ini'),
                       original='AppKit and engine; Windows reaction_fire_mode=0',
-                      enhanced='engine only; Windows GUI default',
+                      enhanced='AppKit and engine; Windows GUI default',
                       retail={f:ref.digest(args.app/'Contents/Resources/en'/f) for f in ref.EN_RETAIL})
         retail = json.loads((ref.ROOT/'native/mac/retail.json').read_text())['en']
         require(report['retail'] == {f:r['sha256'] for f,r in retail.items()}, 'wrong English data')
         for count in (1,2):
             folder = root/str(count)
             folder.mkdir()
-            slot = appkit(args.app, folder, count)
             for mode in ('original','enhanced'):
                 out = folder/mode
                 out.mkdir()
                 case = (count,mode)
                 record = report['cases'][f'{count}-{mode}'] = dict(status='UNVERIFIED')
+                slot = appkit(args.app, out, case)
                 record['mac'] = native(args.app, out, case, slot)
                 if args.wine:
                     result, xp, elapsed = wine(out, case)

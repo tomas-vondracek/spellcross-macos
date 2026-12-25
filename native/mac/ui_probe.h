@@ -76,6 +76,8 @@
 - (BOOL)dispatchLocal:(NSArray *)event {
     if (![event isKindOfClass:NSArray.class]) return NO;
     NSString *kind = event.firstObject;
+    if ([kind isEqual:@"new_fire"] && event.count == 2)
+        return retailLaunch([activeRetail[@"edition"] isEqual:@"en"]) && selectNewGameFire(event[1]);
     if ([kind isEqual:@"blur"] && event.count == 1) return [self resignFirstResponder];
     if ([kind isEqual:@"missing_up"] && event.count == 1) {
         self.simulatedButtons = 0;

@@ -170,6 +170,8 @@ def mac(app, out, name):
     if name == 'contact':
         events.update(anchor=['move',150,450], first=['wheel',0,-1], second=['wheel',0,-1])
     if name == 'fire':
+        # Preserve the established Original-mode tick and continuation control.
+        events = {'rule':['new_fire','original'], **events}
         events.update(target=['move',545,270], march=['click',545,270], turn=['key','\r'], center=['key','c'])
     events.update(aim=['move',x,y], down=['ldown',x,y], release=['alt_lup' if reserve else 'lup',x,y])
     if name == 'brief':

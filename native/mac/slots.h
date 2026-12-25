@@ -19,6 +19,7 @@ class GameSlots {
     const bool english = std::getenv("SC_ENGLISH") != nullptr;
     const std::string_view campaignHeader = english ? "SC-MAC-2 EN 197 original DEF" : "SC-MAC-2 CZ 197 original DEF";
     const std::string_view liveHeader = english ? "SC-MAC-3 EN original DEF" : "SC-MAC-3 CZ original DEF";
+    const std::string_view enhancedHeader = english ? "SC-MAC-4 EN enhanced DEF" : "SC-MAC-4 CZ enhanced DEF";
     Path directory;
     std::vector<std::string> moves;
     size_t cursor = 0;
@@ -42,10 +43,14 @@ class GameSlots {
     }
     // Detect incomplete copies and accidental damage before parsing an engine
     // checkpoint. Slots are local game state, not an untrusted import format.
-    static uint64_t checksum(std::string_view data) {
-        uint64_t value = 14695981039346656037ULL;
+    static uint64_t checksum(std::string_view data, uint64_t value = 14695981039346656037ULL) {
         for (unsigned char c : data) value = (value ^ c) * 1099511628211ULL;
         return value;
+    }
+    // A pre-contact battle can reconstruct identically under either rule.
+    // Bind the new header to its body; keep v1–v3 checksums byte-compatible.
+    uint64_t slotChecksum(std::string_view body) const {
+        return enhanced ? checksum(body, checksum(enhancedHeader)) : checksum(body);
     }
     static bool validLength(const std::string& command) {
         return !command.empty() && command.size() < (command.starts_with("members ") ? 4096u : 128u);
@@ -56,10 +61,12 @@ class GameSlots {
         std::string header;
         uint64_t check;
         require(std::getline(input, header) && ((allowFixture && !english && header == fixture) ||
-                header == campaignHeader || header == liveHeader) && (input >> check) && input.get() == '\n');
-        live = header == liveHeader;
+                header == campaignHeader || header == liveHeader || header == enhancedHeader) &&
+                (input >> check) && input.get() == '\n');
+        enhanced = header == enhancedHeader;
+        live = enhanced || header == liveHeader;
         retail = live || header == campaignHeader;
-        require(checksum(std::string_view(bytes).substr(size_t(input.tellg()))) == check);
+        require(slotChecksum(std::string_view(bytes).substr(size_t(input.tellg()))) == check);
         if (live) require((input >> initial >> samples >> ambientMs >> std::quoted(hudButton)) &&
                           input.get() == '\n' && ambientMs >= 0 && ambientMs <= 19000 && hudButton.size() < 32);
         size_t count, baseSize, publicSize;
@@ -78,6 +85,7 @@ public:
     // Only the launcher starts live games. Direct engine runs remain
     // seed-controlled. An existing slot always selects its original policy.
     bool live = retail && std::getenv("SC_LIVE");
+    bool enhanced = false;
     uint32_t initial = 1;
     bool samples = !std::getenv("SC_NO_SAMPLES");
     int ambientMs = 0;
@@ -88,6 +96,7 @@ public:
         if (const char* root = std::getenv("SC_SAVE_ROOT")) directory = root;
         const char* number = std::getenv("SC_RESTORE");
         if (!number || !*number) {
+            enhanced = campaign.mode == L"enhanced";
             const char* start = std::getenv("SC_START_STREAM");
             if (live && start) {
                 std::istringstream input(start);
@@ -98,6 +107,9 @@ public:
         require(std::strlen(number) == 1 && *number >= '0' && *number <= '4');
         restore = *number-'0';
         unpack(path(restore));
+        // CampaignSave validates the embedded mode during load, before any
+        // tactical journal is executed or the active child is replaced.
+        campaign.mode = enhanced ? L"enhanced" : L"original";
         if (!base.empty()) {
             // Before RunTacticalReplay changes cwd: the child owns this fresh
             // private directory, not the directory containing the user's slot.
@@ -137,6 +149,8 @@ public:
             auto at = copy.expected.find("\"turn\":");
             if (at == std::string::npos) return L"?";
             auto turn = std::to_wstring(std::stoi(copy.expected.substr(at+7)));
+            if (copy.enhanced) turn += english ? L"  /  Enhanced" : L"  /  Rozšířená";
+            else turn += english ? L"  /  Original" : L"  /  Původní";
             auto mission = copy.expected.find("\"mission\":\"");
             if (mission == std::string::npos) return (english ? L"Strategy  /  " : L"Strategie  /  ") + turn;
             auto name = copy.expected.substr(mission+11,7);
@@ -144,7 +158,9 @@ public:
         } catch (const std::exception&) { return L"!"; }
     }
     bool save(int number) const {
-        if (directory.empty() || replaying || !writable || state.empty()) return false;
+        // Legacy diagnostic formats cannot encode Enhanced rules, including
+        // after a strategic checkpoint has refreshed the writable flag.
+        if ((enhanced && !live) || directory.empty() || replaying || !writable || state.empty()) return false;
         try {
             std::ostringstream data;
             if (live) data << initial << ' ' << samples << ' ' << ambientMs << ' ' << std::quoted(hudButton) << '\n';
@@ -161,7 +177,8 @@ public:
             const auto tmp = dest.string()+".tmp."+std::to_string(getpid());
             struct Cleanup { Path file; ~Cleanup(){ std::error_code ec; std::filesystem::remove(file, ec); } } cleanup{tmp};
             std::ofstream out(tmp, std::ios::binary | std::ios::noreplace);
-            out << (live ? liveHeader : retail ? campaignHeader : fixture) << '\n' << checksum(body) << '\n' << body;
+            const auto header = enhanced ? enhancedHeader : live ? liveHeader : retail ? campaignHeader : fixture;
+            out << header << '\n' << slotChecksum(body) << '\n' << body;
             out.close();
             if (!out) return false;
             std::filesystem::rename(tmp, dest);

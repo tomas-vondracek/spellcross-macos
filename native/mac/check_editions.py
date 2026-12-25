@@ -32,7 +32,7 @@ def verify(rows):
 
 def legacy_continuation(app):
     # The unmodified diagnostic mode can still create an original DEF slot.
-    # Require the launcher to recognize it even though fresh games use v3.
+    # Require Original restoration even when new games default to Enhanced.
     contents = app.resolve()/'Contents'
     data = contents/'Resources'
     for edition, wounded in (('en',30), ('cz',26)):
@@ -50,6 +50,7 @@ def legacy_continuation(app):
             rows = run(app, root, dict(load=step(['click',525,313 if edition=='en' else 361]),
                                        shot=step(['click',445,96])), edition=edition)
             require(rows['load']['responses'][0]['ui']['panel']=='loaded' and
+                    rows['load']['responses'][0]['ui']['reaction']=='original' and
                     has_unit(rows['shot']['state'],'friendly',selected=True,ap=37) and
                     has_unit(rows['shot']['state'],'enemy',men=5,wounded=wounded), 'legacy DEF stream changed')
     print('PASS: Czech and English v2 tactical continuations')
@@ -76,7 +77,15 @@ def check(app, portable):
         verify(rows)
         slot = root/'slot-1.scmac'
         saved = slot.read_bytes()
-        require(saved.startswith(b'SC-MAC-3 EN original DEF\n'), 'wrong slot edition')
+        require(saved.startswith(b'SC-MAC-4 EN enhanced DEF\n'), 'wrong slot edition or default rules')
+        # Prior to any reaction both policies can reproduce the same state.
+        # A header-only downgrade must still fail, without losing the menu.
+        slot.write_bytes(saved.replace(b'SC-MAC-4 EN enhanced DEF', b'SC-MAC-3 EN original DEF', 1))
+        wrong = run(app,root,{'load':step(['click',525,313]), 'new':step(['click',525,265])},
+                    edition='en', source=english)
+        require(wrong['load']['responses'][0]['ui']['panel']=='load_failed' and
+                wrong['new']['state']['phase']=='message', 'altered reaction rules accepted or menu lost')
+        slot.write_bytes(saved)
         # Force the foreign save into a disposable Czech directory. The old
         # engine and menu must survive rejection of the candidate process.
         cz = LOCAL/'original/Spellcross.iso' if portable else None
